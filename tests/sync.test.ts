@@ -1,0 +1,77 @@
+import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { resetDb } from './helpers';
+import { closePool, query, one } from '@/lib/db';
+import { WorldGuideApi, syncWorldGuide } from '@/lib/worldguide';
+
+beforeAll(resetDb);
+afterAll(closePool);
+
+const ev = (id: string, uid: string, cost: number, at = '2026-12-01T10:00:00.000Z') => ({
+  id, uid, occurredAt: at, provider: 'openai', model: 'gpt-4o', operation: 'place_content', inputTokens: 3000,
+  cachedInputTokens: 1000, outputTokens: 900, characters: 0, requests: 1, costUsd: cost, priceVersion: '2026-12-03',
+  requestId: `r-${id}`, placeId: 'ChIJx', tier: 'standard',
+});
+
+/** A fake adminApi that pages through fixed data, two rows per page. */
+function fakeApi(data: { users: unknown[]; usage: unknown[]; audit: unknown[] }) {
+  const calls: string[] = [];
+  const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    calls.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
+    expect((init?.headers as Record<string, string>).authorization).toBe('Bearer k');
+    if (init?.method === 'POST') return Response.json({ ok: true, previousUsedDays: ['2026-11-30'] });
+    const stream = url.pathname.split('/').at(-1) as 'users' | 'usage' | 'audit';
+    const start = Number(url.searchParams.get('cursor') ?? 0);
+    const rows = data[stream].slice(start, start + 2);
+    const next = start + 2 < data[stream].length ? String(start + 2) : null;
+    return Response.json({ [stream === 'users' ? 'users' : 'events']: rows, nextCursor: next });
+  }) as typeof fetch;
+  return { api: new WorldGuideApi('https://fn.example/adminApi', 'k', fetchImpl), calls, data };
+}
+
+describe('World Guide sync', () => {
+  it('pulls every page of users, usage and audit, idempotently', async () => {
+    const f = fakeApi({
+      users: [
+        { uid: 'u1', email: 'one@x.com', displayName: 'One', providers: ['apple.com'], isAnonymous: false, plan: 'free', usedDays: ['2026-11-30'], createdAt: '2026-11-01T00:00:00Z' },
+        { uid: 'u2', isAnonymous: true, plan: 'free', usedDays: [] },
+        { uid: 'u3', email: 'three@x.com', plan: 'subscriber' },
+      ],
+      usage: [ev('e1', 'u1', 0.02), ev('e2', 'u1', 0.03), ev('e3', 'u2', 0.01)],
+      audit: [],
+    });
+    const r = await syncWorldGuide(f.api, { actorType: 'system', actorName: 'test' });
+    expect(r).toEqual({ users: 3, usage: 3, audit: 0 });
+    const again = await syncWorldGuide(f.api, { actorType: 'system', actorName: 'test' });
+    expect(again.usage).toBe(0); // resumes from the stored cursor; rows are deduped by id anyway
+    expect(await one('select count(*)::int as n from usage_events')).toEqual({ n: 3 });
+    expect(await one(`select used_days from app_users where uid = 'u1'`)).toEqual({ used_days: ['2026-11-30'] });
+  });
+
+  it('mirrors account.delete by anonymising the user locally', async () => {
+    const f = fakeApi({
+      users: [],
+      usage: [],
+      audit: [{ id: 'a1', occurredAt: '2026-12-02T00:00:00Z', action: 'account.delete', actor: { type: 'user', id: 'u1' }, targetUid: 'u1', source: 'app', details: { listsDeleted: 1 } }],
+    });
+    await syncWorldGuide(f.api, { actorType: 'system', actorName: 'test' });
+    expect(await one(`select count(*)::int as n from usage_events where uid = 'u1'`)).toEqual({ n: 0 });
+    expect(await one(`select count(*)::int as n from usage_events where uid = 'deleted' and anonymized_at is not null`)).toEqual({ n: 2 });
+    expect(await one(`select email, display_name, auth_deleted from app_users where uid = 'u1'`)).toEqual({ email: null, display_name: null, auth_deleted: true });
+  });
+
+  it('records failures in sync_state and the audit log', async () => {
+    const broken = new WorldGuideApi('https://fn.example/adminApi', 'k', (async () => new Response('nope', { status: 401 })) as unknown as typeof fetch);
+    const r = await syncWorldGuide(broken, { actorType: 'system', actorName: 'test' });
+    expect(r.error).toMatch(/401/);
+    const last = await one<{ action: string; outcome: string }>('select action, outcome from audit_log order by id desc limit 1');
+    expect(last).toEqual({ action: 'sync.run', outcome: 'failure' });
+  });
+
+  it('sends reset-trial with the acting admin', async () => {
+    const f = fakeApi({ users: [], usage: [], audit: [] });
+    const res = await f.api.resetTrial('u 1', { id: 'admin-1', email: null }, 'ticket 42');
+    expect(res.previousUsedDays).toEqual(['2026-11-30']);
+    expect(f.calls.at(-1)).toBe('POST /adminApi/users/u%201/reset-trial');
+  });
+});

@@ -6,6 +6,7 @@ import { adminLabel } from '@/lib/admins';
 import { mask } from '@/lib/mask';
 import { SidebarNav, TabBar, type NavItem } from '@/components/NavLinks';
 import { TopBar } from '@/components/TopBar';
+import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { PrivacyToggle } from '@/components/PrivacyToggle';
 import { Avatar } from '@/components/Avatar';
 import { IconChart, IconGear, IconGlobe, IconList, IconLogout, IconShield, IconUsers } from '@/components/Icons';
@@ -51,7 +52,10 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
           <PrivacyToggle on={session.privacy} locked={session.privacyLocked} reason={lockReason} />
         </TopBar>
         <ViewTransition default="page">
-          <main className="content">{children}</main>
+          <main className="content">
+            <PublicDemoBanner />
+            {children}
+          </main>
         </ViewTransition>
       </div>
       <TabBar items={items} />

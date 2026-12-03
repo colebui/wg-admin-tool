@@ -403,3 +403,5 @@ details.admin-row[open]::details-content { height: auto; }
 dl.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 0.8125rem; }
 dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; min-width: 0; }
+.demo-banner { margin-bottom: 16px; text-align: left; }
+.demo-banner a { color: var(--accent-text); }

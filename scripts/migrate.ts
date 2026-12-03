@@ -4,15 +4,16 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pool, closePool } from '../src/lib/db';
 
-export async function migrate({ reset = false, log = console.log } = {}) {
+export async function migrate({ reset = false, log = console.log, allowProductionReset = false } = {}) {
   const db = pool();
   if (reset) {
-    if (process.env.NODE_ENV === 'production') throw new Error('Refusing to reset in production');
+    if (process.env.NODE_ENV === 'production' && !allowProductionReset) throw new Error('Refusing to reset in production');
     await db.query('drop schema if exists public cascade; create schema public;');
     log('reset: dropped schema public');
   }
   await db.query(`create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())`);
-  const dir = path.resolve(import.meta.dirname, '../db/migrations');
+  // Relative to the project root (npm scripts, tests and the deployed server all run from there).
+  const dir = path.resolve(process.cwd(), 'db/migrations');
   const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
   const done = new Set((await db.query<{ name: string }>('select name from schema_migrations')).rows.map((r) => r.name));
   for (const file of files) {

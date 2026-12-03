@@ -405,3 +405,49 @@ dl.kv dt { color: var(--muted); }
 dl.kv dd { margin: 0; min-width: 0; }
 .demo-banner { margin-bottom: 16px; text-align: left; }
 .demo-banner a { color: var(--accent-text); }
+
+/* ---------- Performance: trace waterfall ---------- */
+.wf { display: flex; flex-direction: column; font-size: 0.8125rem; }
+.wf-head, .wf-row > summary, .wf-sum { display: grid; grid-template-columns: minmax(150px, 36%) minmax(0, 1fr); align-items: center; gap: 12px; }
+.wf-head { padding: 0 0 6px; border-bottom: 1px solid var(--line); }
+.wf-ticks { position: relative; height: 16px; }
+.wf-ticks span { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wf-ticks span:first-child { transform: none; }
+.wf-sum { min-height: 34px; padding: 4px 0; }
+.wf-row > summary { list-style: none; cursor: pointer; min-height: 34px; padding: 4px 0; border-radius: var(--r-xs); transition: background var(--t-fast); }
+.wf-row > summary::-webkit-details-marker { display: none; }
+.wf-row > summary:hover { background: var(--fill-2); }
+.wf-row + .wf-row { border-top: 1px solid var(--line); }
+.wf-label { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: calc(var(--d, 0) * 14px); }
+.wf-label .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.wf-label .caption { white-space: nowrap; }
+.wf-label .disclosure { flex: none; color: var(--faint); transition: transform var(--t-med) var(--ease-ios); }
+.wf-row[open] .wf-label .disclosure { transform: rotate(90deg); }
+.wf-track { position: relative; height: 22px; }
+.wf-track::before { content: ''; position: absolute; inset: 10px 0 auto; height: 1px; background: var(--grid); }
+.wf-bar { position: absolute; top: 4px; height: 14px; min-width: 2px; border-radius: 4px; background: var(--accent); transform-origin: left; animation: grow-x var(--t-slow) var(--ease-ios) both; animation-delay: calc(var(--i, 0) * 30ms); }
+.wf-bar.child { background: color-mix(in srgb, var(--accent) 45%, var(--surface)); }
+.wf-bar.err { background: var(--bad); }
+.wf-time { position: absolute; top: 3px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wf-detail { padding: 6px 0 14px calc(var(--d, 0) * 14px + 22px); display: grid; gap: 8px; }
+.wf-row[open] > .wf-detail { animation: rise var(--t-med) var(--ease-ios) both; }
+.wf-row::details-content { transition: height var(--t-med) var(--ease-ios), content-visibility var(--t-med) allow-discrete; height: 0; overflow: clip; }
+.wf-row[open]::details-content { height: auto; }
+.kv { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 3px 14px; font-size: 0.75rem; }
+.kv dt { color: var(--muted); font-family: var(--mono); }
+.kv dd { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.wf-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; font-size: 0.75rem; color: var(--muted); }
+.wf-legend i { display: inline-block; width: 14px; height: 8px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+@media (max-width: 640px) {
+  .wf-head, .wf-row > summary, .wf-sum { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .wf-head > :first-child { display: none; }
+}
+
+/* Latency line chart */
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .line.draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw var(--t-slow) var(--ease-ios) forwards; }
+.chart .crosshair { stroke: var(--axis); stroke-width: 1; }
+.chart .dot { stroke: var(--surface); stroke-width: 2; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+.status-dot.bad { background: var(--bad); }

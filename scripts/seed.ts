@@ -7,6 +7,7 @@ import { recordAudit } from '../src/lib/audit';
 import { createToken } from '../src/lib/tokens';
 import { randomUUID } from 'node:crypto';
 import { generateUsage, helpers, insertUsageCols, rng } from './usage-gen';
+import { seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
 const { between, int, pick } = helpers(rand);
@@ -127,6 +128,10 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
   const anonymized = await db.query(`update usage_events set uid = 'deleted', anonymized_at = now() where uid = $1`, [deleted.uid]);
   await db.query(`update app_users set email = null, display_name = null, auth_deleted = true where uid = $1`, [deleted.uid]);
   await db.query(`update app_audit_events set details = details || jsonb_build_object('usageRowsAnonymized', $2::int) where target_uid = $1 and action = 'account.delete'`, [deleted.uid, anonymized.rowCount]);
+
+  // ---------- 60 days of OpenTelemetry traces, matching the usage above (tracing "shipped" later) ----------
+  const traceCount = await seedDemoTraces(db, { now });
+  log(`seeded ${traceCount} traces`);
 
   // ---------- Console audit history (chronological, so the hash chain is valid) ----------
   const admin = (key: string, name: string) => ({ actorType: 'admin' as const, actorId: adminIds[key]!, actorName: name });

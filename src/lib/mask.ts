@@ -81,6 +81,12 @@ const SENSITIVE_KEYS: Record<string, MaskKind> = {
   oid: 'id',
   tid: 'id',
   ip: 'ip',
+  // OpenTelemetry span attributes (World Guide traces). A place id next to a uid says where someone was.
+  'user.id': 'id',
+  'enduser.id': 'id',
+  'wg.place_id': 'id',
+  placeId: 'id',
+  place_id: 'id',
   token: 'secret',
   prefix: 'secret',
 };
@@ -99,4 +105,9 @@ export function maskJson(value: unknown, privacy: boolean): unknown {
     );
   }
   return value;
+}
+
+/** Masks a Google place id inside a URL path (/v1/places/ChIJ...) when privacy mode is on. */
+export function maskPlacePath(path: string, privacy: boolean): string {
+  return privacy ? path.replace(/(\/places\/)([^/?]+)/, (_, pre: string, id: string) => `${pre}${maskId(id)}`) : path;
 }

@@ -3,7 +3,9 @@ import { notFound } from 'next/navigation';
 import { ViewTransition, type CSSProperties } from 'react';
 import { requirePagePermission, auditAs } from '@/lib/session';
 import { getAppUser, userTotals, dailySpend, byModel, recentEvents, appAuditFor, PROVIDER_LABEL, type Provider } from '@/lib/spend';
-import { usd, num, numCompact, dateTime, date, ago } from '@/lib/format';
+import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
+import { userPerf, slowTraces } from '@/lib/traces';
+import { TraceStatus } from '@/components/TraceStatus';
 import { maskJson } from '@/lib/mask';
 import { SpendChart } from '@/components/SpendChart';
 import { Sensitive } from '@/components/Sensitive';
@@ -25,7 +27,11 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
   // Opening an individual's record is a data access worth recording (who looked at whom, and whether unmasked).
   await auditAs(session, { action: 'appuser.view', targetType: 'app_user', targetId: uid, details: { masked: session.privacy } });
 
-  const [totals, daily, models, events, appAudit] = await Promise.all([userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, 40), appAuditFor(uid)]);
+  const canTraces = session.can('traces:read');
+  const [totals, daily, models, events, appAudit, perf, slow] = await Promise.all([
+    userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, 40), appAuditFor(uid),
+    canTraces ? userPerf(uid, 30) : Promise.resolve(null), canTraces ? slowTraces(30, { uid, limit: 4 }) : Promise.resolve([]),
+  ]);
   const p = session.privacy;
   const shownName = user.auth_deleted && !user.display_name ? 'Deleted account' : user.is_anonymous ? 'Guest user' : null;
   const budgetPct = user.monthly_budget_usd ? totals.month / user.monthly_budget_usd : null;
@@ -111,6 +117,25 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
               </>
             )}
           </div>
+          {perf && perf.requests ? (
+            <div className="card enter" style={{ '--i': 7 } as CSSProperties}>
+              <div className="card-head" style={{ marginBottom: 10 }}><h2 className="title-3">Speed</h2><span className="footnote">last 30 days</span></div>
+              <p className="caption" style={{ marginBottom: 12 }}>
+                New guides: median {duration(perf.p50)}, p95 {duration(perf.p95)} · {num(perf.requests)} requests{perf.errors ? `, ${num(perf.errors)} failed` : ''}
+              </p>
+              <div className="stack" style={{ gap: 10 }}>
+                {slow.map((t) => (
+                  <Link key={t.trace_id} href={`/performance/${t.trace_id}`} className="row" style={{ justifyContent: 'space-between' }}>
+                    <span style={{ minWidth: 0 }}>
+                      <strong style={{ fontWeight: 600 }}>{duration(t.duration_ms)}</strong>{' '}
+                      <span className="caption">{t.cache === 'hit' ? 'cached' : 'new guide'} · {ago(t.occurred_at)}</span>
+                    </span>
+                    <TraceStatus status={t.status} code={t.status_code} />
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <div className="card enter" style={{ '--i': 7 } as CSSProperties}>
             <h2 className="title-3" style={{ marginBottom: 12 }}>App activity</h2>
             {appAudit.length === 0 ? <p className="footnote">No account events.</p> : (

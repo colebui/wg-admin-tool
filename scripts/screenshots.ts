@@ -50,6 +50,19 @@ async function main() {
     await p.locator('details.admin-row').first().locator('summary').click();
   });
   await shot(page, '/settings', 'settings');
+  await shot(page, '/performance', 'performance', async (p) => {
+    await p.locator('.chart svg[role=img]').first().hover({ position: { x: 360, y: 90 } });
+  });
+  await page.goto(`${BASE}/performance`);
+  const trace = await page.locator('a.cell-link[href^="/performance/"]').first().getAttribute('href');
+  await shot(page, trace!, 'trace', async (p) => {
+    await p.locator('details.wf-row summary', { hasText: 'chat gpt-4o' }).first().click();
+    // Show the timeline from its first row, with the GenAI span open below.
+    await p.evaluate(() => {
+      const card = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Timeline')?.closest('section');
+      if (card) window.scrollTo(0, card.getBoundingClientRect().top + window.scrollY - 70);
+    });
+  });
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, colorScheme: scheme, isMobile: true, hasTouch: true });
   const mp = await phone.newPage();
   await signIn(mp, 'viewer');

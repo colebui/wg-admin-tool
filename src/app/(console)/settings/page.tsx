@@ -2,14 +2,15 @@ import type { CSSProperties } from 'react';
 import { requireSession } from '@/lib/session';
 import { config } from '@/lib/config';
 import { listTokens } from '@/lib/tokens';
-import { syncStatus } from '@/lib/worldguide';
+import Link from 'next/link';
+import { syncStatus, TRACES_NOT_DEPLOYED } from '@/lib/worldguide';
 import { permissionsFor, PERMISSIONS, ROLE_LABEL } from '@/lib/rbac';
 import { adminLabel } from '@/lib/admins';
 import { ago } from '@/lib/format';
 import { Sensitive } from '@/components/Sensitive';
 import { Avatar } from '@/components/Avatar';
 import { CreateTokenForm, RevokeTokenForm, SyncButton, Locked } from '@/components/ActionForms';
-import { IconCheck, IconWarning, IconLogout } from '@/components/Icons';
+import { IconCheck, IconChevron, IconWarning, IconLogout } from '@/components/Icons';
 import { signOut } from '../../actions';
 
 export const metadata = { title: 'Settings' };
@@ -56,6 +57,10 @@ export default async function SettingsPage() {
                   {permissionsFor(session.role).map((perm) => <span key={perm} className="badge">{PERMISSIONS[perm].label}</span>)}
                 </div>
               </div>
+              <Link href="/admins" className="list-row">
+                <span className="list-main">Admins, groups and roles</span>
+                <IconChevron width={12} height={12} style={{ color: 'var(--faint)' }} />
+              </Link>
               <form action={signOut} className="list-row">
                 <button className="btn plain" style={{ paddingLeft: 0, color: 'var(--bad)' }}><IconLogout /> Sign out</button>
               </form>
@@ -111,11 +116,14 @@ export default async function SettingsPage() {
             <h2 className="section-label">World Guide backend</h2>
             <div className="list">
               <Row label="adminApi"><Ok ok={wg.configured} yes="Connected" /></Row>
-              {(['users', 'usage', 'audit'] as const).map((stream) => {
+              {(['users', 'usage', 'audit', 'traces'] as const).map((stream) => {
                 const s = sync.find((x) => x.stream === stream);
+                const label = { users: 'Users', usage: 'Usage events', audit: 'App audit events', traces: 'Traces (OpenTelemetry)' }[stream];
                 return (
-                  <Row key={stream} label={stream === 'usage' ? 'Usage events' : stream === 'audit' ? 'App audit events' : 'Users'}>
-                    {s?.last_error ? <span className="badge bad" title={s.last_error}>Error</span> : s?.last_ok_at ? `synced ${ago(s.last_ok_at)}` : 'never synced'}
+                  <Row key={stream} label={label}>
+                    {s?.last_error === TRACES_NOT_DEPLOYED
+                      ? <span className="badge warn" title={s.last_error}><IconWarning /> Backend not deployed</span>
+                      : s?.last_error ? <span className="badge bad" title={s.last_error}>Error</span> : s?.last_ok_at ? `synced ${ago(s.last_ok_at)}` : 'never synced'}
                   </Row>
                 );
               })}
@@ -123,7 +131,7 @@ export default async function SettingsPage() {
                 {session.can('sync:run') ? <SyncButton configured={wg.configured} /> : <Locked text="Editors can run a sync." />}
               </div>
             </div>
-            <p className="list-footer">{wg.configured ? 'Pulls new users, usage and audit events from the adminApi Cloud Function. Schedule GET /api/cron/sync to keep it fresh.' : 'Showing seeded demo data. Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to pull real usage.'}</p>
+            <p className="list-footer">{wg.configured ? 'Pulls new users, usage and audit events and OpenTelemetry traces from the adminApi Cloud Function. Schedule GET /api/cron/sync to keep it fresh.' : 'Showing seeded demo data. Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to pull real usage.'}</p>
           </section>
         </div>
       </div>

@@ -8,6 +8,7 @@ export type Role = (typeof ROLES)[number];
 export const PERMISSIONS = {
   'spend:read': { label: 'View spending dashboard', minRole: 'viewer' },
   'appusers:read': { label: 'View app users and their usage', minRole: 'viewer' },
+  'traces:read': { label: 'View backend performance traces', minRole: 'viewer' },
   'admins:read': { label: 'View admins, groups and roles', minRole: 'viewer' },
   'appusers:write': { label: 'Set budgets and reset free trials', minRole: 'editor' },
   'pii:reveal': { label: 'Turn off privacy mode (see unmasked data)', minRole: 'editor' },

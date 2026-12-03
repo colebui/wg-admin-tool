@@ -49,4 +49,4 @@ it). With the backend unset and `DEMO_LOGIN=true`, trial resets are simulated lo
 - SCIM 2.0 Users and Groups; deactivation revokes sessions instantly.
 - Roles from Entra groups; permissions enforced on the server for every page and action.
 - Append-only, hash-chained audit log with one-click verification.
-- Postgres with plain SQL migrations; 42 integration tests plus Playwright e2e in CI.
+- Postgres with plain SQL migrations; 43 integration tests plus Playwright e2e in CI.

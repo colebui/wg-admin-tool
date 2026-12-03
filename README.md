@@ -91,7 +91,7 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 42 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync
+npm test            # 43 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync
 npm run test:e2e    # Playwright: viewer can't unmask or open the audit log, editor actions are audited
 ```
 

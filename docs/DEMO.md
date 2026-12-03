@@ -11,6 +11,11 @@ npm run db:reset                 # fresh fictional dataset
 npm run build && npm start
 ```
 
+If the same `.env` normally points at real data, also comment out `WORLD_GUIDE_ADMIN_API_URL`
+and `WORLD_GUIDE_ADMIN_API_KEY` while recording. Otherwise **Sync now** pulls real users into
+the demo database and **Reset trial** sends a fictional uid to the real backend (which rejects
+it). With the backend unset and `DEMO_LOGIN=true`, trial resets are simulated locally.
+
 - Browser at 1440×900 (or 1920×1080), 100% zoom, hide bookmarks and extensions.
 - If you'll show Entra, finish [ENTRA-SETUP.md](ENTRA-SETUP.md) first and keep its tabs ready.
   Entra pages show your tenant name and ids: crop or blur them in editing.

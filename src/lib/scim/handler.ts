@@ -43,6 +43,7 @@ async function readJson(req: Request): Promise<unknown> {
  */
 export async function handleScim(req: Request, segments: string[]): Promise<Response> {
   try {
+    if (config.publicDemo) return json(new ScimError(403, 'SCIM is turned off in the public demo').toJSON(), 403);
     const token = await verifyToken('scim', bearer(req));
     if (!token) {
       return json(new ScimError(401, 'A valid SCIM bearer token is required').toJSON(), 401, {

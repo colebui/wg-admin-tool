@@ -24,6 +24,7 @@ export interface ActionState {
 }
 
 const fail = (error: string): ActionState => ({ error });
+const PERSONA_LOCKED = 'The demo sign-in personas are locked in the public demo. Try one of the other admins.';
 
 async function guarded(fn: () => Promise<ActionState>): Promise<ActionState> {
   try {
@@ -153,6 +154,7 @@ export async function setAdminRole(_: ActionState, formData: FormData): Promise<
       return await tx(async (db) => {
         const before = await getAdmin(adminId, db);
         if (!before) return fail('Admin not found.');
+        if (config.publicDemo && before.source === 'demo') return fail(PERSONA_LOCKED);
         await db.query('update admins set role = $2, updated_at = now() where id = $1', [adminId, role]);
         await assertOwnerRemains(db);
         const after = await getAdmin(adminId, db);
@@ -200,6 +202,7 @@ export async function revokeAdminSessions(_: ActionState, formData: FormData): P
     const adminId = String(formData.get('adminId') ?? '');
     const target = await getAdmin(adminId);
     if (!target) return fail('Admin not found.');
+    if (config.publicDemo && target.source === 'demo') return fail(PERSONA_LOCKED);
     const res = await query<{ id_hash: string }>('delete from sessions where admin_id = $1 returning id_hash', [adminId]);
     await auditAs(session, { action: 'admin.sessions.revoke', targetType: 'admin', targetId: adminId, targetName: adminLabel(target), details: { sessions: res.length } });
     revalidatePath('/admins');
@@ -212,6 +215,7 @@ export async function revokeAdminSessions(_: ActionState, formData: FormData): P
 export async function createScimToken(_: ActionState, formData: FormData): Promise<ActionState> {
   return guarded(async () => {
     const session = await requirePermission('tokens:manage', 'token.create');
+    if (config.publicDemo) return fail('Creating SCIM tokens is turned off in the public demo.');
     const name = String(formData.get('name') ?? '').trim().slice(0, 80) || 'Entra ID provisioning';
     const created = await tx(async (db) => {
       const t = await createToken('scim', name, session.admin.id, db);

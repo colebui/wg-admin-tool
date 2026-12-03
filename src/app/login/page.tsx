@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { config } from '@/lib/config';
 import { getSession } from '@/lib/session';
 import { demoSignIn } from '../actions';
+import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { IconGlobe, IconMicrosoft, IconWarning, IconChevron } from '@/components/Icons';
 
 export const metadata = { title: 'Sign in' };
@@ -33,13 +34,16 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <h1 className="title-2">World Guide Admin</h1>
           <p className="subhead" style={{ marginTop: 6 }}>Sign in with your work account to manage spend, users and access.</p>
         </div>
+        <PublicDemoBanner />
         {error && ERRORS[error] ? (
           <div className="notice bad" role="alert" style={{ textAlign: 'left' }}><IconWarning /><span>{ERRORS[error]}</span></div>
         ) : null}
         <a className={`btn large block ${config.entra.configured ? 'primary' : ''}`} href="/auth/login" aria-disabled={!config.entra.configured}>
           <IconMicrosoft width={18} height={18} /> Sign in with Microsoft
         </a>
-        {!config.entra.configured ? <p className="footnote">Entra ID isn’t configured yet. See docs/ENTRA-SETUP.md.</p> : null}
+        {!config.entra.configured ? (
+          <p className="footnote">{config.publicDemo ? 'Microsoft sign-in is turned off in the public demo.' : 'Entra ID isn’t configured yet. See docs/ENTRA-SETUP.md.'}</p>
+        ) : null}
         {config.demoLogin ? (
           <>
             <div className="divider">or explore the demo as</div>

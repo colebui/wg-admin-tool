@@ -11,6 +11,8 @@ const securityHeaders = [
 const config: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ['pg'],
+  // The public demo's nightly reset runs the SQL migrations on the server.
+  outputFileTracingIncludes: { '/api/cron/reset-demo': ['./db/migrations/**/*'] },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

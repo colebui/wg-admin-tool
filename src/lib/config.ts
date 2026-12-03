@@ -10,6 +10,13 @@ const list = (v: string | undefined) =>
     .filter(Boolean);
 
 export const config = {
+  /**
+   * A public, read-mostly showcase: fictional data only, demo sign-in, masking locked on, no Entra,
+   * no SCIM, no World Guide backend, no visitor IPs stored, and a nightly reset via /api/cron/reset-demo.
+   */
+  get publicDemo() {
+    return bool(process.env.PUBLIC_DEMO);
+  },
   get appUrl() {
     return (process.env.APP_URL ?? 'http://localhost:3000').replace(/\/$/, '');
   },
@@ -29,7 +36,7 @@ export const config = {
       tenantId,
       clientId,
       clientSecret,
-      configured: Boolean(tenantId && clientId && clientSecret),
+      configured: !this.publicDemo && Boolean(tenantId && clientId && clientSecret),
       issuer: `https://login.microsoftonline.com/${tenantId}/v2.0`,
       redirectUri: `${this.appUrl}/auth/callback`,
     };
@@ -41,15 +48,15 @@ export const config = {
     return bool(process.env.ALLOW_JIT_SIGNIN);
   },
   get demoLogin() {
-    return bool(process.env.DEMO_LOGIN);
+    return this.publicDemo || bool(process.env.DEMO_LOGIN);
   },
   get forcePrivacyMode() {
-    return bool(process.env.FORCE_PRIVACY_MODE);
+    return this.publicDemo || bool(process.env.FORCE_PRIVACY_MODE);
   },
   get worldGuide() {
     const url = (process.env.WORLD_GUIDE_ADMIN_API_URL ?? '').replace(/\/$/, '');
     const key = process.env.WORLD_GUIDE_ADMIN_API_KEY ?? '';
-    return { url, key, configured: Boolean(url && key) };
+    return { url, key, configured: !this.publicDemo && Boolean(url && key) };
   },
   get cronSecret() {
     return process.env.CRON_SECRET ?? '';

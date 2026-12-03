@@ -12,6 +12,12 @@ Performance screen built on OpenTelemetry traces shows how long each step of a g
 > Everything in the screenshots is fictional seed data, shown with **privacy mode** on:
 > emails, names, ids and IPs are replaced with `***` on the server.
 
+<p align="center">
+  <img src="docs/screenshots/world-guide-app.gif" alt="The World Guide iPhone app: tapping a place on the map and opening its AI-written guide" width="300">
+  <br>
+  <sub>The <a href="https://github.com/colebui/world-tour-guide">World Guide</a> iPhone app this console administers.</sub>
+</p>
+
 ## Highlights
 
 | | |

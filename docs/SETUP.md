@@ -45,6 +45,7 @@ Pick **Owner**, **Editor** or **Viewer** on the sign-in page. Demo sign-in is co
 | `npm run db:reset` | Drops everything, migrates, seeds demo data (refuses in production) |
 | `npm run sync` | One pull from World Guide's adminApi |
 | `npm run token:create -- "name"` | Creates a SCIM token without signing in |
+| `npm run sample:usage` | Adds fictional usage for the users already in the database (ids start with `sample-`); `-- --clear` removes it |
 | `npm test` | Unit + integration tests (needs Postgres; uses `TEST_DATABASE_URL` or `wga_test`) |
 | `npm run test:e2e` | Playwright against a running, seeded server |
 | `npm run screenshots -- --scheme dark` | Regenerates `docs/screenshots` |
@@ -62,7 +63,10 @@ Once it's deployed with an `ADMIN_API_KEY`:
    it would mix fictional users into the real numbers.
 3. Until Entra ID is connected, `npm run db:seed -- --personas-only` adds just the three demo
    sign-in personas so `DEMO_LOGIN=true` works against the real data.
-4. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
+4. Optional: if your real users haven't made many paid calls yet, `npm run sample:usage` adds 90 days
+   of fictional usage for them. Every sample row's id starts with `sample-`, and
+   `npm run sample:usage -- --clear` removes exactly those rows. Until you clear them, totals include made-up spend.
+5. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
 
 Tip: keep two databases, one for real data and one seeded with `npm run db:reset` for recording
 demos, and switch `DATABASE_URL` between them.

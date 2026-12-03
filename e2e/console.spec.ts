@@ -15,7 +15,7 @@ test('viewer is read-only and always masked', async ({ page }) => {
   await expect(page.getByRole('switch', { name: 'Privacy mode' })).toBeDisabled();
   await expect(page.getByRole('link', { name: 'Audit' })).toHaveCount(0);
 
-  for (const path of ['/', '/users', '/admins', '/settings']) {
+  for (const path of ['/', '/users', '/admins', '/settings', '/performance', '/performance?show=errors']) {
     const res = await page.request.get(path);
     expect(await res.text(), `unmasked email on ${path}`).not.toMatch(UNMASKED_EMAIL);
   }
@@ -46,6 +46,21 @@ test('editor can unmask, which is audited, and set a budget', async ({ page }) =
   // Turn it back on for the next run.
   await page.getByRole('switch', { name: 'Privacy mode' }).click();
   await expect(page.getByRole('switch', { name: 'Privacy mode' })).toHaveAttribute('aria-checked', 'true');
+});
+
+test('performance screen shows traces, and a trace opens as a waterfall', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.getByRole('link', { name: 'Performance' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Performance' })).toBeVisible();
+  await expect(page.getByText('By step')).toBeVisible();
+  await expect(page.getByRole('img', { name: /latency/ })).toBeVisible();
+  await page.locator('a.cell-link[href^="/performance/"]').first().click();
+  await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible();
+  const html = await page.content();
+  expect(html, 'unmasked email on a trace').not.toMatch(UNMASKED_EMAIL);
+  // Open the GPT-4o span: its GenAI attributes are listed.
+  await page.locator('details.wf-row summary', { hasText: 'chat gpt-4o' }).click();
+  await expect(page.locator('.kv dt', { hasText: 'gen_ai.usage.output_tokens' }).first()).toBeVisible();
 });
 
 test('owner sees the permission matrix and can verify the audit chain', async ({ page }) => {

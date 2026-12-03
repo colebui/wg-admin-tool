@@ -9,7 +9,7 @@ import { TopBar } from '@/components/TopBar';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { PrivacyToggle } from '@/components/PrivacyToggle';
 import { Avatar } from '@/components/Avatar';
-import { IconChart, IconGear, IconGlobe, IconList, IconLogout, IconShield, IconUsers } from '@/components/Icons';
+import { IconChart, IconGear, IconGlobe, IconList, IconLogout, IconPulse, IconShield, IconUsers } from '@/components/Icons';
 import { signOut } from '../actions';
 
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
@@ -17,7 +17,9 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   const items: NavItem[] = [
     { href: '/', label: 'Overview', icon: <IconChart /> },
     { href: '/users', label: 'Users', icon: <IconUsers /> },
-    { href: '/admins', label: 'Admins', icon: <IconShield /> },
+    { href: '/performance', label: 'Performance', icon: <IconPulse /> },
+    // On phones Admins is reached from Settings, to keep the tab bar at five items.
+    { href: '/admins', label: 'Admins', icon: <IconShield />, tab: false },
     ...(session.can('audit:read') ? [{ href: '/audit', label: 'Audit', icon: <IconList /> }] : []),
     { href: '/settings', label: 'Settings', icon: <IconGear /> },
   ];

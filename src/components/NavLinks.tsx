@@ -7,6 +7,8 @@ export interface NavItem {
   href: string;
   label: string;
   icon: ReactNode;
+  /** false keeps the item out of the phone tab bar (5 slots, like iOS); it stays in the sidebar. */
+  tab?: boolean;
 }
 
 const isActive = (pathname: string, href: string) => (href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`));
@@ -29,7 +31,7 @@ export function TabBar({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
   return (
     <nav className="tabbar" aria-label="Sections">
-      {items.slice(0, 5).map((it) => (
+      {items.filter((it) => it.tab !== false).slice(0, 5).map((it) => (
         <Link key={it.href} href={it.href} className="tab" aria-current={isActive(pathname, it.href) ? 'page' : undefined}>
           {it.icon}
           {it.label}

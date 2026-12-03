@@ -44,3 +44,14 @@ export function avatarHues(id: string): [string, string] {
   const hue = h % 360;
   return [`hsl(${hue} 70% 66%)`, `hsl(${(hue + 40) % 360} 62% 46%)`];
 }
+
+/** 420 ms, 9.8 s, 1 m 12 s. Durations from traces are in milliseconds. */
+export function duration(msValue: number | null | undefined): string {
+  if (msValue === null || msValue === undefined || !Number.isFinite(msValue)) return '—';
+  if (msValue < 1) return '<1 ms';
+  if (msValue < 1000) return `${Math.round(msValue)} ms`;
+  if (msValue < 60_000) return `${(msValue / 1000).toFixed(msValue < 10_000 ? 2 : 1)} s`;
+  return `${Math.floor(msValue / 60_000)} m ${Math.round((msValue % 60_000) / 1000)} s`;
+}
+
+export const pct = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;

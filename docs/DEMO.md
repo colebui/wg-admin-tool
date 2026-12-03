@@ -40,8 +40,13 @@ it). With the backend unset and `DEMO_LOGIN=true`, trial resets are simulated lo
 7. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
    no budget controls. Visit `/audit` → "You don't have access". Sign back in as Owner and
    show the new `access.denied` entry.
-8. **Settings (10s).** SCIM tenant URL and tokens, sync status.
-9. **Close (10s).** GitHub repo: README, tests passing, docs.
+8. **Performance (40s).** Performance tab: hover the latency chart around the slow days about
+   11 days back, point at the per-step bars and the anatomy of a typical guide (photos and
+   narration run in parallel). Open the slowest request, then the GPT-4o span: tokens, time to
+   first chunk, cost below. *"The backend is instrumented with OpenTelemetry: one span per step,
+   GenAI semantic conventions on the model call, and every trace joins to what it cost."*
+9. **Settings (10s).** SCIM tenant URL and tokens, sync status for each stream.
+10. **Close (10s).** GitHub repo: README, tests passing, docs.
 
 ## Talking points
 
@@ -49,4 +54,6 @@ it). With the backend unset and `DEMO_LOGIN=true`, trial resets are simulated lo
 - SCIM 2.0 Users and Groups; deactivation revokes sessions instantly.
 - Roles from Entra groups; permissions enforced on the server for every page and action.
 - Append-only, hash-chained audit log with one-click verification.
-- Postgres with plain SQL migrations; 47 integration tests plus Playwright e2e in CI.
+- OpenTelemetry traces from a serverless backend without a collector: spans assembled per
+  request and written before the response, pulled with the spend data, percentiles in Postgres.
+- Postgres with plain SQL migrations; 54 integration tests plus Playwright e2e in CI.

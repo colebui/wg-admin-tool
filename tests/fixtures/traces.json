@@ -1,0 +1,1033 @@
+{
+ "_note": "Real traces captured from the World Guide backend running in the Firebase emulator (fake uids, fake provider keys).",
+ "events": [
+  {
+   "id": "13211a31c0e0e047b3e13ac08f165bf8",
+   "traceId": "13211a31c0e0e047b3e13ac08f165bf8",
+   "occurredAt": "2026-12-03T21:00:19.649Z",
+   "expireAt": "2027-01-02T21:00:19.649Z",
+   "name": "POST /getPlaceContent",
+   "route": "/getPlaceContent",
+   "status": "ok",
+   "statusCode": 200,
+   "durationMs": 405.26,
+   "uid": "D8KirXquy3lH1ort28DIUBwLgXar",
+   "requestId": null,
+   "placeId": "cached_place",
+   "cache": "hit",
+   "tier": null,
+   "model": null,
+   "spanCount": 11,
+   "errorCount": 0,
+   "service": {
+    "name": "world-guide-functions",
+    "revision": "1"
+   },
+   "spans": [
+    {
+     "spanId": "fbfe88cdf056b7fd",
+     "parentSpanId": null,
+     "name": "POST /getPlaceContent",
+     "kind": "server",
+     "step": "request",
+     "depth": 0,
+     "startOffsetMs": 0,
+     "durationMs": 405.26,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "request",
+      "http.request.method": "POST",
+      "http.route": "/getPlaceContent",
+      "wg.route": "getPlaceContent",
+      "wg.place_id": "cached_place",
+      "user.id": "D8KirXquy3lH1ort28DIUBwLgXar",
+      "wg.cache": "hit",
+      "http.response.status_code": 200
+     },
+     "events": []
+    },
+    {
+     "spanId": "eb1dbdaf9e2c83f4",
+     "parentSpanId": "fbfe88cdf056b7fd",
+     "name": "auth.verify",
+     "kind": "internal",
+     "step": "auth",
+     "depth": 1,
+     "startOffsetMs": 1,
+     "durationMs": 15.29,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "auth"
+     },
+     "events": []
+    },
+    {
+     "spanId": "03dfb8ed3273d15f",
+     "parentSpanId": "fbfe88cdf056b7fd",
+     "name": "metering.request",
+     "kind": "internal",
+     "step": "metering",
+     "depth": 1,
+     "startOffsetMs": 17,
+     "durationMs": 377.12,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "metering",
+      "wg.subscribed": false
+     },
+     "events": []
+    },
+    {
+     "spanId": "c42609eb58e6155d",
+     "parentSpanId": "03dfb8ed3273d15f",
+     "name": "DocumentReference.Get",
+     "kind": "internal",
+     "step": null,
+     "depth": 2,
+     "startOffsetMs": 17,
+     "durationMs": 315.09,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": []
+    },
+    {
+     "spanId": "9dabae0214a6d1a3",
+     "parentSpanId": "c42609eb58e6155d",
+     "name": "BatchGetDocuments",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 17,
+     "durationMs": 314.75,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1",
+      "transactional": false,
+      "doc_count": 1
+     },
+     "events": [
+      {
+       "name": "Firestore.batchGetDocuments: Start",
+       "offsetMs": 252.72,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: First response received",
+       "offsetMs": 326.8,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: Completed",
+       "offsetMs": 331.45,
+       "attributes": {
+        "response_count": 1
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "48145ce9abf9fea6",
+     "parentSpanId": "03dfb8ed3273d15f",
+     "name": "Transaction.Run",
+     "kind": "internal",
+     "step": null,
+     "depth": 2,
+     "startOffsetMs": 333,
+     "durationMs": 60.94,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1",
+      "transaction_type": "READ_WRITE",
+      "attempts_allowed": 5,
+      "attempts_remaining": 4
+     },
+     "events": []
+    },
+    {
+     "spanId": "29cd7d8d03a6a2dd",
+     "parentSpanId": "48145ce9abf9fea6",
+     "name": "Transaction.Get.Document",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 334,
+     "durationMs": 18.66,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": [
+      {
+       "name": "Firestore.batchGetDocuments: Start",
+       "offsetMs": 335.53,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: First response received",
+       "offsetMs": 351.07,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: Completed",
+       "offsetMs": 352.49,
+       "attributes": {
+        "response_count": 2
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "ef766ba5998fce91",
+     "parentSpanId": "48145ce9abf9fea6",
+     "name": "Transaction.Commit",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 354,
+     "durationMs": 39.65,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "transactional": true,
+      "doc_count": 1,
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": []
+    },
+    {
+     "spanId": "7f68a61350921b6c",
+     "parentSpanId": "fbfe88cdf056b7fd",
+     "name": "firestore.get places",
+     "kind": "client",
+     "step": "cache",
+     "depth": 1,
+     "startOffsetMs": 394,
+     "durationMs": 9.96,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "cache",
+      "db.system.name": "firestore",
+      "db.collection.name": "places",
+      "wg.cache": "hit"
+     },
+     "events": []
+    },
+    {
+     "spanId": "7aa534aa32193230",
+     "parentSpanId": "7f68a61350921b6c",
+     "name": "DocumentReference.Get",
+     "kind": "internal",
+     "step": null,
+     "depth": 2,
+     "startOffsetMs": 394,
+     "durationMs": 9.66,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": []
+    },
+    {
+     "spanId": "669ea05cb5a06bc2",
+     "parentSpanId": "7aa534aa32193230",
+     "name": "BatchGetDocuments",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 394,
+     "durationMs": 9.56,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1",
+      "transactional": false,
+      "doc_count": 1
+     },
+     "events": [
+      {
+       "name": "Firestore.batchGetDocuments: Start",
+       "offsetMs": 395.67,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: First response received",
+       "offsetMs": 402.73,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: Completed",
+       "offsetMs": 403.42,
+       "attributes": {
+        "response_count": 1
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ba93d20d2e34209dd51864831dbeebcd",
+   "traceId": "ba93d20d2e34209dd51864831dbeebcd",
+   "occurredAt": "2026-12-03T21:00:21.208Z",
+   "expireAt": "2027-01-02T21:00:21.208Z",
+   "name": "POST /getPlaceContent",
+   "route": "/getPlaceContent",
+   "status": "ok",
+   "statusCode": 401,
+   "durationMs": 0.99,
+   "uid": null,
+   "requestId": null,
+   "placeId": "x",
+   "cache": null,
+   "tier": null,
+   "model": null,
+   "spanCount": 2,
+   "errorCount": 0,
+   "service": {
+    "name": "world-guide-functions",
+    "revision": "1"
+   },
+   "spans": [
+    {
+     "spanId": "667fa49ada4cef06",
+     "parentSpanId": null,
+     "name": "POST /getPlaceContent",
+     "kind": "server",
+     "step": "request",
+     "depth": 0,
+     "startOffsetMs": 0,
+     "durationMs": 0.99,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "request",
+      "http.request.method": "POST",
+      "http.route": "/getPlaceContent",
+      "wg.route": "getPlaceContent",
+      "wg.place_id": "x",
+      "http.response.status_code": 401
+     },
+     "events": []
+    },
+    {
+     "spanId": "0d607cc770cabef4",
+     "parentSpanId": "667fa49ada4cef06",
+     "name": "auth.verify",
+     "kind": "internal",
+     "step": "auth",
+     "depth": 1,
+     "startOffsetMs": 0,
+     "durationMs": 0.56,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "auth",
+      "wg.rejected": "missing_token"
+     },
+     "events": []
+    }
+   ]
+  },
+  {
+   "id": "172d66d3095e2e0eb0e6415db73ad01d",
+   "traceId": "172d66d3095e2e0eb0e6415db73ad01d",
+   "occurredAt": "2026-12-03T21:00:21.232Z",
+   "expireAt": "2027-01-02T21:00:21.232Z",
+   "name": "POST /getPlaceContent",
+   "route": "/getPlaceContent",
+   "status": "error",
+   "statusCode": 500,
+   "durationMs": 1396.14,
+   "uid": "D8KirXquy3lH1ort28DIUBwLgXar",
+   "requestId": "7e6e3e5a-4917-4b82-bd87-d5646209cb23",
+   "placeId": "ChIJ_fake",
+   "cache": "miss",
+   "tier": "standard",
+   "model": null,
+   "spanCount": 19,
+   "errorCount": 5,
+   "service": {
+    "name": "world-guide-functions",
+    "revision": "1"
+   },
+   "spans": [
+    {
+     "spanId": "67e7acb319210a1b",
+     "parentSpanId": null,
+     "name": "POST /getPlaceContent",
+     "kind": "server",
+     "step": "request",
+     "depth": 0,
+     "startOffsetMs": 0,
+     "durationMs": 1396.14,
+     "status": "error",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "request",
+      "http.request.method": "POST",
+      "http.route": "/getPlaceContent",
+      "wg.route": "getPlaceContent",
+      "wg.place_id": "ChIJ_fake",
+      "user.id": "D8KirXquy3lH1ort28DIUBwLgXar",
+      "wg.cache": "miss",
+      "wg.request_id": "7e6e3e5a-4917-4b82-bd87-d5646209cb23",
+      "wg.tier": "standard",
+      "error.type": "Error",
+      "http.response.status_code": 500
+     },
+     "events": [
+      {
+       "name": "exception",
+       "offsetMs": 1395.92,
+       "attributes": {
+        "exception.type": "Error",
+        "exception.message": "Connection error."
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "b05c0d6f21b8184d",
+     "parentSpanId": "67e7acb319210a1b",
+     "name": "auth.verify",
+     "kind": "internal",
+     "step": "auth",
+     "depth": 1,
+     "startOffsetMs": 0,
+     "durationMs": 5.03,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "auth"
+     },
+     "events": []
+    },
+    {
+     "spanId": "40feb1a22776f28c",
+     "parentSpanId": "67e7acb319210a1b",
+     "name": "metering.request",
+     "kind": "internal",
+     "step": "metering",
+     "depth": 1,
+     "startOffsetMs": 5,
+     "durationMs": 31.31,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "metering",
+      "wg.subscribed": false
+     },
+     "events": []
+    },
+    {
+     "spanId": "9da751f428f1d324",
+     "parentSpanId": "40feb1a22776f28c",
+     "name": "DocumentReference.Get",
+     "kind": "internal",
+     "step": null,
+     "depth": 2,
+     "startOffsetMs": 5,
+     "durationMs": 9.46,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": []
+    },
+    {
+     "spanId": "947c3242309bbf18",
+     "parentSpanId": "9da751f428f1d324",
+     "name": "BatchGetDocuments",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 5,
+     "durationMs": 9.42,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1",
+      "transactional": false,
+      "doc_count": 1
+     },
+     "events": [
+      {
+       "name": "Firestore.batchGetDocuments: Start",
+       "offsetMs": 6.46,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: First response received",
+       "offsetMs": 13.48,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: Completed",
+       "offsetMs": 14.36,
+       "attributes": {
+        "response_count": 1
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "f74c4342b8f20c52",
+     "parentSpanId": "40feb1a22776f28c",
+     "name": "Transaction.Run",
+     "kind": "internal",
+     "step": null,
+     "depth": 2,
+     "startOffsetMs": 15,
+     "durationMs": 21.5,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1",
+      "transaction_type": "READ_WRITE",
+      "attempts_allowed": 5,
+      "attempts_remaining": 4
+     },
+     "events": []
+    },
+    {
+     "spanId": "fc91078f953dc9d4",
+     "parentSpanId": "f74c4342b8f20c52",
+     "name": "Transaction.Get.Document",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 16,
+     "durationMs": 10.1,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": [
+      {
+       "name": "Firestore.batchGetDocuments: Start",
+       "offsetMs": 17.27,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: First response received",
+       "offsetMs": 24.6,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: Completed",
+       "offsetMs": 25.97,
+       "attributes": {
+        "response_count": 2
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "e33f422e8478a20c",
+     "parentSpanId": "f74c4342b8f20c52",
+     "name": "Transaction.Commit",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 26,
+     "durationMs": 9.84,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "transactional": true,
+      "doc_count": 1,
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": []
+    },
+    {
+     "spanId": "e4fb3f07936a15e7",
+     "parentSpanId": "67e7acb319210a1b",
+     "name": "firestore.get places",
+     "kind": "client",
+     "step": "cache",
+     "depth": 1,
+     "startOffsetMs": 36,
+     "durationMs": 6.14,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "cache",
+      "db.system.name": "firestore",
+      "db.collection.name": "places",
+      "wg.cache": "miss"
+     },
+     "events": []
+    },
+    {
+     "spanId": "293184bdfaf94e81",
+     "parentSpanId": "e4fb3f07936a15e7",
+     "name": "DocumentReference.Get",
+     "kind": "internal",
+     "step": null,
+     "depth": 2,
+     "startOffsetMs": 36,
+     "durationMs": 6.1,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": []
+    },
+    {
+     "spanId": "b33aa4c11fbc3cac",
+     "parentSpanId": "293184bdfaf94e81",
+     "name": "BatchGetDocuments",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 36,
+     "durationMs": 6.07,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1",
+      "transactional": false,
+      "doc_count": 1
+     },
+     "events": [
+      {
+       "name": "Firestore.batchGetDocuments: Start",
+       "offsetMs": 37.37,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: First response received",
+       "offsetMs": 41.4,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: Completed",
+       "offsetMs": 41.94,
+       "attributes": {
+        "response_count": 1
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "5aea670da80bfe62",
+     "parentSpanId": "67e7acb319210a1b",
+     "name": "metering.generation",
+     "kind": "internal",
+     "step": "metering",
+     "depth": 1,
+     "startOffsetMs": 42,
+     "durationMs": 18.17,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "wg.step": "metering",
+      "wg.subscribed": false
+     },
+     "events": []
+    },
+    {
+     "spanId": "9c4872dd910a074a",
+     "parentSpanId": "5aea670da80bfe62",
+     "name": "Transaction.Run",
+     "kind": "internal",
+     "step": null,
+     "depth": 2,
+     "startOffsetMs": 43,
+     "durationMs": 17.9,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1",
+      "transaction_type": "READ_WRITE",
+      "attempts_allowed": 5,
+      "attempts_remaining": 4
+     },
+     "events": []
+    },
+    {
+     "spanId": "657fe7bc4e275002",
+     "parentSpanId": "9c4872dd910a074a",
+     "name": "Transaction.Get.Document",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 44,
+     "durationMs": 7.07,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": [
+      {
+       "name": "Firestore.batchGetDocuments: Start",
+       "offsetMs": 45.31,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: First response received",
+       "offsetMs": 49.83,
+       "attributes": {}
+      },
+      {
+       "name": "Firestore.batchGetDocuments: Completed",
+       "offsetMs": 50.96,
+       "attributes": {
+        "response_count": 2
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "e018520af8c9a967",
+     "parentSpanId": "9c4872dd910a074a",
+     "name": "Transaction.Commit",
+     "kind": "internal",
+     "step": null,
+     "depth": 3,
+     "startOffsetMs": 51,
+     "durationMs": 9.19,
+     "status": "unset",
+     "statusMessage": null,
+     "attributes": {
+      "transactional": true,
+      "doc_count": 1,
+      "otel.scope.name": "@google-cloud/firestore",
+      "otel.scope.version": "7.11.6",
+      "gcp.firestore.settings.project_id": "demo-wg",
+      "gcp.firestore.settings.database_id": "(default)",
+      "gcp.firestore.settings.host": "127.0.0.1:8080",
+      "gcp.firestore.settings.max_idle_channels": 1,
+      "gcp.firestore.settings.initial_retry_delay": "0.1s",
+      "gcp.firestore.settings.initial_rpc_timeout": "60s",
+      "gcp.firestore.settings.total_timeout": "600s",
+      "gcp.firestore.settings.max_retry_delay": "60s",
+      "gcp.firestore.settings.max_rpc_timeout": "60s",
+      "gcp.firestore.settings.retry_delay_multiplier": "1.3",
+      "gcp.firestore.settings.rpc_timeout_multiplier": "1"
+     },
+     "events": []
+    },
+    {
+     "spanId": "45f0a2ba1477bb52",
+     "parentSpanId": "67e7acb319210a1b",
+     "name": "GET places.googleapis.com",
+     "kind": "client",
+     "step": "places",
+     "depth": 1,
+     "startOffsetMs": 61,
+     "durationMs": 120.98,
+     "status": "error",
+     "statusMessage": "HTTP 400",
+     "attributes": {
+      "wg.step": "places",
+      "http.request.method": "GET",
+      "server.address": "places.googleapis.com",
+      "url.path": "/v1/places/ChIJ_fake",
+      "http.response.status_code": 400,
+      "error.type": "400"
+     },
+     "events": []
+    },
+    {
+     "spanId": "7958b6512ea42687",
+     "parentSpanId": "67e7acb319210a1b",
+     "name": "wikipedia.grounding",
+     "kind": "internal",
+     "step": "wikipedia",
+     "depth": 1,
+     "startOffsetMs": 183,
+     "durationMs": 5.47,
+     "status": "error",
+     "statusMessage": "fetch failed",
+     "attributes": {
+      "wg.step": "wikipedia",
+      "error.type": "TypeError",
+      "wg.wikipedia.found": false
+     },
+     "events": [
+      {
+       "name": "exception",
+       "offsetMs": 188.43,
+       "attributes": {
+        "exception.type": "TypeError",
+        "exception.message": "fetch failed"
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "fc9bad56e2122060",
+     "parentSpanId": "7958b6512ea42687",
+     "name": "GET en.wikipedia.org",
+     "kind": "client",
+     "step": "wikipedia",
+     "depth": 2,
+     "startOffsetMs": 183,
+     "durationMs": 4.85,
+     "status": "error",
+     "statusMessage": "fetch failed",
+     "attributes": {
+      "wg.step": "wikipedia",
+      "http.request.method": "GET",
+      "server.address": "en.wikipedia.org",
+      "url.path": "/w/api.php",
+      "error.type": "TypeError"
+     },
+     "events": [
+      {
+       "name": "exception",
+       "offsetMs": 187.77,
+       "attributes": {
+        "exception.type": "TypeError",
+        "exception.message": "fetch failed"
+       }
+      }
+     ]
+    },
+    {
+     "spanId": "1587401679ac9d1c",
+     "parentSpanId": "67e7acb319210a1b",
+     "name": "chat gpt-4o",
+     "kind": "client",
+     "step": "llm",
+     "depth": 1,
+     "startOffsetMs": 189,
+     "durationMs": 1205.42,
+     "status": "error",
+     "statusMessage": "Connection error.",
+     "attributes": {
+      "wg.step": "llm",
+      "gen_ai.operation.name": "chat",
+      "gen_ai.provider.name": "openai",
+      "gen_ai.request.model": "gpt-4o",
+      "gen_ai.request.temperature": 0.8,
+      "gen_ai.request.stream": false,
+      "gen_ai.output.type": "json",
+      "server.address": "api.openai.com",
+      "wg.prompt_version": "2.0.0",
+      "error.type": "Error"
+     },
+     "events": [
+      {
+       "name": "exception",
+       "offsetMs": 1394.38,
+       "attributes": {
+        "exception.type": "Error",
+        "exception.message": "Connection error."
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,291 @@
+// Queries behind the Performance screen: OpenTelemetry traces synced from the World Guide backend
+// (adminApi GET /traces, contract in world-tour-guide docs/tracing.md).
+import { one, query } from './db';
+
+/** Pipeline steps in the order a guide runs them (wg.step on each span). */
+export const STEPS = ['auth', 'metering', 'cache', 'places', 'wikipedia', 'llm', 'photos', 'tts', 'storage'] as const;
+export type Step = (typeof STEPS)[number];
+export const STEP_LABEL: Record<string, string> = {
+  request: 'Whole request',
+  auth: 'Sign-in check',
+  metering: 'Free-tier check',
+  cache: 'Guide cache',
+  places: 'Google Places lookup',
+  wikipedia: 'Wikipedia grounding',
+  llm: 'GPT-4o writing',
+  photos: 'Commons photos',
+  tts: 'Narration (TTS)',
+  storage: 'Audio upload',
+};
+/** Friendlier names for spans that share a step (two metering checks, cache read and write). */
+export const SPAN_LABEL: Record<string, string> = {
+  'metering.request': 'Free-tier check',
+  'metering.generation': 'Daily generation cap',
+  'firestore.get places': 'Guide cache lookup',
+  'firestore.set places': 'Save guide to cache',
+};
+export const spanLabel = (name: string, step: string | null) => SPAN_LABEL[name] ?? STEP_LABEL[step ?? ''] ?? name;
+
+/** Below this many generations in the prior window, a "vs prior" comparison is noise. */
+export const MIN_PRIOR_SAMPLE = 20;
+
+export const stepOrder = (s: string | null) => {
+  const i = STEPS.indexOf(s as Step);
+  return i < 0 ? STEPS.length : i;
+};
+
+/** Expected rejections (no token, out of free days, rate limited): outcomes, not errors. */
+export const REJECTED_CODES = [401, 402, 429];
+
+function since(days: number, offsetWindows = 0) {
+  const end = new Date(Date.now() - offsetWindows * days * 86_400_000);
+  return { start: new Date(end.getTime() - days * 86_400_000), end };
+}
+
+export interface PerfSummary {
+  requests: number;
+  generations: number;
+  hits: number;
+  errors: number;
+  rejected: number;
+  p50Gen: number | null;
+  p95Gen: number | null;
+  p50Hit: number | null;
+  ttfc: number | null; // median GPT-4o time to first chunk (streaming), seconds
+}
+
+async function summaryFor(start: Date, end: Date): Promise<PerfSummary> {
+  const row = await one<PerfSummary>(
+    `select count(*)::int as "requests",
+            count(*) filter (where cache = 'miss')::int as "generations",
+            count(*) filter (where cache = 'hit')::int as "hits",
+            count(*) filter (where status = 'error')::int as "errors",
+            count(*) filter (where status_code = any($3::int[]))::int as "rejected",
+            percentile_cont(0.5) within group (order by duration_ms) filter (where cache = 'miss' and status = 'ok') as "p50Gen",
+            percentile_cont(0.95) within group (order by duration_ms) filter (where cache = 'miss' and status = 'ok') as "p95Gen",
+            percentile_cont(0.5) within group (order by duration_ms) filter (where cache = 'hit' and status = 'ok') as "p50Hit",
+            (select percentile_cont(0.5) within group (order by (s.attributes->>'gen_ai.response.time_to_first_chunk')::float8)
+               from trace_spans s join traces t2 using (trace_id)
+              where t2.occurred_at >= $1 and t2.occurred_at < $2 and s.step = 'llm'
+                and s.attributes ? 'gen_ai.response.time_to_first_chunk') as "ttfc"
+       from traces where occurred_at >= $1 and occurred_at < $2`,
+    [start, end, REJECTED_CODES],
+  );
+  return row!;
+}
+
+export async function perfSummary(days: number) {
+  const cur = since(days);
+  const prev = since(days, 1);
+  const [current, previous] = await Promise.all([summaryFor(cur.start, cur.end), summaryFor(prev.start, prev.end)]);
+  return { current, previous };
+}
+
+export interface StepStat {
+  step: string;
+  calls: number;
+  p50: number;
+  p95: number;
+  errors: number;
+}
+
+/** Latency and failures per pipeline step (the root's direct children only). */
+export async function stepStats(days: number, uid?: string) {
+  const { start } = since(days);
+  const rows = await query<StepStat>(
+    `select s.step, count(*)::int as calls,
+            percentile_cont(0.5) within group (order by s.duration_ms) as p50,
+            percentile_cont(0.95) within group (order by s.duration_ms) as p95,
+            count(*) filter (where s.status = 'error')::int as errors
+       from trace_spans s join traces t using (trace_id)
+      where t.occurred_at >= $1 and s.depth = 1 and s.step is not null and ($2::text is null or t.uid = $2)
+      group by s.step`,
+    [start, uid ?? null],
+  );
+  return rows.sort((a, b) => stepOrder(a.step) - stepOrder(b.step));
+}
+
+export interface AnatomyRow {
+  name: string;
+  step: string;
+  start: number; // median offset from the request start, ms
+  duration: number; // median duration, ms
+  share: number; // share of generations that include this span
+}
+
+/**
+ * A typical successful guide generation: median start and duration of each step span, so the
+ * page can draw one representative waterfall (and show what runs in parallel).
+ */
+export async function typicalGeneration(days: number): Promise<{ total: number; rows: AnatomyRow[]; n: number }> {
+  const { start } = since(days);
+  const base = await one<{ n: number; total: number | null }>(
+    `select count(*)::int as n, percentile_cont(0.5) within group (order by duration_ms) as total
+       from traces where occurred_at >= $1 and cache = 'miss' and status = 'ok'`,
+    [start],
+  );
+  if (!base?.n) return { total: 0, rows: [], n: 0 };
+  // Group text_to_speech / chat spans by step, not by model, so both tiers land on one row.
+  const rows = await query<AnatomyRow>(
+    `select min(x.name) as name, x.step,
+            percentile_cont(0.5) within group (order by x.start_offset_ms) as start,
+            percentile_cont(0.5) within group (order by x.duration_ms) as duration,
+            count(distinct x.trace_id)::float8 / $2 as share
+       from (select s.*, case when s.step in ('llm', 'tts') then s.step else s.name end as grp
+               from trace_spans s join traces t using (trace_id)
+              where t.occurred_at >= $1 and t.cache = 'miss' and t.status = 'ok' and s.depth = 1) x
+      group by x.step, x.grp
+     having count(distinct x.trace_id)::float8 / $2 >= 0.2
+      order by start`,
+    [start, base.n],
+  );
+  return { total: base.total ?? 0, rows, n: base.n };
+}
+
+export interface DailyLatency {
+  day: string;
+  p50: number | null;
+  p95: number | null;
+  requests: number;
+  errors: number;
+}
+
+/** Per day: p50 / p95 of successful generations, plus request and error counts. */
+export async function dailyLatency(days: number): Promise<DailyLatency[]> {
+  const end = new Date();
+  end.setUTCHours(24, 0, 0, 0);
+  const start = new Date(end.getTime() - days * 86_400_000);
+  return query<DailyLatency>(
+    `with d as (select generate_series($1::timestamptz, $2::timestamptz - interval '1 day', interval '1 day') as day)
+     select to_char(d.day at time zone 'UTC', 'YYYY-MM-DD') as day,
+            percentile_cont(0.5) within group (order by t.duration_ms) filter (where t.cache = 'miss' and t.status = 'ok') as p50,
+            percentile_cont(0.95) within group (order by t.duration_ms) filter (where t.cache = 'miss' and t.status = 'ok') as p95,
+            count(t.trace_id)::int as requests,
+            count(t.trace_id) filter (where t.status = 'error')::int as errors
+       from d left join traces t on t.occurred_at >= d.day and t.occurred_at < d.day + interval '1 day'
+      group by d.day order by d.day`,
+    [start, end],
+  );
+}
+
+export interface FailureRow {
+  step: string | null;
+  name: string;
+  error_type: string | null;
+  message: string | null;
+  count: number;
+  last_at: Date;
+  last_trace: string;
+}
+
+/** The most common failing spans (steps that failed, even when the guide was still returned). */
+export async function topFailures(days: number, limit = 6) {
+  const { start } = since(days);
+  return query<FailureRow>(
+    `select s.step, min(s.name) as name, s.attributes->>'error.type' as error_type, min(s.status_message) as message,
+            count(*)::int as count, max(t.occurred_at) as last_at,
+            (array_agg(t.trace_id order by t.occurred_at desc))[1] as last_trace
+       from trace_spans s join traces t using (trace_id)
+      where t.occurred_at >= $1 and s.status = 'error' and s.depth >= 1
+        and not exists (select 1 from trace_spans c where c.trace_id = s.trace_id and c.parent_span_id = s.span_id and c.status = 'error')
+      group by s.step, s.attributes->>'error.type'
+      order by count desc limit $2`,
+    [start, limit],
+  );
+}
+
+export interface TraceRow {
+  trace_id: string;
+  occurred_at: Date;
+  name: string;
+  route: string | null;
+  status: 'ok' | 'error';
+  status_code: number | null;
+  duration_ms: number;
+  uid: string | null;
+  request_id: string | null;
+  place_id: string | null;
+  cache: 'hit' | 'miss' | null;
+  tier: string | null;
+  model: string | null;
+  span_count: number;
+  error_count: number;
+  service_revision: string | null;
+  email: string | null;
+  display_name: string | null;
+  is_anonymous: boolean | null;
+  cost: number | null;
+}
+
+const TRACE_COLS = `t.*, u.email, u.display_name, u.is_anonymous,
+  (select sum(e.cost_usd)::float8 from usage_events e where t.request_id is not null and e.request_id = t.request_id) as cost`;
+
+/** Slowest successful requests, or the latest failed ones, in the window; optionally for one user. */
+export async function slowTraces(days: number, opts: { uid?: string; errorsOnly?: boolean; limit?: number } = {}) {
+  const { start } = since(days);
+  return query<TraceRow>(
+    `select ${TRACE_COLS}
+       from traces t left join app_users u on u.uid = t.uid
+      where t.occurred_at >= $1 and ($2::text is null or t.uid = $2) and (t.status = 'error') = $3
+      order by ${opts.errorsOnly ? 't.occurred_at desc' : 't.duration_ms desc'} limit $4`,
+    [start, opts.uid ?? null, Boolean(opts.errorsOnly), opts.limit ?? 12],
+  );
+}
+
+export interface SpanRow {
+  span_id: string;
+  parent_span_id: string | null;
+  name: string;
+  kind: string;
+  step: string | null;
+  depth: number;
+  start_offset_ms: number;
+  duration_ms: number;
+  status: 'ok' | 'error' | 'unset';
+  status_message: string | null;
+  attributes: Record<string, unknown>;
+  events: { name: string; offsetMs: number; attributes: Record<string, unknown> }[];
+}
+
+export const getTrace = (id: string) =>
+  one<TraceRow>(`select ${TRACE_COLS} from traces t left join app_users u on u.uid = t.uid where t.trace_id = $1`, [id]);
+
+/** Spans in tree order (each parent followed by its children), for the waterfall. */
+export async function traceSpans(id: string): Promise<SpanRow[]> {
+  const rows = await query<SpanRow>(`select * from trace_spans where trace_id = $1 order by start_offset_ms, depth`, [id]);
+  const children = new Map<string | null, SpanRow[]>();
+  for (const r of rows) {
+    const key = r.parent_span_id && rows.some((p) => p.span_id === r.parent_span_id) ? r.parent_span_id : null;
+    children.set(key, [...(children.get(key) ?? []), r]);
+  }
+  const out: SpanRow[] = [];
+  const walk = (parent: string | null) => {
+    for (const r of children.get(parent) ?? []) {
+      out.push(r);
+      walk(r.span_id);
+    }
+  };
+  walk(null);
+  return out;
+}
+
+export const traceCost = (requestId: string) =>
+  query<{ provider: string; model: string; operation: string; cost_usd: number; input_tokens: number; output_tokens: number; characters: number }>(
+    `select provider, model, operation, cost_usd::float8, input_tokens, output_tokens, characters
+       from usage_events where request_id = $1 order by occurred_at`,
+    [requestId],
+  );
+
+/** Per-user latency figures for the user detail page. */
+export async function userPerf(uid: string, days = 30) {
+  const { start } = since(days);
+  return (await one<{ requests: number; errors: number; p50: number | null; p95: number | null }>(
+    `select count(*)::int as requests, count(*) filter (where status = 'error')::int as errors,
+            percentile_cont(0.5) within group (order by duration_ms) filter (where cache = 'miss' and status = 'ok') as p50,
+            percentile_cont(0.95) within group (order by duration_ms) filter (where cache = 'miss' and status = 'ok') as p95
+       from traces where uid = $1 and occurred_at >= $2`,
+    [uid, start],
+  ))!;
+}
+
+export const hasTraces = async () => Boolean(await one('select 1 from traces limit 1'));

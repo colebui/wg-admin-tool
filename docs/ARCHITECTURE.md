@@ -17,7 +17,7 @@ flowchart LR
   DB[(Postgres)]
   subgraph WG["World Guide backend (Firebase)"]
     API[adminApi Cloud Function]
-    FS[(Firestore<br/>usage_events, audit_log, users)]
+    FS[(Firestore<br/>usage_events, audit_log,<br/>users, traces)]
   end
   Admin((Admin)) -- browser --> UI
   Admin -- sign in --> AR
@@ -35,6 +35,9 @@ flowchart LR
 - **Spend data** is pulled from World Guide's `adminApi` and stored in Postgres, so the
   dashboard is fast and keeps working if the backend is down. Contract:
   [world-tour-guide `docs/usage-and-audit.md`](https://github.com/colebui/world-tour-guide/blob/main/docs/usage-and-audit.md).
+- **Performance data** is OpenTelemetry traces (one per guide request, a span per pipeline
+  step) that the backend writes to Firestore and the same sync pulls into `traces` and
+  `trace_spans`. See [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Code map
 
@@ -47,7 +50,8 @@ src/
     scim/v2/[...path]      SCIM route → lib/scim/handler.ts
     api/audit/export       CSV export (audit:read, masked by privacy mode)
     api/cron/sync          scheduled pull (CRON_SECRET)
-    (console)/             authenticated pages: overview, users, users/[uid], admins, audit, settings
+    (console)/             authenticated pages: overview, users, users/[uid], performance,
+                           performance/[traceId], admins, audit, settings
     actions.ts             every mutation (server actions), each permission-checked and audited
   lib/
     db.ts                  pg pool, query/one/tx helpers
@@ -60,10 +64,11 @@ src/
     mask.ts                privacy-mode masking (***)
     scim/                  filter parser, PATCH engine, Users, Groups, discovery, handler
     spend.ts               dashboard queries
+    traces.ts              Performance queries (percentiles, per-step stats, waterfall, failures)
     worldguide.ts          adminApi client + cursor sync + account-delete anonymisation
     tokens.ts              hashed bearer tokens (SCIM)
 db/migrations/             plain SQL, applied in order by scripts/migrate.ts
-scripts/                   migrate, seed (demo data), sync, screenshots
+scripts/                   migrate, seed (demo data and demo traces), demo-traces, sync, screenshots
 tests/                     vitest: unit + integration against real Postgres
 e2e/                       Playwright: RBAC, masking, audit flows in a real browser
 ```
@@ -78,6 +83,9 @@ erDiagram
   admins ||--o{ api_tokens : created
   app_users ||--o{ usage_events : "spent (uid)"
   app_users ||--o{ app_audit_events : "target (uid)"
+  app_users ||--o{ traces : "requested (uid)"
+  traces ||--o{ trace_spans : has
+  traces }o--o{ usage_events : "request_id"
 
   admins { uuid id PK; text external_id UK; text oidc_subject UK; text user_name UK; bool active; admin_role role; text source }
   admin_groups { uuid id PK; text external_id UK; text display_name UK; admin_role role }
@@ -87,6 +95,8 @@ erDiagram
   usage_events { text id PK; text uid; timestamptz occurred_at; text provider; text model; int input_tokens; int output_tokens; int characters; numeric cost_usd }
   app_audit_events { text id PK; text action; text target_uid; jsonb details }
   audit_log { bigserial id PK; text action; text outcome; jsonb details; text prev_hash; text hash }
+  traces { text trace_id PK; timestamptz occurred_at; text status; float duration_ms; text uid; text request_id; text cache }
+  trace_spans { text trace_id PK; text span_id PK; text parent_span_id; text step; int depth; float duration_ms; jsonb attributes }
   sync_state { text stream PK; text cursor; timestamptz last_ok_at }
 ```
 
@@ -112,6 +122,7 @@ Defined once in [`src/lib/rbac.ts`](../src/lib/rbac.ts) and rendered on the Admi
 | Set budgets and reset free trials (`appusers:write`) | | ✓ | ✓ |
 | Turn off privacy mode (`pii:reveal`) | | ✓ | ✓ |
 | View and export the audit log (`audit:read`) | | ✓ | ✓ |
+| View backend performance traces (`traces:read`) | ✓ | ✓ | ✓ |
 | Run a World Guide sync (`sync:run`) | | ✓ | ✓ |
 | Change roles and group mappings (`admins:write`) | | | ✓ |
 | Create and revoke SCIM tokens (`tokens:manage`) | | | ✓ |
@@ -138,11 +149,14 @@ because a database superuser could rewrite the entire chain.
 
 ## Sync from World Guide
 
-`syncWorldGuide()` pages through `GET /users`, `/usage` and `/audit` with `nextCursor`,
-upserting by id. Usage and audit resume from the last stored cursor; users are re-read in
-full each run because they're paged by uid. When an `account.delete` event arrives, the
-console anonymises its copy (usage `uid → "deleted"`, email and name dropped) to match the
-backend. Trigger it from **Settings → Sync now**, `npm run sync`, or a scheduler calling
+`syncWorldGuide()` pages through `GET /users`, `/usage`, `/audit` and `/traces` with
+`nextCursor`, upserting by id. Usage, audit and traces resume from the last stored cursor;
+users are re-read in full each run because they're paged by uid. A trace's spans are written
+once, when the trace is first inserted. If the backend answers `404` for `/traces` (deployed
+before tracing), that stream records "backend not deployed" and the others still succeed.
+When an `account.delete` event arrives, the console anonymises its copy (usage and traces
+`uid → "deleted"`, `user.id` in span attributes replaced, email and name dropped) to match
+the backend. Trigger it from **Settings → Sync now**, `npm run sync`, or a scheduler calling
 `GET /api/cron/sync` with `Authorization: Bearer $CRON_SECRET`.
 
 ## Why these choices
@@ -154,3 +168,6 @@ backend. Trigger it from **Settings → Sync now**, `npm run sync`, or a schedul
 - **Server-side sessions** instead of JWTs: deprovisioning has to revoke access instantly.
 - **Server-side masking**: a screen recording or "view source" can't leak what was never sent.
 - **Pull sync**: the Firebase backend doesn't need to know where the console runs.
+- **Traces in the same pull**, not an OTLP collector or a tracing vendor: no extra credentials
+  or infrastructure, and every trace joins to its cost by request id. At much larger volume,
+  raw spans would move to a tracing backend and only summaries would stay here.

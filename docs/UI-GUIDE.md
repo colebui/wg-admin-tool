@@ -182,6 +182,13 @@ Never: infinite decorative loops, parallax, bounce on data, animations over 600m
 - Thin bars (≤24px) with 4px rounded data ends, square at the baseline, 2px surface gap between stacked segments.
 - Hairline gridlines, round tick values ($0, $5, $10…), one y-axis only.
 - A legend whenever there are 2+ series; a tooltip on hover with the per-series values and total.
+- Line charts (latency over time): 2px lines, the headline series in accent and a reference series
+  dashed in a muted ink so they never rely on color alone, labeled at their right end; a vertical
+  crosshair with dots and a tooltip on hover; the line breaks on days with no data instead of
+  dropping to zero. Lines draw in once from left to right (`--t-slow`).
+- Waterfalls (a trace's spans): one row per span on a shared time axis, indented by depth;
+  top-level steps in accent, nested spans in a lighter tint of it, failures in red with a
+  "Failed" label. A row opens like a disclosure row to show its attributes.
 - Every chart has an equivalent table for screen readers.
 
 ## 9. Privacy and sensitive data

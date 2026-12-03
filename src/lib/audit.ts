@@ -1,0 +1,175 @@
+import { query, tx, type Queryable } from './db';
+import { sha256 } from './crypto';
+
+export type AuditActorType = 'admin' | 'scim' | 'system';
+export type AuditOutcome = 'success' | 'denied' | 'failure';
+
+export interface AuditEntry {
+  actorType: AuditActorType;
+  actorId?: string | null;
+  actorName?: string | null;
+  action: string;
+  targetType?: string | null;
+  targetId?: string | null;
+  targetName?: string | null;
+  outcome?: AuditOutcome;
+  ip?: string | null;
+  userAgent?: string | null;
+  details?: Record<string, unknown>;
+  /** Only for seeding/backfill. Defaults to now. Must not go backwards relative to the previous row. */
+  occurredAt?: Date;
+}
+
+export interface AuditRow {
+  id: number;
+  occurred_at: Date;
+  actor_type: AuditActorType;
+  actor_id: string | null;
+  actor_name: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  target_name: string | null;
+  outcome: AuditOutcome;
+  ip: string | null;
+  user_agent: string | null;
+  details: Record<string, unknown>;
+  prev_hash: string | null;
+  hash: string;
+}
+
+/** JSON with object keys sorted at every level, so jsonb round-trips hash identically. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    const obj = value as Record<string, unknown>;
+    return `{${Object.keys(obj)
+      .filter((k) => obj[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value instanceof Date ? value.toISOString() : value ?? null);
+}
+
+type HashInput = Omit<AuditRow, 'id' | 'hash'>;
+
+export function computeHash(row: HashInput): string {
+  const body = canonicalJson({
+    occurred_at: row.occurred_at,
+    actor_type: row.actor_type,
+    actor_id: row.actor_id,
+    actor_name: row.actor_name,
+    action: row.action,
+    target_type: row.target_type,
+    target_id: row.target_id,
+    target_name: row.target_name,
+    outcome: row.outcome,
+    ip: row.ip,
+    user_agent: row.user_agent,
+    details: row.details,
+  });
+  return sha256(`${row.prev_hash ?? 'GENESIS'}|${body}`);
+}
+
+// Any constant works; it just has to be the same for every writer.
+const AUDIT_LOCK_KEY = 0x5741_4144; // "WAAD"
+
+async function insert(entry: AuditEntry, db: Queryable): Promise<AuditRow> {
+  // Serialise writers so each row links to the true previous row. The lock is released at commit.
+  await db.query('select pg_advisory_xact_lock($1)', [AUDIT_LOCK_KEY]);
+  const prev = await db.query<{ hash: string }>('select hash from audit_log order by id desc limit 1');
+  // Set the time here (millisecond precision) rather than with now(), so the hash round-trips.
+  const occurredAt = entry.occurredAt ?? new Date();
+  const row: HashInput = {
+    occurred_at: occurredAt,
+    actor_type: entry.actorType,
+    actor_id: entry.actorId ?? null,
+    actor_name: entry.actorName ?? null,
+    action: entry.action,
+    target_type: entry.targetType ?? null,
+    target_id: entry.targetId ?? null,
+    target_name: entry.targetName ?? null,
+    outcome: entry.outcome ?? 'success',
+    ip: entry.ip ?? null,
+    user_agent: entry.userAgent ?? null,
+    details: entry.details ?? {},
+    prev_hash: prev.rows[0]?.hash ?? null,
+  };
+  const hash = computeHash(row);
+  const res = await db.query<AuditRow>(
+    `insert into audit_log (occurred_at, actor_type, actor_id, actor_name, action, target_type, target_id,
+       target_name, outcome, ip, user_agent, details, prev_hash, hash)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *`,
+    [
+      row.occurred_at, row.actor_type, row.actor_id, row.actor_name, row.action, row.target_type,
+      row.target_id, row.target_name, row.outcome, row.ip, row.user_agent, row.details, row.prev_hash, hash,
+    ],
+  );
+  return res.rows[0]!;
+}
+
+/**
+ * Appends one entry. Pass `db` (a client inside an open transaction) to commit the audit row
+ * atomically with the change it describes; otherwise it runs in its own transaction.
+ */
+export async function recordAudit(entry: AuditEntry, db?: Queryable): Promise<AuditRow> {
+  if (db) return insert(entry, db);
+  return tx((client) => insert(entry, client));
+}
+
+export interface ChainReport {
+  ok: boolean;
+  checked: number;
+  firstBadId: number | null;
+  reason: string | null;
+}
+
+/** Walks the whole chain and recomputes every hash. */
+export async function verifyAuditChain(db?: Queryable): Promise<ChainReport> {
+  const rows = await query<AuditRow>('select * from audit_log order by id asc', [], db);
+  let prevHash: string | null = null;
+  for (const row of rows) {
+    if (row.prev_hash !== prevHash) {
+      return { ok: false, checked: rows.length, firstBadId: row.id, reason: 'Link to previous entry is broken (a row was removed or reordered).' };
+    }
+    if (computeHash(row) !== row.hash) {
+      return { ok: false, checked: rows.length, firstBadId: row.id, reason: 'Entry contents do not match its hash (the row was edited).' };
+    }
+    prevHash = row.hash;
+  }
+  return { ok: true, checked: rows.length, firstBadId: null, reason: null };
+}
+
+export interface AuditFilter {
+  q?: string;
+  action?: string;
+  outcome?: AuditOutcome;
+  actorType?: AuditActorType;
+  limit?: number;
+  before?: number;
+}
+
+export async function listAudit(f: AuditFilter = {}) {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const add = (sql: string, v: unknown) => {
+    params.push(v);
+    where.push(sql.replace('?', `$${params.length}`));
+  };
+  if (f.action) add('action like ?', `${f.action}%`);
+  if (f.outcome) add('outcome = ?', f.outcome);
+  if (f.actorType) add('actor_type = ?', f.actorType);
+  if (f.before) add('id < ?', f.before);
+  if (f.q) {
+    params.push(`%${f.q}%`);
+    const p = `$${params.length}`;
+    where.push(`(actor_name ilike ${p} or target_name ilike ${p} or action ilike ${p} or target_id ilike ${p})`);
+  }
+  params.push(Math.min(f.limit ?? 50, 1000));
+  return query<AuditRow>(
+    `select * from audit_log ${where.length ? `where ${where.join(' and ')}` : ''}
+     order by id desc limit $${params.length}`,
+    params,
+  );
+}

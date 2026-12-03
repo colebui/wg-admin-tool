@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { mask, maskEmail, maskJson, maskName, maskId, maskIp, masker } from '@/lib/mask';
+import { can, highestRole, permissionsFor, PERMISSIONS } from '@/lib/rbac';
+import { parseFilter, filterToSql } from '@/lib/scim/filter';
+import { applyUserPatch, fieldsFromResource } from '@/lib/scim/users';
+import { canonicalJson, computeHash } from '@/lib/audit';
+import { ScimError } from '@/lib/scim/errors';
+
+describe('masking', () => {
+  it('masks emails keeping a hint of the shape', () => {
+    expect(maskEmail('maya.chen@gmail.com')).toBe('ma***@***.com');
+    expect(maskEmail('a@b.io')).toBe('a***@***.io');
+    expect(maskEmail('not-an-email')).toBe('***');
+  });
+  it('masks names, ids and IPs', () => {
+    expect(maskName('Maya  Chen')).toBe('M*** C***');
+    expect(maskId('mw7xOAK7SGThYqcp7WOoggJDVLz2')).toBe('***VLz2');
+    expect(maskId('short')).toBe('***');
+    expect(maskIp('203.0.113.42')).toBe('***.***.***.42');
+    expect(maskIp('2001:db8::1')).toBe('***:1');
+    expect(mask('anything', 'secret')).toBe('***');
+  });
+  it('never leaks the original value in any kind', () => {
+    const v = 'jordan.patel@contoso-travel.example';
+    for (const kind of ['email', 'name', 'id', 'ip', 'secret', 'text'] as const) expect(mask(v, kind)).not.toContain('patel');
+  });
+  it('masker is a no-op when privacy is off', () => {
+    expect(masker(false)('x@y.com', 'email')).toBe('x@y.com');
+    expect(masker(true)('x@y.com', 'email')).toBe('x***@***.com');
+  });
+  it('deep-masks sensitive keys and stray emails in JSON', () => {
+    const out = maskJson({ userName: 'a.b@c.com', nested: [{ uid: 'abcdefghij', note: 'mail z@q.org' }], count: 3 }, true) as Record<string, unknown>;
+    expect(out).toEqual({ userName: 'a.***@***.com', nested: [{ uid: '***ghij', note: 'ma***@***.org' }], count: 3 });
+    expect(maskJson({ email: 'a@b.com' }, false)).toEqual({ email: 'a@b.com' });
+  });
+});
+
+describe('rbac', () => {
+  it('orders roles viewer < editor < owner', () => {
+    expect(can('viewer', 'spend:read')).toBe(true);
+    expect(can('viewer', 'pii:reveal')).toBe(false);
+    expect(can('editor', 'pii:reveal')).toBe(true);
+    expect(can('editor', 'admins:write')).toBe(false);
+    expect(can('owner', 'tokens:manage')).toBe(true);
+    expect(can(null, 'spend:read')).toBe(false);
+  });
+  it('owner has every permission', () => {
+    expect(permissionsFor('owner')).toHaveLength(Object.keys(PERMISSIONS).length);
+  });
+  it('picks the highest role', () => {
+    expect(highestRole([null, 'viewer', 'editor'])).toBe('editor');
+    expect(highestRole([])).toBeNull();
+  });
+});
+
+describe('scim filter', () => {
+  it('parses what Entra sends', () => {
+    expect(parseFilter('userName eq "Ada@Contoso.com"')).toEqual([{ attr: 'userName', op: 'eq', value: 'Ada@Contoso.com' }]);
+    expect(parseFilter('externalId eq "x" and active eq true')).toHaveLength(2);
+    expect(parseFilter('displayName eq "Group \\"A\\""')[0]!.value).toBe('Group "A"');
+  });
+  it('rejects what it does not support', () => {
+    expect(() => parseFilter('userName eq "a" or userName eq "b"')).toThrow(ScimError);
+    expect(() => parseFilter('(userName eq "a")')).toThrow(ScimError);
+    expect(() => filterToSql(parseFilter('password eq "x"'), { userName: { col: 'u' } }, [])).toThrow(/not supported/);
+  });
+  it('builds parameterised, case-insensitive SQL', () => {
+    const params: unknown[] = [];
+    const sql = filterToSql(parseFilter('userName eq "A@B.com" and displayName sw "Ad%"'), { userName: { col: 'a.user_name' }, displayName: { col: 'a.display_name' } }, params);
+    expect(sql).toBe('lower(a.user_name) = $1 and a.display_name ilike $2');
+    expect(params).toEqual(['a@b.com', 'Ad\\%%']);
+  });
+});
+
+describe('scim user patch', () => {
+  const base = fieldsFromResource({ userName: 'ada@contoso.com', name: { givenName: 'Ada', familyName: 'L' }, active: true });
+  it('handles Entra pre-2020 style (capitalised ops, string booleans)', () => {
+    const { next } = applyUserPatch(base, { Operations: [{ op: 'Replace', path: 'active', value: 'False' }] });
+    expect(next.active).toBe(false);
+  });
+  it('handles filtered email paths and no-path values', () => {
+    const { next, ignored } = applyUserPatch(base, {
+      Operations: [
+        { op: 'replace', path: 'emails[type eq "work"].value', value: 'ada@new.com' },
+        { op: 'replace', value: { 'name.familyName': 'Lovelace', displayName: 'Ada Lovelace' } },
+        { op: 'add', path: 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department', value: 'R&D' },
+      ],
+    });
+    expect(next.email).toBe('ada@new.com');
+    expect(next.family_name).toBe('Lovelace');
+    expect(next.display_name).toBe('Ada Lovelace');
+    expect(ignored).toHaveLength(1);
+  });
+  it('rejects invalid input', () => {
+    expect(() => applyUserPatch(base, { Operations: [{ op: 'move', path: 'active' }] })).toThrow(ScimError);
+    expect(() => applyUserPatch(base, { Operations: [{ op: 'replace', path: 'active', value: 'maybe' }] })).toThrow(ScimError);
+    expect(() => fieldsFromResource({})).toThrow(/userName/);
+  });
+});
+
+describe('audit hashing', () => {
+  it('canonical JSON ignores key order', () => {
+    expect(canonicalJson({ b: 1, a: { d: [1, { z: 1, y: 2 }], c: null } })).toBe(canonicalJson({ a: { c: null, d: [1, { y: 2, z: 1 }] }, b: 1 }));
+  });
+  it('hash depends on content and on the previous hash', () => {
+    const row = {
+      occurred_at: new Date('2026-12-03T00:00:00Z'), actor_type: 'admin' as const, actor_id: '1', actor_name: 'A', action: 'x',
+      target_type: null, target_id: null, target_name: null, outcome: 'success' as const, ip: null, user_agent: null, details: {}, prev_hash: null,
+    };
+    const h = computeHash(row);
+    expect(computeHash({ ...row, action: 'y' })).not.toBe(h);
+    expect(computeHash({ ...row, prev_hash: 'abc' })).not.toBe(h);
+    expect(computeHash({ ...row })).toBe(h);
+  });
+});

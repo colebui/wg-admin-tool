@@ -1,0 +1,261 @@
+'use server';
+// Every mutation in the console goes through here. Each action:
+//   1. checks the permission (requirePermission audits and throws when it's missing),
+//   2. validates input, 3. makes the change, 4. writes an audit entry (in the same transaction where possible).
+import { redirect } from 'next/navigation';
+import { revalidatePath } from 'next/cache';
+import { query, one, tx } from '@/lib/db';
+import { config } from '@/lib/config';
+import { ROLES, type Role } from '@/lib/rbac';
+import { listAdmins, getAdmin, adminLabel } from '@/lib/admins';
+import { createToken, revokeToken } from '@/lib/tokens';
+import { verifyAuditChain, recordAudit, type ChainReport } from '@/lib/audit';
+import { WorldGuideApi, syncWorldGuide } from '@/lib/worldguide';
+import { requestMeta } from '@/lib/request';
+import {
+  auditAs, createSession, destroySession, getSession, requirePermission, ForbiddenError,
+} from '@/lib/session';
+
+export interface ActionState {
+  ok?: string;
+  error?: string;
+  token?: string;
+  report?: ChainReport;
+}
+
+const fail = (error: string): ActionState => ({ error });
+
+async function guarded(fn: () => Promise<ActionState>): Promise<ActionState> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof ForbiddenError) return fail('You don’t have permission to do that. The attempt was logged.');
+    throw err;
+  }
+}
+
+const parseRole = (v: FormDataEntryValue | null): Role | null | 'invalid' => {
+  if (v === null || v === '' || v === 'none') return null;
+  return (ROLES as readonly string[]).includes(String(v)) ? (String(v) as Role) : 'invalid';
+};
+
+// ---------- Session ----------
+
+export async function setPrivacyMode(on: boolean): Promise<ActionState> {
+  return guarded(async () => {
+    const session = on ? await getSession() : await requirePermission('pii:reveal', 'privacy.disable');
+    if (!session) redirect('/login');
+    if (!on && config.forcePrivacyMode) return fail('Privacy mode is locked on by FORCE_PRIVACY_MODE.');
+    await query('update sessions set privacy_mode = $1 where id_hash = $2', [on, session.idHash]);
+    await auditAs(session, { action: on ? 'privacy.enable' : 'privacy.disable' });
+    revalidatePath('/', 'layout');
+    return { ok: on ? 'Privacy mode on' : 'Privacy mode off' };
+  });
+}
+
+export async function signOut() {
+  const session = await getSession();
+  if (session) await auditAs(session, { action: 'auth.logout', targetType: 'admin', targetId: session.admin.id });
+  await destroySession();
+  redirect('/login');
+}
+
+export async function demoSignIn(formData: FormData) {
+  if (!config.demoLogin) redirect('/login?error=demo_disabled');
+  const role = parseRole(formData.get('role'));
+  if (!role || role === 'invalid') redirect('/login');
+  const admin = await one<{ id: string; display_name: string }>(
+    `select id, display_name from admins where source = 'demo' and role = $1 and active order by created_at limit 1`,
+    [role],
+  );
+  if (!admin) redirect('/login?error=no_demo_data');
+  const meta = await requestMeta();
+  await recordAudit({
+    actorType: 'admin', actorId: admin.id, actorName: admin.display_name, action: 'auth.login',
+    targetType: 'admin', targetId: admin.id, ip: meta.ip, userAgent: meta.userAgent, details: { method: 'demo', role },
+  });
+  await createSession(admin.id);
+  redirect('/');
+}
+
+// ---------- App users ----------
+
+export async function setBudget(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('appusers:write', 'appuser.budget');
+    const uid = String(formData.get('uid') ?? '');
+    const raw = String(formData.get('budget') ?? '').trim();
+    const budget = raw === '' ? null : Number(raw);
+    if (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 10_000)) return fail('Enter an amount between $0 and $10,000, or leave it empty.');
+    return tx(async (db) => {
+      const before = await one<{ monthly_budget_usd: number | null }>('select monthly_budget_usd from app_users where uid = $1 for update', [uid], db);
+      if (!before) return fail('User not found.');
+      await db.query('update app_users set monthly_budget_usd = $2 where uid = $1', [uid, budget]);
+      await auditAs(session, { action: 'appuser.budget.update', targetType: 'app_user', targetId: uid, details: { from: before.monthly_budget_usd, to: budget } }, db);
+      revalidatePath(`/users/${uid}`);
+      return { ok: budget === null ? 'Budget removed' : `Monthly budget set to $${budget.toFixed(2)}` };
+    });
+  });
+}
+
+export async function resetTrial(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('appusers:write', 'appuser.trial.reset');
+    const uid = String(formData.get('uid') ?? '');
+    const reason = String(formData.get('reason') ?? '').trim().slice(0, 200) || undefined;
+    const user = await one<{ used_days: string[]; plan: string }>('select used_days, plan from app_users where uid = $1', [uid]);
+    if (!user) return fail('User not found.');
+    const api = WorldGuideApi.fromEnv();
+    let previousUsedDays = user.used_days;
+    let simulated = false;
+    if (api) {
+      try {
+        previousUsedDays = (await api.resetTrial(uid, { id: session.admin.id, email: session.admin.email }, reason)).previousUsedDays;
+      } catch (err) {
+        await auditAs(session, { action: 'appuser.trial.reset', outcome: 'failure', targetType: 'app_user', targetId: uid, details: { error: (err as Error).message } });
+        return fail('World Guide backend refused the reset. See the audit log for details.');
+      }
+    } else if (config.demoLogin) {
+      simulated = true; // demo dataset without a backend: apply locally so the flow can be shown
+    } else {
+      return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
+    }
+    await tx(async (db) => {
+      await db.query(`update app_users set used_days = '{}' where uid = $1`, [uid]);
+      if (simulated) {
+        await db.query(
+          `insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, target_uid, source, details)
+           values (gen_random_uuid()::text, now(), 'trial.reset', 'admin', $1, $2, $3, 'demo', $4)`,
+          [session.admin.id, session.admin.email, uid, { previousUsedDays, reason: reason ?? null }],
+        );
+      }
+      await auditAs(session, { action: 'appuser.trial.reset', targetType: 'app_user', targetId: uid, details: { previousUsedDays: previousUsedDays.length, reason: reason ?? null, simulated } }, db);
+    });
+    revalidatePath(`/users/${uid}`);
+    return { ok: `Free trial reset (${previousUsedDays.length} of 5 days were used)` };
+  });
+}
+
+// ---------- Admins & groups ----------
+
+async function assertOwnerRemains(db: Parameters<typeof listAdmins>[0]) {
+  const owners = (await listAdmins(db)).filter((a) => a.effective_role === 'owner');
+  if (owners.length === 0) throw new Error('LAST_OWNER');
+}
+
+export async function setAdminRole(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('admins:write', 'admin.role');
+    const adminId = String(formData.get('adminId') ?? '');
+    const role = parseRole(formData.get('role'));
+    if (role === 'invalid') return fail('Unknown role.');
+    try {
+      return await tx(async (db) => {
+        const before = await getAdmin(adminId, db);
+        if (!before) return fail('Admin not found.');
+        await db.query('update admins set role = $2, updated_at = now() where id = $1', [adminId, role]);
+        await assertOwnerRemains(db);
+        const after = await getAdmin(adminId, db);
+        if (!after?.effective_role) await db.query('delete from sessions where admin_id = $1', [adminId]);
+        await auditAs(session, {
+          action: 'admin.role.update', targetType: 'admin', targetId: adminId, targetName: adminLabel(before),
+          details: { from: before.role, to: role, effectiveFrom: before.effective_role, effectiveTo: after?.effective_role ?? null },
+        }, db);
+        revalidatePath('/admins');
+        return { ok: `${adminLabel(before)} is now ${after?.effective_role ?? 'without access'}` };
+      });
+    } catch (err) {
+      if ((err as Error).message === 'LAST_OWNER') return fail('That would leave the console without an owner.');
+      throw err;
+    }
+  });
+}
+
+export async function setGroupRole(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('admins:write', 'group.role');
+    const groupId = String(formData.get('groupId') ?? '');
+    const role = parseRole(formData.get('role'));
+    if (role === 'invalid') return fail('Unknown role.');
+    try {
+      return await tx(async (db) => {
+        const before = await one<{ display_name: string; role: Role | null }>('select display_name, role from admin_groups where id = $1', [groupId], db);
+        if (!before) return fail('Group not found.');
+        await db.query('update admin_groups set role = $2, updated_at = now() where id = $1', [groupId, role]);
+        await assertOwnerRemains(db);
+        await auditAs(session, { action: 'group.role.update', targetType: 'group', targetId: groupId, targetName: before.display_name, details: { from: before.role, to: role } }, db);
+        revalidatePath('/admins');
+        return { ok: `${before.display_name} now grants ${role ?? 'no role'}` };
+      });
+    } catch (err) {
+      if ((err as Error).message === 'LAST_OWNER') return fail('That would leave the console without an owner.');
+      throw err;
+    }
+  });
+}
+
+export async function revokeAdminSessions(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('admins:write', 'admin.sessions.revoke');
+    const adminId = String(formData.get('adminId') ?? '');
+    const target = await getAdmin(adminId);
+    if (!target) return fail('Admin not found.');
+    const res = await query<{ id_hash: string }>('delete from sessions where admin_id = $1 returning id_hash', [adminId]);
+    await auditAs(session, { action: 'admin.sessions.revoke', targetType: 'admin', targetId: adminId, targetName: adminLabel(target), details: { sessions: res.length } });
+    revalidatePath('/admins');
+    return { ok: `Signed out of ${res.length} session${res.length === 1 ? '' : 's'}` };
+  });
+}
+
+// ---------- Tokens ----------
+
+export async function createScimToken(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('tokens:manage', 'token.create');
+    const name = String(formData.get('name') ?? '').trim().slice(0, 80) || 'Entra ID provisioning';
+    const created = await tx(async (db) => {
+      const t = await createToken('scim', name, session.admin.id, db);
+      await auditAs(session, { action: 'token.create', targetType: 'token', targetId: t.id, targetName: name, details: { kind: 'scim', prefix: t.prefix } }, db);
+      return t;
+    });
+    revalidatePath('/settings');
+    return { ok: 'Token created. Copy it now; it won’t be shown again.', token: created.token };
+  });
+}
+
+export async function revokeScimToken(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('tokens:manage', 'token.revoke');
+    const id = String(formData.get('id') ?? '');
+    return tx(async (db) => {
+      const t = await revokeToken(id, db);
+      if (!t) return fail('Token not found or already revoked.');
+      await auditAs(session, { action: 'token.revoke', targetType: 'token', targetId: id, targetName: t.name }, db);
+      revalidatePath('/settings');
+      return { ok: `Revoked “${t.name}”` };
+    });
+  });
+}
+
+// ---------- Sync & audit ----------
+
+export async function runSync(): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('sync:run', 'sync.run');
+    const api = WorldGuideApi.fromEnv();
+    if (!api) return fail('Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to connect the World Guide backend.');
+    const r = await syncWorldGuide(api, { actorType: 'admin', actorId: session.admin.id, actorName: adminLabel(session.admin) });
+    revalidatePath('/', 'layout');
+    return r.error ? fail(`Sync failed: ${r.error}`) : { ok: `Synced ${r.users} users, ${r.usage} usage events, ${r.audit} audit events` };
+  });
+}
+
+export async function verifyChain(): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('audit:read', 'audit.verify');
+    const report = await verifyAuditChain();
+    await auditAs(session, { action: 'audit.verify', outcome: report.ok ? 'success' : 'failure', details: { ...report } });
+    revalidatePath('/audit');
+    return report.ok ? { ok: `All ${report.checked} entries verified`, report } : { error: report.reason ?? 'Chain broken', report };
+  });
+}

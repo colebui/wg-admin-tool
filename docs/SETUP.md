@@ -58,8 +58,14 @@ The World Guide backend exposes `adminApi` (see the backend's `docs/usage-and-au
 Once it's deployed with an `ADMIN_API_KEY`:
 
 1. Set `WORLD_GUIDE_ADMIN_API_URL` and `WORLD_GUIDE_ADMIN_API_KEY`.
-2. `npm run db:migrate` on an empty database (skip the seed), then `npm run sync`.
-3. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
+2. `npm run db:migrate` on an empty database, then `npm run sync`. Don't run the full seed here:
+   it would mix fictional users into the real numbers.
+3. Until Entra ID is connected, `npm run db:seed -- --personas-only` adds just the three demo
+   sign-in personas so `DEMO_LOGIN=true` works against the real data.
+4. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
+
+Tip: keep two databases, one for real data and one seeded with `npm run db:reset` for recording
+demos, and switch `DATABASE_URL` between them.
 
 ## Deploying
 

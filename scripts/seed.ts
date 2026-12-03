@@ -35,11 +35,16 @@ const FIRST = ['Maya', 'Leo', 'Priya', 'Noah', 'Sofia', 'Ethan', 'Aisha', 'Lucas
 const LAST = ['Okafor', 'Lindqvist', 'Nakamura', 'Moreau', 'Haddad', 'Kowalski', 'Ferreira', 'Brennan', 'Castillo', 'Novak', 'Achebe', 'Larsen', 'Duarte', 'Sato', 'Whitfield', 'Mensah', 'Rossi', 'Iyer', 'Keller', 'Vance'];
 const DOMAINS = ['gmail.com', 'icloud.com', 'outlook.com', 'proton.me', 'yahoo.com'];
 
-export async function seedDemo({ log = console.log } = {}) {
+/**
+ * personasOnly: just the three demo sign-in personas (owner, editor, viewer) and nothing else.
+ * Use it on a database that holds real World Guide data synced from adminApi, so you can sign in
+ * with DEMO_LOGIN before Entra ID is set up, without mixing fictional users into real numbers.
+ */
+export async function seedDemo({ log = console.log, personasOnly = false } = {}) {
   const db = pool();
-  const existing = await db.query('select 1 from admins limit 1');
+  const existing = await db.query(personasOnly ? `select 1 from admins where source = 'demo' limit 1` : 'select 1 from admins limit 1');
   if (existing.rowCount) {
-    log('database already has data; run `npm run db:reset` for a fresh demo dataset');
+    log(personasOnly ? 'demo personas already exist' : 'database already has data; run `npm run db:reset` for a fresh demo dataset');
     return;
   }
 
@@ -55,7 +60,7 @@ export async function seedDemo({ log = console.log } = {}) {
     { key: 'a5', name: ['Quinn', 'Harper'], title: 'Marketing', source: 'scim', role: null },
   ] as const;
   const adminIds: Record<string, string> = {};
-  for (const a of admins) {
+  for (const a of admins.filter((x) => !personasOnly || x.source === 'demo')) {
     const [given, family] = a.name;
     const upn = `${given.toLowerCase()}.${family.toLowerCase()}@contoso-travel.example`;
     const r = await db.query<{ id: string }>(
@@ -65,6 +70,11 @@ export async function seedDemo({ log = console.log } = {}) {
         a.source === 'demo' || rand() > 0.3 ? new Date(Date.now() - int(1, 72) * 3600_000) : null],
     );
     adminIds[a.key] = r.rows[0]!.id;
+  }
+  if (personasOnly) {
+    await recordAudit({ actorType: 'system', actorName: 'seed', action: 'system.bootstrap', details: { note: 'Demo sign-in personas added', personasOnly: true } });
+    log('added demo personas: Avery Chen (owner), Jordan Patel (editor), Sam Rivera (viewer)');
+    return;
   }
 
   const groups = [
@@ -212,7 +222,7 @@ export async function seedDemo({ log = console.log } = {}) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  seedDemo()
+  seedDemo({ personasOnly: process.argv.includes('--personas-only') })
     .catch((err) => {
       console.error(err);
       process.exitCode = 1;

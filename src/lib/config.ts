@@ -11,8 +11,9 @@ const list = (v: string | undefined) =>
 
 export const config = {
   /**
-   * A public, read-mostly showcase: fictional data only, demo sign-in, masking locked on, no Entra,
-   * no SCIM, no World Guide backend, no visitor IPs stored, and a nightly reset via /api/cron/reset-demo.
+   * A public showcase: fictional data only, demo sign-in, masking locked on, no SCIM, no World Guide
+   * backend, no visitor IPs stored, rate-limited writes, and a nightly reset via /api/cron/reset-demo.
+   * Entra sign-in stays available if it's configured, but only for BOOTSTRAP_OWNER_EMAILS (no JIT).
    */
   get publicDemo() {
     return bool(process.env.PUBLIC_DEMO);
@@ -36,7 +37,7 @@ export const config = {
       tenantId,
       clientId,
       clientSecret,
-      configured: !this.publicDemo && Boolean(tenantId && clientId && clientSecret),
+      configured: Boolean(tenantId && clientId && clientSecret),
       issuer: `https://login.microsoftonline.com/${tenantId}/v2.0`,
       redirectUri: `${this.appUrl}/auth/callback`,
     };
@@ -45,7 +46,8 @@ export const config = {
     return list(process.env.BOOTSTRAP_OWNER_EMAILS);
   },
   get allowJit() {
-    return bool(process.env.ALLOW_JIT_SIGNIN);
+    // Never in the public demo: only the bootstrap owners may get past Microsoft sign-in there.
+    return !this.publicDemo && bool(process.env.ALLOW_JIT_SIGNIN);
   },
   get demoLogin() {
     return this.publicDemo || bool(process.env.DEMO_LOGIN);

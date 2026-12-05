@@ -12,6 +12,7 @@ import { createToken, revokeToken } from '@/lib/tokens';
 import { verifyAuditChain, recordAudit, type ChainReport } from '@/lib/audit';
 import { WorldGuideApi, syncWorldGuide } from '@/lib/worldguide';
 import { requestMeta } from '@/lib/request';
+import { allowRequest } from '@/lib/rate-limit';
 import {
   auditAs, createSession, destroySession, getSession, requirePermission, ForbiddenError,
 } from '@/lib/session';
@@ -25,8 +26,14 @@ export interface ActionState {
 
 const fail = (error: string): ActionState => ({ error });
 const PERSONA_LOCKED = 'The demo sign-in personas are locked in the public demo. Try one of the other admins.';
+const RATE_LIMITED = 'You’re going a bit fast for the public demo. Wait a minute and try again.';
+
+/** In the public demo, the sign-in personas and the Microsoft-signed-in owner can't be changed by visitors. */
+const lockedInPublicDemo = (a: { source: string; oidc_subject: string | null }) =>
+  config.publicDemo && (a.source === 'demo' || a.source === 'bootstrap' || a.oidc_subject !== null);
 
 async function guarded(fn: () => Promise<ActionState>): Promise<ActionState> {
+  if (!(await allowRequest('write'))) return fail(RATE_LIMITED);
   try {
     return await fn();
   } catch (err) {
@@ -63,6 +70,7 @@ export async function signOut() {
 
 export async function demoSignIn(formData: FormData) {
   if (!config.demoLogin) redirect('/login?error=demo_disabled');
+  if (!(await allowRequest('signIn'))) redirect('/login?error=rate_limited');
   const role = parseRole(formData.get('role'));
   if (!role || role === 'invalid') redirect('/login');
   const admin = await one<{ id: string; display_name: string }>(
@@ -154,7 +162,7 @@ export async function setAdminRole(_: ActionState, formData: FormData): Promise<
       return await tx(async (db) => {
         const before = await getAdmin(adminId, db);
         if (!before) return fail('Admin not found.');
-        if (config.publicDemo && before.source === 'demo') return fail(PERSONA_LOCKED);
+        if (lockedInPublicDemo(before)) return fail(PERSONA_LOCKED);
         await db.query('update admins set role = $2, updated_at = now() where id = $1', [adminId, role]);
         await assertOwnerRemains(db);
         const after = await getAdmin(adminId, db);
@@ -202,7 +210,7 @@ export async function revokeAdminSessions(_: ActionState, formData: FormData): P
     const adminId = String(formData.get('adminId') ?? '');
     const target = await getAdmin(adminId);
     if (!target) return fail('Admin not found.');
-    if (config.publicDemo && target.source === 'demo') return fail(PERSONA_LOCKED);
+    if (lockedInPublicDemo(target)) return fail(PERSONA_LOCKED);
     const res = await query<{ id_hash: string }>('delete from sessions where admin_id = $1 returning id_hash', [adminId]);
     await auditAs(session, { action: 'admin.sessions.revoke', targetType: 'admin', targetId: adminId, targetName: adminLabel(target), details: { sessions: res.length } });
     revalidatePath('/admins');

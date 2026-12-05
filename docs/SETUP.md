@@ -33,7 +33,7 @@ Pick **Owner**, **Editor** or **Viewer** on the sign-in page. Demo sign-in is co
 | `ALLOW_JIT_SIGNIN` | no | `true` lets any tenant user sign in (role still comes from groups). Default `false` |
 | `DEMO_LOGIN` | no | Shows the demo persona buttons. Default `false` |
 | `FORCE_PRIVACY_MODE` | no | Locks privacy mode on for everyone. Use while recording |
-| `PUBLIC_DEMO` | no | Public showcase mode. See [Public demo](#public-demo). Only on a database you can wipe |
+| `PUBLIC_DEMO` | no | Public showcase mode. See [PUBLIC-DEMO.md](PUBLIC-DEMO.md). Only on a database you can wipe |
 | `WORLD_GUIDE_ADMIN_API_URL`, `WORLD_GUIDE_ADMIN_API_KEY` | for real data | World Guide `adminApi` URL and its `ADMIN_API_KEY` secret |
 | `CRON_SECRET` | for scheduled sync | Bearer secret for `GET /api/cron/sync` |
 
@@ -88,24 +88,9 @@ through the production list in [SECURITY.md](SECURITY.md).
 
 ## Public demo
 
-`PUBLIC_DEMO=true` turns a deployment into a safe showcase that anyone can open:
+`PUBLIC_DEMO=true` turns a deployment into a safe showcase that anyone can open: fictional data
+only, persona sign-in, privacy mode locked on, SCIM and the World Guide backend off, rate-limited
+writes, no visitor IPs stored, and a nightly reset. Microsoft sign-in stays available for your own
+tenant's bootstrap owners. Only use it on a database you can wipe.
 
-- Only the fictional seed data. Visitors sign in with the Owner, Editor and Viewer buttons, and
-  privacy mode is locked on.
-- Entra sign-in, SCIM (including creating tokens) and the World Guide backend are off, even if
-  their variables are set. Visitors' IP addresses aren't stored in the audit log.
-- The three demo personas can't have their roles changed or sessions revoked, so the buttons keep
-  working for the next visitor. Everything else stays clickable and audited.
-- A banner explains all this, and `GET /api/cron/reset-demo` (Bearer `CRON_SECRET`) wipes and
-  reseeds the database. `vercel.json` schedules it daily. The route returns 404 unless
-  `PUBLIC_DEMO=true`, so it can never touch a real database.
-
-On Vercel with Neon:
-
-1. Import the repo in Vercel, then add a Neon database from the project's **Storage** tab. That sets
-   `DATABASE_URL` for you.
-2. Add the environment variables `PUBLIC_DEMO=true`, `SESSION_SECRET` (`openssl rand -base64 32`),
-   `CRON_SECRET` (`openssl rand -hex 24`) and `APP_URL` (the deployment's `https://` URL). Leave out
-   every Entra and World Guide variable.
-3. Deploy, then seed it once:
-   `curl -H "Authorization: Bearer $CRON_SECRET" https://<your-app>/api/cron/reset-demo`.
+See [PUBLIC-DEMO.md](PUBLIC-DEMO.md) for what it locks down and the step-by-step Vercel + Neon deploy.

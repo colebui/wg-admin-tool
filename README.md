@@ -98,6 +98,7 @@ against real Postgres) · Playwright · GitHub Actions.
 | [SCIM.md](docs/SCIM.md) | Endpoints, filters, PATCH behavior, curl examples |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data model, request lifecycle, audit chain, sync |
 | [PERFORMANCE.md](docs/PERFORMANCE.md) | OpenTelemetry traces: data flow, what the Performance screen shows, definitions, privacy |
+| [PUBLIC-DEMO.md](docs/PUBLIC-DEMO.md) | The free public showcase on Vercel + Neon: what it locks down, rate limits, nightly reset, deploy steps |
 | [SECURITY.md](docs/SECURITY.md) | Controls, privacy mode, what to do before production |
 | [UI-GUIDE.md](docs/UI-GUIDE.md) | Shared design language for World Guide, Larpify and this console |
 | [DEMO.md](docs/DEMO.md) | Shot list for recording a walkthrough |

@@ -14,6 +14,7 @@ const ERRORS: Record<string, string> = {
   sso_failed: 'Sign-in with Microsoft didn’t complete. Please try again.',
   sso_not_configured: 'Entra ID isn’t configured on this server yet. See docs/ENTRA-SETUP.md.',
   demo_disabled: 'Demo sign-in is turned off.',
+  rate_limited: 'Too many sign-ins from your network. Wait a minute and try again.',
   no_demo_data: 'No demo admins found. Run `npm run db:seed` first.',
 };
 
@@ -42,7 +43,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <IconMicrosoft width={18} height={18} /> Sign in with Microsoft
         </a>
         {!config.entra.configured ? (
-          <p className="footnote">{config.publicDemo ? 'Microsoft sign-in is turned off in the public demo.' : 'Entra ID isn’t configured yet. See docs/ENTRA-SETUP.md.'}</p>
+          <p className="footnote">{config.publicDemo ? 'Microsoft sign-in is turned off in this demo.' : 'Entra ID isn’t configured yet. See docs/ENTRA-SETUP.md.'}</p>
+        ) : config.publicDemo ? (
+          <p className="footnote">Microsoft sign-in is for the console’s own Entra tenant. Visitors: use a demo role below.</p>
         ) : null}
         {config.demoLogin ? (
           <>

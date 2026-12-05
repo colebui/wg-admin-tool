@@ -7,6 +7,7 @@ import { handleScim } from '@/lib/scim/handler';
 import { createToken } from '@/lib/tokens';
 import { resetPublicDemo } from '@/lib/demo-reset';
 import { verifyAuditChain } from '@/lib/audit';
+import { hit, LIMITS, allowRequest } from '@/lib/rate-limit';
 
 const saved = { ...process.env };
 beforeAll(resetDb);
@@ -16,16 +17,35 @@ afterEach(() => {
 afterAll(closePool);
 
 describe('public demo mode', () => {
-  it('forces demo sign-in and masking, and ignores Entra and World Guide settings', () => {
+  it('forces demo sign-in and masking, keeps Entra for bootstrap owners only, and ignores World Guide settings', () => {
     Object.assign(process.env, {
-      PUBLIC_DEMO: 'true', DEMO_LOGIN: 'false', FORCE_PRIVACY_MODE: 'false',
+      PUBLIC_DEMO: 'true', DEMO_LOGIN: 'false', FORCE_PRIVACY_MODE: 'false', ALLOW_JIT_SIGNIN: 'true',
       ENTRA_TENANT_ID: 't', ENTRA_CLIENT_ID: 'c', ENTRA_CLIENT_SECRET: 's',
       WORLD_GUIDE_ADMIN_API_URL: 'https://example.test', WORLD_GUIDE_ADMIN_API_KEY: 'k',
     });
     expect(config.demoLogin).toBe(true);
     expect(config.forcePrivacyMode).toBe(true);
-    expect(config.entra.configured).toBe(false);
+    expect(config.entra.configured).toBe(true);
+    expect(config.allowJit).toBe(false);
     expect(config.worldGuide.configured).toBe(false);
+  });
+
+  it('rate-limits per visitor without storing their IP', async () => {
+    const now = new Date('2026-12-05T12:00:30Z');
+    const { limit } = LIMITS.signIn;
+    for (let i = 0; i < limit; i++) expect(await hit('signIn', '203.0.113.7', now)).toBe(true);
+    expect(await hit('signIn', '203.0.113.7', now)).toBe(false);
+    expect(await hit('signIn', '198.51.100.4', now)).toBe(true); // another visitor
+    expect(await hit('signIn', '203.0.113.7', new Date('2026-12-05T12:01:05Z'))).toBe(true); // next window
+    const stored = await one<{ n: number }>(`select count(*)::int n from rate_limits where key like '%203.0.113%'`);
+    expect(stored!.n).toBe(0);
+  });
+
+  it('only rate-limits in the public demo', async () => {
+    const h = new Headers({ 'x-forwarded-for': '192.0.2.1' });
+    for (let i = 0; i < LIMITS.signIn.limit + 2; i++) expect(await allowRequest('signIn', h)).toBe(true);
+    process.env.PUBLIC_DEMO = 'true';
+    expect(await allowRequest('signIn', h)).toBe(true);
   });
 
   it("doesn't keep visitors' IP addresses", () => {

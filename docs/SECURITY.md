@@ -8,6 +8,7 @@ What the console protects, how, and what's left for a production deployment.
 |---|---|
 | SSO | Entra ID OIDC, authorization code + PKCE (S256), `state`, `nonce`, single-tenant issuer, `tid` check |
 | Account linking | `tid:oid` subject stored on first sign-in; later sign-ins match the subject only, so a second Entra user with the same email can't take over the account |
+| No email-claim trust | The token's `email` claim is never used: first-time matching and `BOOTSTRAP_OWNER_EMAILS` use the UPN (`preferred_username`), which must be on a tenant-verified domain. Blocks the "nOAuth" Microsoft email spoof |
 | Provisioning gate | Only SCIM-provisioned admins (or `BOOTSTRAP_OWNER_EMAILS`) can sign in, unless `ALLOW_JIT_SIGNIN=true` |
 | Sessions | 256-bit random token in an http-only, SameSite=Lax cookie (`Secure` on HTTPS); only its SHA-256 is stored; 12h absolute, 1h idle |
 | Revocation | SCIM deactivation, role removal and "Sign out everywhere" delete sessions; every request re-checks active + role |

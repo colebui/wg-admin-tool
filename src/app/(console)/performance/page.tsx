@@ -214,7 +214,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   </td>
                   <td>
                     <Link className="cell-link" href={`/performance/${t.trace_id}`} style={{ display: 'block' }}>
-                      {t.route === '/streamPlaceContent' ? 'Streamed guide' : 'Guide'}{' '}
+                      {t.route === '/itineraryChat' ? 'Trip planner' : t.route === '/streamPlaceContent' ? 'Streamed guide' : 'Guide'}{' '}
                       {t.cache === 'hit' ? <span className="badge">Cached</span> : t.cache === 'miss' ? <span className="badge sub">New</span> : null}
                       {t.tier === 'premium' ? <> <span className="badge sub">Premium</span></> : null}
                       <span className="caption mono" style={{ display: 'block' }}>{t.trace_id.slice(0, 12)}… · {t.span_count} spans</span>

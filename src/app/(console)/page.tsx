@@ -13,7 +13,7 @@ import { IconArrowDown, IconArrowUp, IconChevron } from '@/components/Icons';
 export const metadata = { title: 'Overview' };
 
 const SERIES_COLOR: Record<Provider, string> = { openai: 'var(--series-1)', elevenlabs: 'var(--series-2)', google: 'var(--series-3)' };
-const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup' };
+const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup', itinerary_chat: 'Trip planner' };
 
 function Delta({ current, previous, upIsGood = false }: { current: number; previous: number; upIsGood?: boolean }) {
   const p = pctChange(current, previous);
@@ -107,7 +107,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                 </div>
                 <div className="caption num" style={{ marginTop: 4 }}>
                   {num(m.calls)} calls ·{' '}
-                  {m.operation === 'place_content'
+                  {m.operation === 'place_content' || m.operation === 'itinerary_chat'
                     ? `${numCompact(m.input_tokens)} in / ${numCompact(m.output_tokens)} out tokens`
                     : m.operation === 'tts'
                       ? `${numCompact(m.characters)} characters`

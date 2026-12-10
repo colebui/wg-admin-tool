@@ -13,7 +13,7 @@ import { IconBack } from '@/components/Icons';
 
 export const metadata = { title: 'Trace' };
 
-const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup' };
+const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup', itinerary_chat: 'Trip planner' };
 
 /** A short, human caption for a span: tokens for GenAI, status for HTTP, cache result for lookups. */
 function caption(s: SpanRow): string | undefined {
@@ -85,7 +85,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
       <section className="card enter" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 240 }}>
           <h1 className="title-2">
-            {trace.route === '/streamPlaceContent' ? 'Streamed guide' : 'Guide request'}{' '}
+            {trace.route === '/itineraryChat' ? 'Trip planner reply' : trace.route === '/streamPlaceContent' ? 'Streamed guide' : 'Guide request'}{' '}
             {trace.cache === 'hit' ? <span className="badge">Cached</span> : trace.cache === 'miss' ? <span className="badge sub">New guide</span> : null}
           </h1>
           <p className="caption" style={{ marginTop: 4 }}>

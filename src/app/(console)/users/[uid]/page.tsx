@@ -16,7 +16,7 @@ import { IconBack } from '@/components/Icons';
 export const metadata = { title: 'User' };
 
 const SERIES_COLOR: Record<Provider, string> = { openai: 'var(--series-1)', elevenlabs: 'var(--series-2)', google: 'var(--series-3)' };
-const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup' };
+const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup', itinerary_chat: 'Trip planner' };
 const TRIAL_DAYS = 5;
 
 export default async function UserDetail({ params }: { params: Promise<{ uid: string }> }) {
@@ -85,7 +85,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
                   </div>
                   <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(m.cost / maxModel) * 100}%`, background: SERIES_COLOR[m.provider], '--i': i } as CSSProperties} /></div>
                   <div className="caption num" style={{ marginTop: 4 }}>
-                    {num(m.calls)} calls · {m.operation === 'place_content' ? `${num(m.input_tokens)} input + ${num(m.output_tokens)} output tokens` : m.operation === 'tts' ? `${num(m.characters)} characters` : `${num(m.requests)} requests`} · {PROVIDER_LABEL[m.provider]}
+                    {num(m.calls)} calls · {m.operation === 'place_content' || m.operation === 'itinerary_chat' ? `${num(m.input_tokens)} input + ${num(m.output_tokens)} output tokens` : m.operation === 'tts' ? `${num(m.characters)} characters` : `${num(m.requests)} requests`} · {PROVIDER_LABEL[m.provider]}
                   </div>
                 </div>
               ))}

@@ -2,6 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import { closePool, query, one } from '@/lib/db';
 import { WorldGuideApi, syncWorldGuide, TRACES_NOT_DEPLOYED } from '@/lib/worldguide';
+import { dailySpend } from '@/lib/spend';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
@@ -49,6 +50,16 @@ describe('World Guide sync', () => {
     expect(again.usage).toBe(0); // resumes from the stored cursor; rows are deduped by id anyway
     expect(await one('select count(*)::int as n from usage_events')).toEqual({ n: 3 });
     expect(await one(`select used_days from app_users where uid = 'u1'`)).toEqual({ used_days: ['2026-11-30'] });
+  });
+
+  it('stores Claude usage and counts it as Anthropic spend', async () => {
+    await query(`delete from sync_state where stream = 'usage'`); // the fake API's cursor is a row index
+    const claude = { ...ev('claude-1', 'u1', 0.0125, new Date().toISOString()), provider: 'anthropic', model: 'claude-sonnet-5-6' };
+    await syncWorldGuide(fakeApi({ users: [], usage: [claude], audit: [], traces: [] }).api, { actorType: 'system', actorName: 'test' });
+    const today = (await dailySpend(7, 'u1')).at(-1)!;
+    expect(today.anthropic).toBeCloseTo(0.0125);
+    expect(today.total).toBeCloseTo(0.0125);
+    await query(`delete from usage_events where id = 'claude-1'`);
   });
 
   it('mirrors account.delete by anonymising the user locally', async () => {

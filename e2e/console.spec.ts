@@ -58,8 +58,8 @@ test('performance screen shows traces, and a trace opens as a waterfall', async 
   await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible();
   const html = await page.content();
   expect(html, 'unmasked email on a trace').not.toMatch(UNMASKED_EMAIL);
-  // Open the GPT-4o span: its GenAI attributes are listed.
-  await page.locator('details.wf-row summary', { hasText: 'chat gpt-4o' }).click();
+  // Open the Claude span: its GenAI attributes are listed.
+  await page.locator('details.wf-row summary', { hasText: 'chat claude-sonnet-5-6' }).click();
   await expect(page.locator('.kv dt', { hasText: 'gen_ai.usage.output_tokens' }).first()).toBeVisible();
 });
 

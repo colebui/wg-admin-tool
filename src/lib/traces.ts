@@ -12,7 +12,7 @@ export const STEP_LABEL: Record<string, string> = {
   cache: 'Guide cache',
   places: 'Google Places lookup',
   wikipedia: 'Wikipedia grounding',
-  llm: 'GPT-4o writing',
+  llm: 'AI writing',
   photos: 'Commons photos',
   tts: 'Narration (TTS)',
   storage: 'Audio upload',
@@ -51,7 +51,7 @@ export interface PerfSummary {
   p50Gen: number | null;
   p95Gen: number | null;
   p50Hit: number | null;
-  ttfc: number | null; // median GPT-4o time to first chunk (streaming), seconds
+  ttfc: number | null; // median model time to first chunk (streaming), seconds
 }
 
 async function summaryFor(start: Date, end: Date): Promise<PerfSummary> {

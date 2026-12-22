@@ -65,7 +65,7 @@ describe('trace queries (Performance screen)', () => {
     expect(llm.p95).toBeGreaterThanOrEqual(llm.p50);
 
     const typical = await typicalGeneration(30);
-    expect(typical.rows.map((r) => spanLabel(r.name, r.step))).toContain('GPT-4o writing');
+    expect(typical.rows.map((r) => spanLabel(r.name, r.step))).toContain('AI writing');
     const photos = typical.rows.find((r) => r.step === 'photos')!;
     const tts = typical.rows.find((r) => r.step === 'tts')!;
     expect(Math.abs(photos.start - tts.start)).toBeLessThan(5); // they run in parallel

@@ -6,6 +6,7 @@ export interface SpendPoint {
   openai: number;
   elevenlabs: number;
   google: number;
+  anthropic: number;
   total: number;
 }
 
@@ -13,6 +14,7 @@ const SERIES = [
   { key: 'openai', label: 'OpenAI', color: 'var(--series-1)' },
   { key: 'elevenlabs', label: 'ElevenLabs', color: 'var(--series-2)' },
   { key: 'google', label: 'Google Maps', color: 'var(--series-3)' },
+  { key: 'anthropic', label: 'Anthropic', color: 'var(--series-4)' },
 ] as const;
 
 const H = 240;

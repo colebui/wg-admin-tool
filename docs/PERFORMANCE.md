@@ -3,7 +3,7 @@
 The **Performance** screen shows how long each step of a World Guide guide takes, where it fails,
 and which users waited longest. It is built on **OpenTelemetry traces** emitted by the World Guide
 backend: one trace per guide request, one span per pipeline step, with the
-[GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/) on the GPT-4o span.
+[GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/) on the Claude span.
 
 ![Performance screen in dark mode](screenshots/performance-dark.png)
 
@@ -46,14 +46,14 @@ flowchart LR
 to see its attributes (`gen_ai.usage.input_tokens`, `http.response.status_code`, `error.type`…) and
 events (`exception`, `gen_ai.first_chunk`). Below it, the guide's paid calls from `usage_events`.
 
-![A trace with the GPT-4o span open](screenshots/trace-dark.png)
+![A trace with the model call's span open](screenshots/trace-dark.png)
 
 The user page also gets a **Speed** card: that user's median and p95 and their slowest requests.
 
 ### Definitions
 
 - **New guide** = cache miss (`wg.cache = miss`). Latency percentiles use successful ones only, so
-  a 75 s OpenAI timeout shows up as a failure, not as a latency spike.
+  a 75 s model timeout shows up as a failure, not as a latency spike.
 - **Failed** = the root span has `ERROR` status (5xx, or a streamed request whose generation
   failed after the 200). A best-effort step can fail without failing the request: Wikipedia
   timeouts and ElevenLabs 429s are counted per step and listed in Top failures.
@@ -96,7 +96,7 @@ here.
 `npm run db:reset` seeds 60 days of fictional traces built from the seeded usage rows
 (`scripts/trace-gen.ts`), so every generated guide's trace has matching user, place, tier, token
 counts and cost. It also adds cache hits, free-tier rejections, Wikipedia timeouts, ElevenLabs
-429s, failed GPT-4o calls, and a two-day "OpenAI was slow" incident about 11 days ago that shows
+429s, failed model calls, and a two-day "the model was slow" incident about 11 days ago that shows
 on the latency chart.
 
 For a demo database that was seeded before tracing existed:
@@ -117,5 +117,5 @@ traces can't end up next to real ones. Demo traces carry the service revision
   masking of uids and place ids; duration formatting.
 - `tests/sync.test.ts`: traces stream paging and idempotency, anonymisation on account delete,
   and a backend without `/traces` not failing the sync.
-- `e2e/console.spec.ts`: a viewer opens Performance and a trace, opens the GPT-4o span, and no
+- `e2e/console.spec.ts`: a viewer opens Performance and a trace, opens the Claude span, and no
   unmasked email appears on either page.

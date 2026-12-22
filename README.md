@@ -4,7 +4,7 @@
 an AI tour-guide iPhone app.** Admins sign in with Microsoft Entra ID, are provisioned and
 deprovisioned over SCIM 2.0, get viewer / editor / owner permissions from their Entra groups,
 and every action lands in a tamper-evident audit log. The main screen shows what each app user
-costs in OpenAI, ElevenLabs and Google Maps calls, down to the tokens of a single request, and a
+costs in Anthropic, OpenAI, ElevenLabs and Google Maps calls, down to the tokens of a single request, and a
 Performance screen built on OpenTelemetry traces shows how long each step of a guide takes.
 
 ![Overview dashboard in dark mode, with privacy mode masking user names and emails](docs/screenshots/overview-dark.png)
@@ -27,7 +27,7 @@ Performance screen built on OpenTelemetry traces shows how long each step of a g
 | **Role-based access** | Viewer, editor and owner roles mapped from Entra groups. One permission matrix, enforced on the server for every page, action and API route; denials are audited. |
 | **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. |
 | **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page listing every paid call with input, cached and output tokens. |
-| **Performance (OpenTelemetry)** | The backend emits one trace per guide request with a span per step and GenAI semantic conventions on the GPT-4o call. The console shows p95 and median latency over time, latency and failure rate per step, a waterfall of a typical guide, top failures, and the slowest requests per user, each joined to what it cost. [More](docs/PERFORMANCE.md) |
+| **Performance (OpenTelemetry)** | The backend emits one trace per guide request with a span per step and GenAI semantic conventions on the Claude call. The console shows p95 and median latency over time, latency and failure rate per step, a waterfall of a typical guide, top failures, and the slowest requests per user, each joined to what it cost. [More](docs/PERFORMANCE.md) |
 | **Privacy mode** | On by default and locked on for viewers. Masking runs server-side, so masked data never reaches the browser, the CSV or a screen recording. |
 | **iOS-style UI** | Sidebar and translucent bars, inset grouped lists, segmented controls, sheets, smooth view transitions, light and dark. Follows the shared [UI guide](docs/UI-GUIDE.md). |
 
@@ -37,7 +37,7 @@ Performance screen built on OpenTelemetry traces shows how long each step of a g
     <td><img src="docs/screenshots/performance-dark.png" alt="Performance screen: latency over time, per-step latency and failures"></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/trace-light.png" alt="One guide request as a span waterfall with the GPT-4o span open"></td>
+    <td><img src="docs/screenshots/trace-light.png" alt="One guide request as a span waterfall with the model call's span open"></td>
     <td><img src="docs/screenshots/admins-dark.png" alt="Admins provisioned from Entra with roles from groups"></td>
   </tr>
   <tr>

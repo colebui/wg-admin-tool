@@ -1,8 +1,8 @@
 import { one, query } from './db';
 
-export const PROVIDERS = ['openai', 'elevenlabs', 'google'] as const;
+export const PROVIDERS = ['openai', 'elevenlabs', 'google', 'anthropic'] as const;
 export type Provider = (typeof PROVIDERS)[number];
-export const PROVIDER_LABEL: Record<Provider, string> = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', google: 'Google Maps' };
+export const PROVIDER_LABEL: Record<Provider, string> = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', google: 'Google Maps', anthropic: 'Anthropic' };
 
 export const RANGES = { '7d': 7, '30d': 30, '90d': 90 } as const;
 export type RangeKey = keyof typeof RANGES;
@@ -53,6 +53,7 @@ export interface DailyPoint {
   openai: number;
   elevenlabs: number;
   google: number;
+  anthropic: number;
   total: number;
 }
 
@@ -64,6 +65,7 @@ export async function dailySpend(days: number, uid?: string): Promise<DailyPoint
             coalesce(sum(e.cost_usd) filter (where e.provider = 'openai'), 0)::float8 as openai,
             coalesce(sum(e.cost_usd) filter (where e.provider = 'elevenlabs'), 0)::float8 as elevenlabs,
             coalesce(sum(e.cost_usd) filter (where e.provider = 'google'), 0)::float8 as google,
+            coalesce(sum(e.cost_usd) filter (where e.provider = 'anthropic'), 0)::float8 as anthropic,
             coalesce(sum(e.cost_usd), 0)::float8 as total
        from d left join usage_events e
          on e.occurred_at >= d.day and e.occurred_at < d.day + interval '1 day'

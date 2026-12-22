@@ -9,7 +9,7 @@ interface ApiUsageEvent {
   id: string;
   uid: string;
   occurredAt: string;
-  provider: 'openai' | 'elevenlabs' | 'google';
+  provider: 'anthropic' | 'openai' | 'elevenlabs' | 'google';
   model: string;
   operation: string;
   inputTokens?: number;

@@ -26,7 +26,7 @@ it). With the backend unset and `DEMO_LOGIN=true`, trial resets are simulated lo
 1. **Sign-in (10s).** Show "Sign in with Microsoft" and the three demo roles. *"Admins sign in
    with Entra ID; for this demo I'll use seeded personas."* Click **Owner**.
 2. **Overview (40s).** Hover the daily chart, switch 7 / 30 / 90 days, point at cost per
-   guide and the by-model breakdown. *"Every paid OpenAI, ElevenLabs and Google call the app
+   guide and the by-model breakdown. *"Every paid Anthropic, OpenAI, ElevenLabs and Google call the app
    makes is logged with tokens, characters and cost, then pulled in from the Firebase backend."*
 3. **A user (40s).** Users → open the top spender (avatar morphs into the header). Show
    "Where it goes" and the per-call table with input, cached and output tokens. Set a budget.
@@ -42,7 +42,7 @@ it). With the backend unset and `DEMO_LOGIN=true`, trial resets are simulated lo
    show the new `access.denied` entry.
 8. **Performance (40s).** Performance tab: hover the latency chart around the slow days about
    11 days back, point at the per-step bars and the anatomy of a typical guide (photos and
-   narration run in parallel). Open the slowest request, then the GPT-4o span: tokens, time to
+   narration run in parallel). Open the slowest request, then the Claude span: tokens, time to
    first chunk, cost below. *"The backend is instrumented with OpenTelemetry: one span per step,
    GenAI semantic conventions on the model call, and every trace joins to what it cost."*
 9. **Settings (10s).** SCIM tenant URL and tokens, sync status for each stream.

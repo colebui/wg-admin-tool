@@ -1,5 +1,5 @@
 // Shared by seed.ts and sample-usage.ts: a seeded PRNG, the backend's price table, and a
-// generator for realistic per-guide usage (Place Details -> GPT-4o -> TTS).
+// generator for realistic per-guide usage (Place Details -> Claude -> TTS).
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 
@@ -21,10 +21,10 @@ export function helpers(rand: () => number) {
   return { rand, between, int, pick };
 }
 
-// Prices mirror world-tour-guide functions/src/pricing.ts (PRICE_VERSION 2026-12-03).
-export const PRICE_VERSION = '2026-12-03';
+// Prices mirror world-tour-guide functions/src/pricing.ts (PRICE_VERSION 2026-12-22).
+export const PRICE_VERSION = '2026-12-22';
 export const price = {
-  gpt4o: (input: number, cached: number, output: number) => ((input - cached) * 2.5 + cached * 1.25 + output * 10) / 1e6,
+  sonnet: (input: number, cached: number, output: number) => ((input - cached) * 2 + cached * 0.1 + output * 10) / 1e6,
   tts1hd: (chars: number) => (chars * 30) / 1e6,
   eleven: (chars: number) => (chars * 0.08) / 1e3,
   placeDetails: (requests: number) => (requests * 20) / 1e3,
@@ -68,7 +68,7 @@ export function generateUsage(users: UsageUser[], rand: () => number, { now = Da
         const inT = int(2300, 4200);
         const cT = rand() < 0.4 ? int(800, 1800) : 0;
         const outT = int(650, 1250);
-        push({ uid: u.uid, at: new Date(at.getTime() + 300), provider: 'openai', model: 'gpt-4o', op: 'place_content', inT, cT, outT, cost: price.gpt4o(inT, cT, outT), place, request, tier });
+        push({ uid: u.uid, at: new Date(at.getTime() + 300), provider: 'anthropic', model: 'claude-sonnet-5-6', op: 'place_content', inT, cT, outT, cost: price.sonnet(inT, cT, outT), place, request, tier });
         const chars = int(1800, 3600);
         const chunks = Math.ceil(chars / 4000);
         push(premium

@@ -61,8 +61,9 @@ Fixed order, never cycled. Validated for color-vision deficiency in both themes.
 | 1 | `#257de0` | `#338ced` | OpenAI |
 | 2 | `#f47230` | `#e76624` | ElevenLabs |
 | 3 | `#00b894` | `#00a888` | Google Maps |
+| 4 | `#f2a600` | `#d28e05` | Anthropic |
 
-More than three series in one chart: fold the rest into "Other" or split the chart.
+More than four series in one chart: fold the rest into "Other" or split the chart.
 
 ---
 

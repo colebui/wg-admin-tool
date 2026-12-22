@@ -15,7 +15,7 @@ import { IconBack } from '@/components/Icons';
 
 export const metadata = { title: 'User' };
 
-const SERIES_COLOR: Record<Provider, string> = { openai: 'var(--series-1)', elevenlabs: 'var(--series-2)', google: 'var(--series-3)' };
+const SERIES_COLOR: Record<Provider, string> = { openai: 'var(--series-1)', elevenlabs: 'var(--series-2)', google: 'var(--series-3)', anthropic: 'var(--series-4)' };
 const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup', itinerary_chat: 'Trip planner' };
 const TRIAL_DAYS = 5;
 

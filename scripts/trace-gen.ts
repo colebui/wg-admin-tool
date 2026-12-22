@@ -2,7 +2,7 @@
 // (world-tour-guide docs/tracing.md). Built from the usage rows already in the database, so each
 // generated guide's trace has the same request id, user, place, tier and token counts as its cost
 // rows. Adds cache hits, free-tier rejections, best-effort step failures (Wikipedia timeouts,
-// ElevenLabs 429s), failed generations, and a two-day "OpenAI was slow" incident for the charts.
+// ElevenLabs 429s), failed generations, and a two-day "the model was slow" incident for the charts.
 import type { Pool, PoolClient } from 'pg';
 import { helpers, rng } from './usage-gen';
 
@@ -60,7 +60,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: () => number, { now = Date.now(), days = 60 } = {}) {
   const { between, int, pick } = helpers(rand);
   const traces: GenTrace[] = [];
-  // A two-day window where OpenAI answered slowly and failed more often.
+  // A two-day window where the model answered slowly and failed more often.
   const incidentStart = now - 11 * 86_400_000;
   const incidentEnd = incidentStart + 2 * 86_400_000;
 
@@ -175,22 +175,22 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
     }
     b.move(wiki.start + wiki.duration + 0.5);
 
-    // GPT-4o: time to first chunk, then output tokens at ~70-115 tok/s (slower during the incident).
+    // Claude: time to first chunk, then output tokens at ~70-115 tok/s (slower during the incident).
     const slow = incident ? between(1.5, 2.3) : 1;
     const ttfc = between(380, 1100) * slow;
     const llmDur = ttfc + (u.output_tokens / between(70, 115)) * 1000 * slow;
     const llm = b.add({
-      name: 'chat gpt-4o', step: 'llm', kind: 'client', duration: llmDur,
+      name: 'chat claude-sonnet-5-6', step: 'llm', kind: 'client', duration: llmDur,
       attributes: {
-        'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'openai', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.response.model': 'gpt-4o-2024-08-06',
-        'gen_ai.response.id': `chatcmpl-${hex(rand, 12)}`, 'gen_ai.response.finish_reasons': ['stop'], 'gen_ai.request.temperature': 0.8,
-        'gen_ai.request.stream': stream, 'gen_ai.output.type': 'json', 'server.address': 'api.openai.com', 'wg.prompt_version': 'v3',
+        'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'anthropic', 'gen_ai.request.model': 'claude-sonnet-5-6', 'gen_ai.response.model': 'claude-sonnet-5-6',
+        'gen_ai.response.id': `msg_${hex(rand, 12)}`, 'gen_ai.response.finish_reasons': ['end_turn'],
+        'gen_ai.request.stream': stream, 'gen_ai.output.type': 'json', 'server.address': 'api.anthropic.com', 'wg.prompt_version': 'v3',
         'gen_ai.usage.input_tokens': u.input_tokens, 'gen_ai.usage.cache_read.input_tokens': u.cached_tokens, 'gen_ai.usage.output_tokens': u.output_tokens,
         ...(stream ? { 'gen_ai.response.time_to_first_chunk': Math.round(ttfc) / 1000 } : {}),
       },
     });
     if (stream) llm.events.push({ name: 'gen_ai.first_chunk', offsetMs: r2(llm.start + ttfc), attributes: {} });
-    b.t.model = 'gpt-4o-2024-08-06';
+    b.t.model = 'claude-sonnet-5-6';
     const after = llm.start + llm.duration + 0.6;
 
     // Photos and narration run in parallel.
@@ -247,7 +247,7 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
     }
   }
 
-  // ---- Failed generations: OpenAI errors (more during the incident). No cost rows: nothing was billed. ----
+  // ---- Failed generations: model errors (more during the incident). No cost rows: nothing was billed. ----
   const failures = Math.round(requests.length * 0.012);
   for (let i = 0; i < failures + 14; i++) {
     const inIncident = i >= failures;
@@ -263,9 +263,9 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
     b.move(wiki.start + wiki.duration + 0.5);
     const timeout = rand() < 0.5;
     const llm = b.add({
-      name: 'chat gpt-4o', step: 'llm', kind: 'client', duration: timeout ? between(60_000, 75_000) : between(900, 4000), status: 'error',
+      name: 'chat claude-sonnet-5-6', step: 'llm', kind: 'client', duration: timeout ? between(60_000, 75_000) : between(900, 4000), status: 'error',
       message: timeout ? 'Request timed out.' : 'The server had an error while processing your request.',
-      attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'openai', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.request.stream': stream, 'server.address': 'api.openai.com', 'error.type': timeout ? 'APIConnectionTimeoutError' : '500' },
+      attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'anthropic', 'gen_ai.request.model': 'claude-sonnet-5-6', 'gen_ai.request.stream': stream, 'server.address': 'api.anthropic.com', 'error.type': timeout ? 'APIConnectionTimeoutError' : '500' },
     });
     llm.events.push({ name: 'exception', offsetMs: r2(llm.start + llm.duration), attributes: { 'exception.type': timeout ? 'APIConnectionTimeoutError' : 'InternalServerError', 'exception.message': llm.message! } });
     b.root.attributes['error.type'] = timeout ? 'APIConnectionTimeoutError' : 'InternalServerError';

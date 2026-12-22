@@ -131,7 +131,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   }))}
                 />
                 <p className="caption" style={{ marginTop: 12 }}>
-                  Photos and narration start together once GPT-4o finishes, so the slower of the two sets the end of the request. Total median {duration(typical.total)}.
+                  Photos and narration start together once the guide text is written, so the slower of the two sets the end of the request. Total median {duration(typical.total)}.
                 </p>
               </>
             ) : <p className="footnote">No successful generations in this period.</p>}

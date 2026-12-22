@@ -32,6 +32,7 @@
   --series-1: #257de0; /* OpenAI */
   --series-2: #f47230; /* ElevenLabs */
   --series-3: #00b894; /* Google */
+  --series-4: #f2a600; /* Anthropic */
   --grid: #e7e7e7;
   --axis: #c2c2c2;
 
@@ -79,6 +80,7 @@
     --series-1: #338ced;
     --series-2: #e76624;
     --series-3: #00a888;
+    --series-4: #d28e05;
     --grid: #2a2833;
     --axis: #474550;
   }

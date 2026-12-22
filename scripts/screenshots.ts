@@ -56,7 +56,7 @@ async function main() {
   await page.goto(`${BASE}/performance`);
   const trace = await page.locator('a.cell-link[href^="/performance/"]').first().getAttribute('href');
   await shot(page, trace!, 'trace', async (p) => {
-    await p.locator('details.wf-row summary', { hasText: 'chat gpt-4o' }).first().click();
+    await p.locator('details.wf-row summary', { hasText: 'chat claude-sonnet-5-6' }).first().click();
     // Show the timeline from its first row, with the GenAI span open below.
     await p.evaluate(() => {
       const card = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Timeline')?.closest('section');

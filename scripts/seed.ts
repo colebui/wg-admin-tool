@@ -6,6 +6,7 @@ import './env';
 import { pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
 import { setSetting } from '../src/lib/settings';
+import { forgetOldTraces } from '../src/lib/worldguide';
 import { createToken } from '../src/lib/tokens';
 import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { randomUUID } from 'node:crypto';
@@ -126,6 +127,7 @@ export async function seedDemo({ log = console.log } = {}) {
 
   // ---------- 60 days of OpenTelemetry traces, matching the usage above (tracing "shipped" later) ----------
   const traceCount = await seedDemoTraces(db, { now });
+  await forgetOldTraces(db); // as every sync does
   log(`seeded ${traceCount} traces`);
 
   // ---------- Trending places, events, walking alerts, jobs and timings ----------

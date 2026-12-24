@@ -115,7 +115,8 @@ describe('trace queries (Performance screen)', () => {
   });
 
   it('says why a request has no user', () => {
-    expect([{ uid: 'deleted', status_code: 200 }, { uid: null, status_code: 401 }, { uid: null, status_code: 200 }].map(nobodyLabel)).toEqual(['Deleted account', 'Not signed in', 'Not recorded']);
+    const who = (uid: string | null, status_code = 200, forgotten_at: Date | null = null) => nobodyLabel({ uid, status_code, forgotten_at });
+    expect([who('deleted'), who(null, 401), who(null), who(null, 200, new Date())]).toEqual(['Deleted account', 'Not signed in', 'Not recorded', 'Forgotten after 30 days']);
   });
 });
 

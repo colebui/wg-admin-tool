@@ -110,7 +110,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
         <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}>
           <span className="stat-label">Cost</span>
           <span className="stat-value">{cost.length ? usd(totalCost, true) : '—'}</span>
-          <span className="caption">{cost.length ? `${cost.length} paid calls` : 'no paid calls'}</span>
+          <span className="caption">{cost.length ? `${cost.length} paid calls` : trace.forgotten_at ? 'no longer linked to its paid calls' : 'no paid calls'}</span>
         </div>
         <div className="card stat enter" style={{ '--i': 3 } as CSSProperties}>
           <span className="stat-label">Model</span>

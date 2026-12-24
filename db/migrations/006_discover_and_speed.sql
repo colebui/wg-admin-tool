@@ -109,6 +109,9 @@ alter table traces add column photos_ms double precision;
 alter table traces add column first_audio_ms double precision;  -- narration can start
 alter table traces add column complete_ms double precision;     -- all the text
 
+-- Console: when it took the person and the place out of a trace, 30 days after the request.
+alter table traces add column forgotten_at timestamptz;
+
 -- Traces stored before this migration: work the same numbers out from their spans, by the same rules
 -- as milestonesOf() in src/lib/worldguide.ts.
 with marks as (
@@ -117,13 +120,15 @@ with marks as (
            where s.trace_id = t.trace_id and s.depth = 0 and e->>'name' = 'wg.first_byte') as first_byte,
          (select min((e->>'offsetMs')::float8) from trace_spans s, jsonb_array_elements(s.events) e
            where s.trace_id = t.trace_id and s.step = 'llm' and e->>'name' = 'gen_ai.first_chunk') as first_chunk,
+         (select max(s.start_offset_ms + s.duration_ms) from trace_spans s
+           where s.trace_id = t.trace_id and s.step = 'llm' and s.depth = 1 and s.status <> 'error') as written,
          exists (select 1 from trace_spans s where s.trace_id = t.trace_id and s.step = 'photos' and s.depth = 1 and s.status <> 'error') as photos,
          exists (select 1 from trace_spans s where s.trace_id = t.trace_id and s.step = 'tts' and s.depth = 1 and s.status <> 'error') as audio
     from traces t where t.status = 'ok' and t.cache is not null
 )
 update traces t set
   first_words_ms = coalesce(case when m.cache = 'miss' and m.streamed then m.first_chunk end, m.first_byte, m.duration_ms),
-  complete_ms    = case when m.cache = 'hit' then coalesce(m.first_byte, m.duration_ms) else m.duration_ms end,
+  complete_ms    = coalesce(case when m.cache = 'hit' then m.first_byte when m.streamed then m.written end, m.duration_ms),
   photos_ms      = case when m.cache = 'miss' and m.photos then m.duration_ms end,
   first_audio_ms = case when m.cache = 'miss' and m.audio then m.duration_ms end
 from marks m where m.trace_id = t.trace_id;

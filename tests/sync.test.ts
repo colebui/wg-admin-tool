@@ -4,10 +4,15 @@ import { readFile } from 'node:fs/promises';
 import { closePool, pool, query, one } from '@/lib/db';
 import { WorldGuideApi, syncWorldGuide, insertTraces, describeSync, parseRecurrence, webUrl, milestonesOf, NOT_DEPLOYED, STREAMS, type ApiTrace, type Stream } from '@/lib/worldguide';
 import { dailySpend, spendSummary } from '@/lib/spend';
+import { getSetting, setSetting } from '@/lib/settings';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
 afterAll(closePool);
+
+/** Days before today, as YYYY-MM-DD. Fixed dates would one day be old enough to be forgotten by the sync. */
+const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+const morning = (ago: number) => `${day(ago)}T06:00:00.000Z`;
 
 const ev = (id: string, uid: string, cost: number, at = '2026-12-01T10:00:00.000Z') => ({
   id, uid, occurredAt: at, provider: 'openai', model: 'gpt-4o', operation: 'place_content', inputTokens: 3000,
@@ -125,7 +130,7 @@ describe('World Guide sync', () => {
   });
 
   it('pulls OpenTelemetry traces with their spans, idempotently', async () => {
-    const traces = fixture.events;
+    const traces = fixture.events.map((t) => ({ ...t, occurredAt: morning(1) }));
     const f = fakeApi({ users: [], usage: [], audit: [], traces });
     const r = await syncWorldGuide(f.api, { actorType: 'system', actorName: 'test' });
     expect(r.error).toBeUndefined();
@@ -182,15 +187,15 @@ describe('World Guide sync', () => {
 const hot = (id: string, score: number, patch: Record<string, unknown> = {}) => ({
   id, placeId: `ChIJ${id}`, name: `Place ${id}`, city: 'Austin', score, level: 'hot', trend: { weekPct: 40, monthPct: null },
   reasons: ['More people are reading about it'], signals: [{ source: 'wikipedia', label: 'Article views', value: '2,100 a day' }],
-  computedAt: '2026-12-20T06:00:00.000Z', firstSeenAt: '2026-12-01T06:00:00.000Z', ...patch,
+  computedAt: morning(4), firstSeenAt: morning(23), ...patch,
 });
 const localEvent = (id: string, patch: Record<string, unknown> = {}) => ({
   id, placeId: null, placeName: 'The Copper Heron', city: 'Austin', title: 'Karaoke night', category: 'karaoke',
   recurrence: { kind: 'weekly', weekday: 4, startTime: '21:00', endTime: null }, timeZone: 'America/Chicago', source: 'web',
-  sourceUrl: 'https://copper-heron.example/events', confidence: 0.8, lastVerifiedAt: '2026-12-20T06:00:00.000Z', expiresAt: null, hidden: false, ...patch,
+  sourceUrl: 'https://copper-heron.example/events', confidence: 0.8, lastVerifiedAt: morning(4), expiresAt: null, hidden: false, ...patch,
 });
-const alertDay = (day: string, usersOn: number, patch: Record<string, unknown> = {}) => ({
-  day, updatedAt: `${day}T20:00:00.000Z`, usersOn, sessions: usersOn, minutesOn: usersOn * 30, muted: 0,
+const alertDay = (on: string, usersOn: number, patch: Record<string, unknown> = {}) => ({
+  day: on, updatedAt: `${on}T20:00:00.000Z`, usersOn, sessions: usersOn, minutesOn: usersOn * 30, muted: 0,
   sent: { favorite: 2, popular: 1, hot: 0, event: 0 }, opened: { favorite: 1, popular: 0, hot: 0, event: 0 }, ended: { user: 1, timer: 0 },
   settings: { distance: { near: 1, medium: 0, far: 0 }, frequency: { few: 0, balanced: 1, many: 0 }, quietHours: { on: 1, off: 0 }, autoOff: { h1: 0, h2: 1, h4: 0, h8: 0, never: 0 }, sources: { favorite: 1, popular: 1, hot: 0, event: 0 } }, ...patch,
 });
@@ -203,10 +208,10 @@ describe('Discover and speed streams', () => {
   it('replaces trending places on every sync, and keeps one score per day', async () => {
     const first = await syncWorldGuide(fakeApi({ ...none, hot: [hot('a', 82), hot('b', 61), hot('c', 44)] }).api, system);
     expect(first).toEqual({ users: 0, usage: 0, audit: 0, traces: 0, hot: 3 });
-    const next = [hot('a', 70, { computedAt: '2026-12-21T06:00:00.000Z' }), hot('c', 50)];
+    const next = [hot('a', 70, { computedAt: morning(3) }), hot('c', 50)];
     await syncWorldGuide(fakeApi({ ...none, hot: next }).api, system);
     expect(await query('select id, score from hot_places order by score desc')).toEqual([{ id: 'a', score: 70 }, { id: 'c', score: 50 }]);
-    expect(await query(`select day::text, score from hot_place_days where id = 'a' order by day`)).toEqual([{ day: '2026-12-20', score: 82 }, { day: '2026-12-21', score: 70 }]);
+    expect(await query(`select day::text, score from hot_place_days where id = 'a' order by day`)).toEqual([{ day: day(4), score: 82 }, { day: day(3), score: 70 }]);
     expect(await one(`select rows_total from sync_state where stream = 'hot'`)).toEqual({ rows_total: 2 });
   });
 
@@ -256,10 +261,10 @@ describe('Discover and speed streams', () => {
 
   it('stores job runs and app timings once', async () => {
     const jobs = [
-      { id: 'run-1', job: 'hot_scores', occurredAt: '2026-12-20T06:00:00.000Z', durationMs: 4000, ok: true, itemsRead: 100, itemsWritten: 12, costUsd: 0, error: null },
-      { id: 'run-2', job: 'event_discovery', occurredAt: '2026-12-20T07:00:00.000Z', durationMs: 9000, ok: false, error: 'timed out' },
+      { id: 'run-1', job: 'hot_scores', occurredAt: morning(4), durationMs: 4000, ok: true, itemsRead: 100, itemsWritten: 12, costUsd: 0, error: null },
+      { id: 'run-2', job: 'event_discovery', occurredAt: morning(3), durationMs: 9000, ok: false, error: 'timed out' },
     ];
-    const timings = [{ id: 't1', occurredAt: '2026-12-20T06:00:00.000Z', action: 'tap_to_first_words', durationMs: 800, release: '2.0.0', cache: 'hit', network: 'wifi' }, { id: 't2', action: 'x' }];
+    const timings = [{ id: 't1', occurredAt: morning(4), action: 'tap_to_first_words', durationMs: 800, release: '2.0.0', cache: 'hit', network: 'wifi' }, { id: 't2', action: 'x' }];
     const f = fakeApi({ ...none, jobs, timings });
     const r = await syncWorldGuide(f.api, system);
     expect(r).toMatchObject({ jobs: 2, timings: 1 });
@@ -294,6 +299,61 @@ describe('Discover and speed streams', () => {
   });
 });
 
+describe('forgetting', () => {
+  beforeAll(resetDb);
+  const uid = 'uid-who-asked';
+  const trace = (id: string, ago: number): ApiTrace => ({
+    id, occurredAt: morning(ago), name: 'POST /streamPlaceContent', route: '/streamPlaceContent', status: 'ok', statusCode: 200, durationMs: 9000, uid, requestId: `r-${id}`, placeId: 'ChIJsecret',
+    cache: 'miss', spans: [
+      { spanId: 'r', name: 'root', depth: 0, step: 'request', startOffsetMs: 0, durationMs: 9000, attributes: { 'user.id': uid, 'http.response.status_code': 200 }, events: [{ name: 'wg.first_byte', offsetMs: 180, attributes: {} }] },
+      { spanId: 'g', parentSpanId: 'r', name: 'GET places.googleapis.com', depth: 1, step: 'places', startOffsetMs: 200, durationMs: 90, status: 'error', statusMessage: 'No place ChIJsecret',
+        attributes: { 'url.path': '/v1/places/ChIJsecret', 'server.address': 'places.googleapis.com', 'wg.place_id': 'ChIJsecret', 'wg.added_later': 'Lisbon' },
+        events: [{ name: 'exception', offsetMs: 290, attributes: { 'exception.message': 'No place ChIJsecret' } }] },
+    ],
+  });
+  const stored = (id: string) => one(
+    `select t.uid, t.place_id, t.request_id, t.forgotten_at is not null as forgotten, t.duration_ms, t.first_words_ms,
+            (select json_agg(json_build_object('a', s.attributes, 'e', s.events, 'm', s.status_message, 's', s.status) order by s.depth) from trace_spans s where s.trace_id = t.trace_id) as spans
+       from traces t where t.trace_id = $1`, [id]);
+
+  it('takes the person and the place out of traces after 30 days, and keeps the times', async () => {
+    const f = fakeApi({ ...none, traces: [trace('old', 31), trace('new', 29)] });
+    await syncWorldGuide(f.api, system);
+    const old = await stored('old');
+    expect(old).toEqual({
+      uid: null, place_id: null, request_id: null, forgotten: true, duration_ms: 9000, first_words_ms: 180,
+      spans: [
+        { a: { 'http.response.status_code': 200 }, e: [{ name: 'wg.first_byte', offsetMs: 180, attributes: {} }], m: null, s: 'unset' },
+        { a: { 'server.address': 'places.googleapis.com' }, e: [{ name: 'exception', offsetMs: 290, attributes: {} }], m: null, s: 'error' },
+      ],
+    });
+    expect(JSON.stringify(old)).not.toMatch(/ChIJ|Lisbon|uid-who/);
+    expect(await stored('new')).toMatchObject({ uid, place_id: 'ChIJsecret', request_id: 'r-new', forgotten: false });
+    expect((await one<{ details: object }>(`select details from audit_log where action = 'sync.run' order by id desc limit 1`))!.details).toMatchObject({ tracesForgotten: 1 });
+    // Not even when the backend sends it once more, or when it doesn't answer.
+    await query(`delete from sync_state where stream = 'traces'`);
+    await syncWorldGuide(f.api, system);
+    expect(await stored('old')).toEqual(old);
+    await query(`update traces set occurred_at = occurred_at - interval '2 days'`);
+    await syncWorldGuide(new WorldGuideApi('https://fn.example/adminApi', 'k', (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch), system);
+    expect(await stored('new')).toMatchObject({ uid: null, place_id: null, forgotten: true });
+  });
+
+  it('drops what phones measured after 90 days', async () => {
+    const timing = (id: string, ago: number) => ({ id, occurredAt: morning(ago), action: 'tap_to_first_words', durationMs: 800 });
+    await syncWorldGuide(fakeApi({ ...none, timings: [timing('old', 92), timing('new', 88)] }).api, system);
+    expect(await query('select id from app_timings')).toEqual([{ id: 'new' }]);
+  });
+
+  it('stops being a demo with the first real row', async () => {
+    await setSetting('demo_data', true);
+    await syncWorldGuide(fakeApi(none).api, system);
+    expect(await getSetting('demo_data')).toBe(true); // connected, but nothing real in it yet
+    await syncWorldGuide(fakeApi({ ...none, users: [{ uid: 'u9' }] }).api, system);
+    expect(await getSetting('demo_data')).toBeNull();
+  });
+});
+
 describe('when the reader got each part of a guide', () => {
   const base: ApiTrace = { id: 't', occurredAt: '2026-12-20T06:00:00.000Z', name: 'POST /streamPlaceContent', route: '/streamPlaceContent', status: 'ok', durationMs: 9000, cache: 'miss' };
   const spans = [
@@ -310,8 +370,10 @@ describe('when the reader got each part of a guide', () => {
   });
   it('works them out from the spans of older traces', () => {
     // The old backend sent photos with its last message, however soon it had found them. Its narration failed here.
-    expect(milestonesOf({ ...base, spans })).toEqual({ firstWords: 1500, photos: 9000, firstAudio: null, complete: 9000 });
-    expect(milestonesOf({ ...base, route: '/getPlaceContent', spans: spans.map((s) => ({ ...s, events: s.depth ? s.events : [] })) }).firstWords).toBe(9000); // not streamed: all at once
+    // The text was on the screen as Claude wrote it, so the reader had all of it when the writing was over (700 + 4000).
+    expect(milestonesOf({ ...base, spans })).toEqual({ firstWords: 1500, photos: 9000, firstAudio: null, complete: 4700 });
+    const atOnce = milestonesOf({ ...base, route: '/getPlaceContent', spans: spans.map((s) => ({ ...s, events: s.depth ? s.events : [] })) });
+    expect([atOnce.firstWords, atOnce.complete]).toEqual([9000, 9000]); // not streamed
     expect(milestonesOf({ ...base, cache: 'hit', durationMs: 400, spans: spans.slice(0, 1) })).toEqual({ firstWords: 180, photos: null, firstAudio: null, complete: 180 });
   });
   it('gives the same answer as the migration that fills in older traces', async () => {
@@ -320,10 +382,11 @@ describe('when the reader got each part of a guide', () => {
       at('m1', {}), at('m2', { route: '/getPlaceContent' }), at('m3', { cache: 'hit', durationMs: 400, spans: spans.slice(0, 1) }),
       at('m4', { cache: 'hit', durationMs: 300, spans: [{ ...spans[0]!, events: [] }] }), at('m5', { status: 'error' }), at('m6', { cache: null }),
       at('m7', { spans: spans.map((s) => ({ ...s, status: undefined, events: s.depth ? s.events : [] })) }),
+      at('m8', { spans: spans.map((s) => (s.step === 'llm' ? { ...s, status: 'error' as const } : s)) }), // Claude failed, and another model wrote it
     ]);
     const read = () => query(`select trace_id, first_words_ms, photos_ms, first_audio_ms, complete_ms from traces where trace_id like 'm_' order by trace_id`);
     const synced = await read();
-    expect(synced).toHaveLength(7);
+    expect(synced).toHaveLength(8);
     await query('update traces set first_words_ms = null, photos_ms = null, first_audio_ms = null, complete_ms = null');
     const sql = await readFile('db/migrations/006_discover_and_speed.sql', 'utf8');
     await query(sql.match(/with marks as[\s\S]+?;/)![0]);

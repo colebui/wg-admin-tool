@@ -8,6 +8,7 @@
 import { one, query, tx, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
+import { setSetting } from './settings';
 
 type Fetch = typeof fetch;
 
@@ -283,8 +284,8 @@ export interface Milestones {
 /**
  * When the reader got each part of a guide. The backend says so from release 2.1.0 on. For older traces
  * it is worked out from the spans (006_discover_and_speed.sql does the same for the ones stored before
- * it). Back then only the words of a streamed guide came early. Photos and narration were sent with the
- * last message, when everything was done, however soon the backend had them.
+ * it). Back then only the words of a streamed guide came early, as Claude wrote them. Photos and
+ * narration were sent with the last message, when everything was done, however soon the backend had them.
  */
 export function milestonesOf(t: ApiTrace): Milestones {
   const none = { firstWords: null, photos: null, firstAudio: null, complete: null };
@@ -303,8 +304,15 @@ export function milestonesOf(t: ApiTrace): Milestones {
   const end = num(t.durationMs);
   const firstByte = eventAt('wg.first_byte', spans.filter((s) => num(s.depth) === 0));
   if (t.cache === 'hit') return { ...none, firstWords: firstByte ?? end, complete: firstByte ?? end };
-  const firstChunk = t.route === '/streamPlaceContent' ? eventAt('gen_ai.first_chunk', spans.filter((s) => s.step === 'llm')) : null;
-  return { firstWords: firstChunk ?? firstByte ?? end, photos: worked('photos') ? end : null, firstAudio: worked('tts') ? end : null, complete: end };
+  const streamed = t.route === '/streamPlaceContent';
+  const firstChunk = streamed ? eventAt('gen_ai.first_chunk', spans.filter((s) => s.step === 'llm')) : null;
+  const ends = spans.filter((s) => streamed && s.step === 'llm' && s.depth === 1 && s.status !== 'error').map((s) => num(s.startOffsetMs) + num(s.durationMs));
+  return {
+    firstWords: firstChunk ?? firstByte ?? end,
+    photos: worked('photos') ? end : null,
+    firstAudio: worked('tts') ? end : null,
+    complete: ends.length ? Math.max(...ends) : end,
+  };
 }
 
 // ---------- Storing it ----------
@@ -381,7 +389,7 @@ export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
          first_audio_ms, complete_ms)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
        on conflict (trace_id) do update set uid = excluded.uid, anonymized_at = excluded.anonymized_at
-         where traces.uid is distinct from excluded.uid
+         where traces.uid is distinct from excluded.uid and traces.forgotten_at is null
        returning (xmax = 0) as inserted`,
       [
         t.id, when(t.occurredAt, t.id), t.name, t.route ?? null, t.status === 'error' ? 'error' : 'ok', t.statusCode ?? null,
@@ -422,6 +430,44 @@ export async function anonymizeUser(db: Queryable, uid: string) {
     [uid],
   );
   await db.query(`update app_users set email = null, display_name = null, auth_deleted = true where uid = $1`, [uid]);
+}
+
+// ---------- Forgetting ----------
+
+/** World Guide's privacy policy: the record of a request says who asked and for which place for 30 days. */
+export const TRACE_MEMORY_DAYS = 30;
+/** As long as the backend keeps what phones measured. */
+const TIMING_DAYS = 90;
+/** What spans keep after that: which step, which service, how it went, how much. Anything not listed goes, also what the backend adds later. */
+const KEPT_ATTRIBUTES = [
+  'wg.step', 'wg.cache', 'wg.tier', 'wg.rejected', 'wg.app_check', 'wg.subscribed', 'wg.prompt_version', 'wg.photos.count', 'wg.wikipedia.found',
+  'wg.tts.characters', 'wg.tts.chunks', 'wg.tts.credits', 'wg.bytes', 'error.type', 'server.address', 'db.system.name', 'db.collection.name',
+  'http.request.method', 'http.route', 'http.response.status_code',
+  'gen_ai.operation.name', 'gen_ai.provider.name', 'gen_ai.request.model', 'gen_ai.response.model', 'gen_ai.request.stream', 'gen_ai.output.type',
+  'gen_ai.response.finish_reasons', 'gen_ai.response.time_to_first_chunk', 'gen_ai.usage.input_tokens', 'gen_ai.usage.cache_read.input_tokens', 'gen_ai.usage.output_tokens',
+];
+
+/**
+ * Takes the person and the place out of traces older than 30 days, along with the request id, which leads
+ * to both through the paid calls. Times, steps and errors stay, so releases can still be compared.
+ * The backend deletes its own copy at that age. Returns how many traces were changed.
+ */
+export async function forgetOldTraces(db?: Queryable): Promise<number> {
+  const row = await one<{ n: number }>(
+    `with old as (
+       update traces set uid = null, request_id = null, place_id = null, forgotten_at = now()
+        where forgotten_at is null and occurred_at < now() - make_interval(days => $1) returning trace_id
+     ), spans as (
+       update trace_spans s set status_message = null,
+              attributes = coalesce((select jsonb_object_agg(a.key, a.value) from jsonb_each(s.attributes) a where a.key = any($2::text[])), '{}'),
+              events = coalesce((select jsonb_agg(jsonb_set(e.value, '{attributes}', '{}') order by e.ordinality) from jsonb_array_elements(s.events) with ordinality e), '[]')
+         from old where s.trace_id = old.trace_id
+     )
+     select count(*)::int as n from old`,
+    [TRACE_MEMORY_DAYS, KEPT_ATTRIBUTES],
+    db,
+  );
+  return row!.n;
 }
 
 export async function upsertHotPlaces(db: Queryable, places: ApiHotPlace[]) {
@@ -611,7 +657,11 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
   const seen: string[] = [];
   for (let i = 0; i < maxPages; i++) {
     const page = await api.page(def.path, def.rows, cursor, def.pageSize);
-    stored += await tx((db) => def.write(db, page.rows as never[]));
+    stored += await tx(async (db) => {
+      // From the first real row on, this is no longer a demo, and its personas can't sign in anymore.
+      if (page.rows.length) await setSetting('demo_data', null, db);
+      return def.write(db, page.rows as never[]);
+    });
     if (def.mode === 'replace') seen.push(...(page.rows as { id?: unknown }[]).map((r) => String(r?.id ?? '')));
     if (def.mode === 'days') {
       const last = (page.rows as ApiAlertDay[]).map((d) => d.day).filter((d) => DAY.test(d)).sort().at(-1);
@@ -670,13 +720,16 @@ export async function syncWorldGuide(
     }
   }
   if (errors.length) result.error = errors.join(' · ');
+  // Whatever the backend answered: what is due to be forgotten doesn't wait for it.
+  const forgotten = await forgetOldTraces();
+  await query('delete from app_timings where occurred_at < now() - make_interval(days => $1)', [TIMING_DAYS]);
   await recordAudit({
     ...actor,
     action: 'sync.run',
     outcome: result.error ? 'failure' : 'success',
     targetType: 'world_guide',
     targetName: 'World Guide backend',
-    details: { ...result },
+    details: { ...result, ...(forgotten ? { tracesForgotten: forgotten } : {}) },
   });
   return result;
 }

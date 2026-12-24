@@ -2,6 +2,7 @@
 // (adminApi GET /traces, contract in world-tour-guide docs/tracing.md).
 import { one, query } from './db';
 import { readable } from './providers';
+import { TRACE_MEMORY_DAYS } from './worldguide';
 
 /** Pipeline steps in the order a guide runs them (wg.step on each span). */
 export const STEPS = ['auth', 'metering', 'cache', 'places', 'wikipedia', 'llm', 'photos', 'tts', 'storage'] as const;
@@ -281,6 +282,8 @@ export interface TraceRow {
   photos_ms: number | null;
   first_audio_ms: number | null;
   complete_ms: number | null;
+  /** Set once the person and the place are gone from it. */
+  forgotten_at: Date | null;
   email: string | null;
   display_name: string | null;
   is_anonymous: boolean | null;
@@ -359,7 +362,7 @@ export async function userPerf(uid: string, days = 30) {
 }
 
 /** Who made a request, for one without a user. Requests that say where someone is leave out who it was, on purpose. */
-export const nobodyLabel = (t: Pick<TraceRow, 'uid' | 'status_code'>) =>
-  t.uid === 'deleted' ? 'Deleted account' : t.status_code === 401 ? 'Not signed in' : 'Not recorded';
+export const nobodyLabel = (t: Pick<TraceRow, 'uid' | 'status_code' | 'forgotten_at'>) =>
+  t.uid === 'deleted' ? 'Deleted account' : t.status_code === 401 ? 'Not signed in' : t.forgotten_at ? `Forgotten after ${TRACE_MEMORY_DAYS} days` : 'Not recorded';
 
 export const hasTraces = async () => Boolean(await one('select 1 from traces limit 1'));

@@ -8,7 +8,7 @@
 import { changeData, one, query, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
-import { setSetting } from './settings';
+import { getSetting } from './settings';
 import { cut, storable, storableJson } from './text';
 
 type Fetch = typeof fetch;
@@ -672,6 +672,14 @@ export const STREAM_NAMES = Object.keys(STREAMS) as Stream[];
 /** Stored as a stream's last_error when the backend answers 404 for it. A state to show, not a failure. */
 export const NOT_DEPLOYED = 'Not in the deployed World Guide backend yet.';
 
+/**
+ * World Guide's backend, if one is connected. A demo database has none, whatever the settings say: its personas
+ * sign in without a password, so nothing real may be in their reach.
+ */
+export const liveBackend = async () => ((await getSetting('demo_data')) ? null : WorldGuideApi.fromEnv());
+
+const DEMO_DATABASE = 'This database holds demo data, and real people don’t belong next to made-up ones. Use an empty database for the real data (docs/SETUP.md).';
+
 /** Rows stored per stream. Streams the backend doesn't have yet are left out. */
 export type SyncResult = Partial<Record<Stream, number>> & { error?: string };
 
@@ -695,11 +703,7 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
   const seen: string[] = [];
   for (let i = 0; i < maxPages; i++) {
     const page = await api.page(def.path, def.rows, cursor, def.pageSize);
-    stored += await changeData(async (db) => {
-      // From the first real row on, this is no longer a demo, and its personas can't sign in anymore.
-      if (page.rows.length) await setSetting('demo_data', null, db);
-      return def.write(db, page.rows as never[]);
-    });
+    stored += await changeData((db) => def.write(db, page.rows as never[]));
     if (def.mode === 'replace') seen.push(...(page.rows as { id?: unknown }[]).map((r) => String(r?.id ?? '')));
     if (def.mode === 'days') {
       const last = (page.rows as ApiAlertDay[]).map((d) => d.day).filter(isDay).sort().at(-1);
@@ -739,6 +743,17 @@ export async function syncWorldGuide(
   actor: Pick<AuditEntry, 'actorType' | 'actorId' | 'actorName'>,
   opts: { maxPages?: number } = {},
 ): Promise<SyncResult> {
+  const done = (result: SyncResult, forgotten = 0) =>
+    recordAudit({
+      ...actor,
+      action: 'sync.run',
+      outcome: result.error ? 'failure' : 'success',
+      targetType: 'world_guide',
+      targetName: 'World Guide backend',
+      details: { ...result, ...(forgotten ? { tracesForgotten: forgotten } : {}) },
+    }).then(() => result);
+  if (await getSetting('demo_data')) return done({ error: DEMO_DATABASE });
+
   const result: SyncResult = {};
   const errors: string[] = [];
   let answered = false;
@@ -768,15 +783,7 @@ export async function syncWorldGuide(
     return forgetOldTraces(db);
   });
   await query('delete from app_timings where occurred_at < now() - make_interval(days => $1)', [TIMING_DAYS]);
-  await recordAudit({
-    ...actor,
-    action: 'sync.run',
-    outcome: result.error ? 'failure' : 'success',
-    targetType: 'world_guide',
-    targetName: 'World Guide backend',
-    details: { ...result, ...(forgotten ? { tracesForgotten: forgotten } : {}) },
-  });
-  return result;
+  return done(result, forgotten);
 }
 
 /** "Synced 3 users, 12 paid calls", for people. */

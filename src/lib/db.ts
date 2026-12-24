@@ -53,8 +53,8 @@ export async function tx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<
 
 /**
  * A transaction that changes what the pages show. It takes the row that counts such changes
- * (data_version, migration 006) before any other. Every one of them needs it in the end, and two that
- * hold each other's rows by then would wait for each other until Postgres cancels one.
+ * (data_version, migration 006) before any other, as every single statement does by itself. Two that
+ * hold each other's rows would wait for each other until Postgres cancels one.
  */
 export const changeData = <T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> =>
   tx(async (client) => {

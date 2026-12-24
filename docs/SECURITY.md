@@ -12,7 +12,7 @@ What the console protects, how, and what's left for a production deployment.
 | Provisioning gate | Only SCIM-provisioned admins (or `BOOTSTRAP_OWNER_EMAILS`) can sign in, unless `ALLOW_JIT_SIGNIN=true` |
 | Sessions | 256-bit random token in an http-only, SameSite=Lax cookie (`Secure` on HTTPS); only its SHA-256 is stored; 12h absolute, 1h idle |
 | Revocation | SCIM deactivation, role removal and "Sign out everywhere" delete sessions; every request re-checks active + role |
-| Demo login | Needs no password, so `DEMO_LOGIN=true` isn't enough: the database must also have been filled by the demo seed. The first real row a sync brings ends that for good, and with it every open persona session |
+| Demo login | Needs no password, so `DEMO_LOGIN=true` isn't enough: the database must also have been filled by the demo seed, which leaves a mark. A sync refuses a database with that mark, so real data never gets into one that opens without a password |
 
 ## Authorization
 
@@ -36,6 +36,9 @@ What the console protects, how, and what's left for a production deployment.
   finding a name would confirm who uses the app.
 - The search panel sends what people type in the body of the request, because addresses end up in logs. The
   searches on Users and Audit are in the address, so that a view can be linked, paged and exported.
+- An audit entry's hash covers the names in it, so each entry also has a random part in its hash that is
+  never shown. Without it, trying out names until one gives the hash on the page would undo the masking.
+  Entries from before there was one show *** instead of their hash.
 - Turning privacy off, viewing an individual user or trace, and exporting are all audited. Links to
   users and traces are never fetched ahead of a click, so pointing at a name isn't logged as looking at it.
 - Turning privacy mode on also throws away the pages the browser had kept. This tab draws its page again.

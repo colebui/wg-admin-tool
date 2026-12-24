@@ -17,9 +17,9 @@ npm run dev                     # http://localhost:3000
 ```
 
 Pick **Owner**, **Editor** or **Viewer** on the sign-in page. These buttons need `DEMO_LOGIN=true`
-and a database the demo seed filled. A database with real World Guide data never offers them, whatever
-`DEMO_LOGIN` says. Nor does a demo database from before December 2026 that was only migrated: the seed
-leaves a mark now, so seed it again with `npm run db:reset`.
+and a database the demo seed filled: the seed leaves a mark in it. A database with real World Guide data
+never offers them, whatever `DEMO_LOGIN` says. Nor does a demo database that was seeded before there was a
+mark. Fill that one again with `npm run db:reset -- --drop <database>`.
 
 `npm run db:seed` prints a SCIM token for local testing; try the examples in [SCIM.md](SCIM.md).
 
@@ -45,7 +45,7 @@ leaves a mark now, so seed it again with `npm run db:reset`.
 |---|---|
 | `npm run dev` / `build` / `start` | Next.js |
 | `npm run db:migrate` | Applies new files in `db/migrations` |
-| `npm run db:reset` | Drops everything, migrates, seeds demo data. Refuses if the database holds data that isn't from the demo seed, unless you name it: `-- --drop <database>` |
+| `npm run db:reset` | Drops everything, migrates, seeds demo data. Refuses if the database holds data and isn't marked as a demo, unless you name it: `-- --drop <database>` |
 | `npm run sync` | One pull from World Guide's adminApi |
 | `npm run token:create -- "name"` | Creates a SCIM token without signing in |
 | `npm run sample:usage` | Adds fictional usage for the users already in the database (ids start with `sample-`); `-- --clear` removes it |
@@ -64,8 +64,8 @@ The World Guide backend exposes `adminApi` (see the backend's `docs/usage-and-au
 Once it's deployed with an `ADMIN_API_KEY`:
 
 1. Set `WORLD_GUIDE_ADMIN_API_URL` and `WORLD_GUIDE_ADMIN_API_KEY`.
-2. `npm run db:migrate` on an empty database, then `npm run sync`. Don't run the seed here: it would
-   mix fictional users into the real numbers.
+2. `npm run db:migrate` on an empty database, then `npm run sync`. A database with demo data won't do: the
+   sync refuses it, so made-up people never end up in real numbers.
 3. Sign in with Microsoft: connect Entra ID ([ENTRA-SETUP.md](ENTRA-SETUP.md)) and put yourself in
    `BOOTSTRAP_OWNER_EMAILS`. There is no way in without a password: the demo personas only work on demo data.
 4. Optional: if your real users haven't made many paid calls yet, `npm run sample:usage` adds 90 days

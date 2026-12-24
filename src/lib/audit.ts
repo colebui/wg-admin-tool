@@ -1,6 +1,6 @@
 import { query, tx, type Queryable } from './db';
-import { sha256 } from './crypto';
-import { mask } from './mask';
+import { randomToken, sha256 } from './crypto';
+import { MASK, mask } from './mask';
 import { containing, storableJson } from './text';
 
 export type AuditActorType = 'admin' | 'scim' | 'system';
@@ -38,6 +38,8 @@ export interface AuditRow {
   details: Record<string, unknown>;
   prev_hash: string | null;
   hash: string;
+  /** Random, part of the hash, and never shown. Null in entries from before migration 006. */
+  salt: string | null;
 }
 
 /** JSON with object keys sorted at every level, so jsonb round-trips hash identically. */
@@ -70,6 +72,7 @@ export function computeHash(row: HashInput): string {
     ip: row.ip,
     user_agent: row.user_agent,
     details: row.details,
+    salt: row.salt ?? undefined, // left out where there is none, or old entries would no longer match
   });
   return sha256(`${row.prev_hash ?? 'GENESIS'}|${body}`);
 }
@@ -98,15 +101,16 @@ async function insert(entry: AuditEntry, db: Queryable): Promise<AuditRow> {
     user_agent: entry.userAgent ?? null,
     details: entry.details ?? {},
     prev_hash: prev.rows[0]?.hash ?? null,
+    salt: randomToken(16),
   });
   const hash = computeHash(row);
   const res = await db.query<AuditRow>(
     `insert into audit_log (occurred_at, actor_type, actor_id, actor_name, action, target_type, target_id,
-       target_name, outcome, ip, user_agent, details, prev_hash, hash)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *`,
+       target_name, outcome, ip, user_agent, details, prev_hash, hash, salt)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning *`,
     [
       row.occurred_at, row.actor_type, row.actor_id, row.actor_name, row.action, row.target_type,
-      row.target_id, row.target_name, row.outcome, row.ip, row.user_agent, row.details, row.prev_hash, hash,
+      row.target_id, row.target_name, row.outcome, row.ip, row.user_agent, row.details, row.prev_hash, hash, row.salt,
     ],
   );
   return res.rows[0]!;
@@ -176,12 +180,19 @@ export async function listAudit(f: AuditFilter = {}, privacy = false) {
     where.push(`(action ilike ${q} or target_id ilike ${q} or ${target} or ${actor})`);
   }
   params.push(Math.min(f.limit ?? 50, 1000));
-  return query<AuditRow>(
-    `select * from audit_log ${where.length ? `where ${where.join(' and ')}` : ''}
+  return query<AuditRow & { prev_salted: boolean | null }>(
+    `select a.*, (select b.salt is not null from audit_log b where b.id < a.id order by b.id desc limit 1) as prev_salted
+       from audit_log a ${where.length ? `where ${where.join(' and ')}` : ''}
      order by id desc limit $${params.length}`,
     params,
   );
 }
+
+/** An entry's hash and the one before it, masked where they could confirm a guess of a name that is masked. */
+export const auditHashes = (r: Pick<AuditRow, 'hash' | 'prev_hash' | 'salt'> & { prev_salted: boolean | null }, privacy: boolean) => ({
+  hash: privacy && !r.salt ? MASK : r.hash,
+  previous: r.prev_hash === null ? 'genesis' : privacy && !r.prev_salted ? MASK : r.prev_hash,
+});
 
 /** Targets that are not a person: their names and ids stay readable in privacy mode. */
 const IMPERSONAL = ['group', 'token', 'world_guide', 'permission', 'event', 'setting'];

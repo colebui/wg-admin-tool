@@ -4,6 +4,7 @@ import { closePool, pool } from '@/lib/db';
 import {
   alertDays, alertTotals, categoryLabel, clock, dayIn, heatOf, hotPlaces, jobStatus, localEvents, nextDate, occurs, sureness, upcoming, type AlertDayRow, type LocalEvent,
 } from '@/lib/discover';
+import { windows } from '@/lib/spend';
 import { insertJobRuns, upsertAlertDays, upsertHotPlaces, upsertLocalEvents } from '@/lib/worldguide';
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -106,6 +107,8 @@ describe('Discover queries', () => {
       run('1', 'events', 30), run('2', 'events', 2, 'The daily search budget is used up'),
       run('3', 'articles', 30), run('4', 'articles', 3, 'timed out'),
       run('5', 'area', 30, 'timed out'), run('6', 'area', 4),
+      // The minute before the 30 days that every other figure covers.
+      { ...run('7', 'area', 0, 'timed out'), occurredAt: new Date(windows(30).start.getTime() - 60_000).toISOString() },
     ] as never);
     expect((await jobStatus()).map((j) => [j.job, j.state, j.runs, j.failed])).toEqual([['events', 'waiting', 2, 0], ['articles', 'failed', 2, 1], ['area', 'ok', 2, 1]]);
     expect((await jobStatus())[0]!.cost).toBeCloseTo(0.2);

@@ -10,7 +10,7 @@ import { createToken } from '@/lib/tokens';
 import { dailyLatency } from '@/lib/traces';
 import { byModel, dailySpend, spendSummary, topUsers, userTotals, windows } from '@/lib/spend';
 import { insertAppAudit, insertTraces, type ApiTrace } from '@/lib/worldguide';
-import { insertUsageRows, type UsageRow } from '../scripts/usage-gen';
+import { generateUsage, insertUsageRows, rng, type UsageRow } from '../scripts/usage-gen';
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
 const call = (patch: Partial<UsageRow>): UsageRow => ({ uid: 'u1', at: minutesAgo(5), provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'place_content', cost: 0.01, ...patch });
@@ -91,6 +91,19 @@ describe('the days a figure covers', () => {
   });
 });
 
+describe('the demo’s usage', () => {
+  it('has nothing from later today, and no rush of it in the hour before', () => {
+    const now = Date.parse('2026-12-24T09:00:00Z');
+    const rows = generateUsage([{ uid: 'u1', weight: 5, joined: 89, premiumShare: 0 }], rng(1), { now });
+    const guides = rows.filter((r) => r.operation === 'place_details').map((r) => now - r.at.getTime());
+    const hourBefore = (day: number) => guides.filter((ago) => ago >= day * 86_400_000 && ago < day * 86_400_000 + 3_600_000).length;
+    expect(Math.min(...guides)).toBeGreaterThanOrEqual(0);
+    const usual = [1, 2, 3, 4, 5, 6, 7].map(hourBefore);
+    expect(Math.max(...usual)).toBeGreaterThan(0);
+    expect(hourBefore(0)).toBeLessThanOrEqual(Math.max(...usual) + 1);
+  });
+});
+
 describe('ElevenLabs credits', () => {
   const day = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -161,14 +174,16 @@ describe('spending limits', () => {
     expect(await ask()).toEqual({ kind: 'unreachable' });
   });
 
-  it('works its own limits out in the demo', async () => {
+  it('works its own limits out in the demo, and never asks the real backend there', async () => {
     await setSetting('demo_data', true);
+    const fetched = backend(() => Response.json(answer));
     await insertUsageRows(pool(), [call({ at: new Date(), cost: 3 }), call({ at: new Date(), provider: 'google', operation: 'nearby', cost: 1.5 })]);
     expect(await ask()).toEqual({
       kind: 'known',
       ai: { day: { spent: 3, limit: DEMO_LIMITS.ai.day }, month: { spent: 3, limit: DEMO_LIMITS.ai.month } },
       google: { day: { spent: 1.5, limit: DEMO_LIMITS.google.day }, month: { spent: 1.5, limit: DEMO_LIMITS.google.month } },
     });
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it('leaves Google’s free calls out in the demo, each kind for itself', async () => {
@@ -216,14 +231,16 @@ describe('connections', () => {
       status: i === 9 ? 'error' : 'ok',
       spans: [http(`a${i}`, 'api.anthropic.com'), http(`e${i}`, 'api.elevenlabs.io', i < 3), http(`n${i}`, 'api.unknown.example'), span(`s${i}`, 'auth', { 'wg.app_check': i < 9 ? 'valid' : 'missing' })],
     })));
+    // The minute before the last 7 days, as Performance counts them.
+    await insertTraces(pool(), [trace('before', { occurredAt: new Date(windows(7).start.getTime() - 60_000).toISOString(), status: 'error', spans: [http('b', 'api.anthropic.com', true)] })]);
     const { of, found } = await all();
-    expect(of('anthropic').health).toMatchObject({ state: 'ok', calls: 10, cost: 1, recentErrors: 0 });
+    expect(of('anthropic').health).toMatchObject({ state: 'ok', calls: 11, cost: 1, recent: 10, recentErrors: 0 });
     expect(of('elevenlabs').health).toMatchObject({ state: 'failing', recent: 10, recentErrors: 3 });
     // What has a row of its own doesn't count twice.
     expect(of('web-search').health).toMatchObject({ calls: 5, cost: 0.5 });
     expect(of('google-routes').health).toMatchObject({ calls: 2, cost: 0.1 });
     expect(of('google-places').health).toMatchObject({ calls: 1, cost: 0.3 });
-    expect(of('backend').health).toMatchObject({ state: 'ok', calls: 10, recentErrors: 1 });
+    expect(of('backend').health).toMatchObject({ state: 'ok', calls: 11, recent: 10, recentErrors: 1 });
     expect(of('app-check').health.note).toBe('90% of this week’s came from the app');
     // Nothing that is called stays hidden, even if nobody has described it.
     expect(found.map((c) => [c.name, c.health.calls])).toEqual([['New service', 1], ['api.unknown.example', 10]]);

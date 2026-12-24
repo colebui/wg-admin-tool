@@ -160,7 +160,9 @@ create table console_settings (
 );
 
 -- Console: goes up in the same transaction as any change to the tables the dashboards read. Pages
--- keep query results in memory for as long as this number stays the same.
+-- keep query results in memory for as long as this number stays the same. "Before" the statement, so that
+-- everyone who changes something holds this row first: a sync and an editor would otherwise each hold rows
+-- the other needs, and Postgres would cancel one of them.
 create table data_version (
   only_row  boolean primary key default true check (only_row),
   version   bigint not null default 1
@@ -179,10 +181,16 @@ declare t text;
 begin
   foreach t in array array['app_users', 'usage_events', 'app_audit_events', 'traces', 'trace_spans', 'sync_state', 'hot_places',
     'hot_place_days', 'local_events', 'alert_days', 'job_runs', 'app_timings', 'console_settings'] loop
-    execute format('create trigger bump_data_version after insert or update or delete or truncate on %I
+    execute format('create trigger bump_data_version before insert or update or delete or truncate on %I
       for each statement execute function bump_data_version()', t);
   end loop;
 end $$;
+
+-- ---------- Audit log ----------
+
+-- An entry's hash covers names that privacy mode hides. Without this random part, which is never shown,
+-- someone could try out names until one gives the hash on the page. Older entries don't have it.
+alter table audit_log add column salt text;
 
 -- "users" is read in full on every sync, so its running total counted the same people again and again.
 update sync_state set rows_total = (select count(*) from app_users) where stream = 'users';

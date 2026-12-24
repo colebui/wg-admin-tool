@@ -56,7 +56,7 @@ export async function listAdmins(db?: Queryable): Promise<AdminWithRole[]> {
   return rows.map(withEffectiveRole);
 }
 
-/** Owners who can sign in. The demo's personas can't anymore once a database holds real data. */
+/** Owners who can sign in. The demo's personas can't where the database isn't marked as a demo. */
 export async function ownersLeft(db?: Queryable): Promise<AdminWithRole[]> {
   const demo = await getSetting('demo_data', db);
   return (await listAdmins(db)).filter((a) => a.effective_role === 'owner' && (demo || a.source !== 'demo'));

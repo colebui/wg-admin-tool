@@ -10,6 +10,8 @@ import { readable } from './providers';
 
 /** The goal for the December 2026 rebuild. */
 export const TARGET = 10;
+/** How many times faster. Rounded, but 9.97 stays "9.9x": "10.0x" would claim the goal was reached. */
+export const times = (factor: number) => `${factor >= TARGET ? factor.toFixed(0) : Math.min(factor, TARGET - 0.1).toFixed(1)}x`;
 /**
  * A median of fewer than this many requests says little. For the new release that means waiting for more.
  * The old one is gone and won't get more, so a small "before" is judged anyway and said out loud.

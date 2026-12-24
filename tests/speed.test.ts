@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import { closePool, pool, query } from '@/lib/db';
-import { appSpeed, guideSpeed, insertPageTimings, judge, pageSpeed, parsePageTimings } from '@/lib/speed';
+import { appSpeed, guideSpeed, insertPageTimings, judge, pageSpeed, parsePageTimings, times } from '@/lib/speed';
 import { pagePattern } from '@/lib/pages';
 import { insertTimings, insertTraces, type ApiTrace } from '@/lib/worldguide';
 
@@ -20,6 +20,12 @@ describe('the verdict on 10x', () => {
     expect(judge(stat(9000), stat(4000), { what: 'first_token', ms: 700 })).toEqual({ kind: 'short', target: 900 });
     expect(judge(stat(9000), stat(4000), null)).toEqual({ kind: 'short', target: 900 });
     expect(judge(stat(9000), stat(900), { what: 'writing', ms: 3500 })).toEqual({ kind: 'reached' });
+  });
+});
+
+describe('how many times faster', () => {
+  it('is never rounded up to the goal, and doesn’t make a wait that stayed the same look slower', () => {
+    expect([20.4, 10, 9.99, 9.94, 1.46, 430 / 432, 0.5].map(times)).toEqual(['20x', '10x', '9.9x', '9.9x', '1.5x', '1.0x', '0.5x']);
   });
 });
 

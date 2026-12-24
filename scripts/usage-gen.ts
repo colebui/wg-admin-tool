@@ -71,12 +71,12 @@ export function generateUsage(users: UsageUser[], rand: () => number, { now = Da
       const moment = () => {
         const at = new Date(date);
         at.setUTCHours(int(7, 22), int(0, 59), int(0, 59), int(0, 999));
-        if (at.getTime() > now) at.setTime(now - int(1, 3600) * 1000);
         return at;
       };
       const guides = Math.floor(u.weight * growth * weekend * between(0, 7));
       for (let g = 0; g < guides; g++) {
         const at = moment();
+        if (at.getTime() > now) continue; // later today
         const placeId = `ChIJ${Array.from({ length: 23 }, () => pick('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-'.split(''))).join('')}`;
         const premium = rand() < u.premiumShare;
         const call = { uid: u.uid, placeId, requestId: randomUUID() };

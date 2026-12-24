@@ -32,4 +32,4 @@ async function main() {
   console.log(`added ${n} demo traces to ${name}`);
 }
 
-main().catch((err) => { console.error(err.message ?? err); process.exitCode = 1; }).finally(closePool);
+main().catch((err) => { console.error(err.message || err); process.exitCode = 1; }).finally(closePool);

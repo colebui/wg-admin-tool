@@ -2,6 +2,7 @@
 // jobs that find them (adminApi /hot, /local-events, /alert-stats, /jobs).
 import { query } from './db';
 import { readable } from './providers';
+import { windows } from './spend';
 import type { Recurrence } from './worldguide';
 
 // ---------- Trending places ----------
@@ -267,11 +268,11 @@ export const jobStatus = (days = 30) =>
   query<JobStatus>(
     `with r as (
        select *, case when ok then 'ok' when error ilike '%budget%' then 'waiting' else 'failed' end as state
-         from job_runs where occurred_at >= now() - make_interval(days => $1)
+         from job_runs where occurred_at >= $1
      )
      select job, count(*)::int as runs, count(*) filter (where state = 'failed')::int as failed, sum(cost_usd)::float8 as cost, max(occurred_at) as last_at,
             (array_agg(duration_ms order by occurred_at desc))[1] as last_ms, (array_agg(error order by occurred_at desc))[1] as last_error,
             (array_agg(state order by occurred_at desc))[1] as state
        from r group by job order by last_at desc, job`,
-    [days],
+    [windows(days).start],
   );

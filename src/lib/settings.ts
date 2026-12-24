@@ -3,8 +3,8 @@ import { one, query, type Queryable } from './db';
 /** Small console settings, one row each (console_settings). */
 export interface Settings {
   /**
-   * Set by the demo seed and by nothing else. Demo personas can only sign in to a database that has it,
-   * so they can never open real data, whatever DEMO_LOGIN says.
+   * Set by the demo seed and by nothing else. Demo personas can only sign in to a database that has it, and
+   * a sync leaves such a database alone. So they can never open real data, whatever DEMO_LOGIN says.
    */
   demo_data: true;
   /** The last thing the demo seed writes. Without it, the seed was cut off (scripts/vercel-build.ts). */

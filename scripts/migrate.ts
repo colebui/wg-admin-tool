@@ -2,7 +2,7 @@
 //
 //   npm run db:migrate                       # what's new in db/migrations
 //   npm run db:reset                         # drops everything first and seeds the demo dataset (dev only)
-//   npm run db:reset -- --drop <database>    # the same for a database that holds more than demo data
+//   npm run db:reset -- --drop <database>    # the same for a database that isn't marked as demo data
 import './env';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -48,7 +48,7 @@ export async function migrate({ reset = false, log = console.log, allowProductio
   }
 }
 
-/** The database's name when it holds rows the demo seed didn't put there: nothing here could bring them back. Otherwise null. */
+/** The database's name when it holds rows and isn't marked as demo data: nothing here could bring them back. Otherwise null. */
 export async function holdsRealData(): Promise<string | null> {
   const db = pool();
   const [here] = (await db.query<{ name: string; tables: string[] }>(`select current_database() as name, array(select tablename::text from pg_tables where schemaname = 'public') as tables`)).rows;
@@ -61,7 +61,7 @@ async function main(args: string[]) {
   const reset = args.includes('--reset');
   const real = reset ? await holdsRealData() : null;
   if (real && args[args.indexOf('--drop') + 1] !== real) {
-    throw new Error(`Nothing was changed. The database "${real}" holds data that isn't from the demo seed, and a reset would delete all of it.\nPoint DATABASE_URL at another database, or run: npm run db:reset -- --drop ${real}`);
+    throw new Error(`Nothing was changed. The database "${real}" holds data and isn't marked as a demo, and a reset would delete all of it.\nPoint DATABASE_URL at another database, or run: npm run db:reset -- --drop ${real}`);
   }
   await migrate({ reset });
   console.log('migrations up to date');
@@ -71,7 +71,7 @@ async function main(args: string[]) {
 if (isMain(import.meta.url)) {
   main(process.argv.slice(2))
     .catch((err) => {
-      console.error((err as Error).message);
+      console.error((err as Error).message || err); // no database at two addresses: an error without a message
       process.exitCode = 1;
     })
     .finally(closePool);

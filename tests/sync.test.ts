@@ -1,10 +1,10 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import { readFile } from 'node:fs/promises';
-import { closePool, pool, query, one } from '@/lib/db';
+import { changeData, closePool, pool, query, one } from '@/lib/db';
 import { WorldGuideApi, syncWorldGuide, insertTraces, describeSync, parseRecurrence, webUrl, milestonesOf, NOT_DEPLOYED, STREAMS, type ApiTrace, type Stream } from '@/lib/worldguide';
 import { dailySpend, spendSummary } from '@/lib/spend';
-import { getSetting, setSetting } from '@/lib/settings';
+import { setSetting } from '@/lib/settings';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
@@ -330,6 +330,18 @@ describe('Discover and speed streams', () => {
     await query(`update hot_places set score = 91 where id = 'z'`);
     expect(await version()).toBeGreaterThan(before);
   });
+
+  it('takes turns with someone who changes the same row, so neither is cancelled', async () => {
+    let cleanUp: Promise<unknown> = Promise.resolve();
+    await changeData(async (db) => {
+      // What the sync does with a place that is gone: one statement, on a connection of its own.
+      cleanUp = query(`delete from hot_places where id = 'z'`);
+      await expect.poll(() => one(`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like 'delete from hot_places%'`)).toEqual({ n: 1 });
+      await db.query(`update hot_places set score = 50 where id = 'z'`);
+    });
+    await cleanUp;
+    expect(await query(`select 1 from hot_places where id = 'z'`)).toEqual([]);
+  });
 });
 
 describe('forgetting', () => {
@@ -392,12 +404,14 @@ describe('forgetting', () => {
     expect(await query('select id from app_timings')).toEqual([{ id: 'new' }]);
   });
 
-  it('stops being a demo with the first real row', async () => {
+  it('leaves a demo database alone: its personas sign in without a password', async () => {
     await setSetting('demo_data', true);
-    await syncWorldGuide(fakeApi(none).api, system);
-    expect(await getSetting('demo_data')).toBe(true); // connected, but nothing real in it yet
-    await syncWorldGuide(fakeApi({ ...none, users: [{ uid: 'u9' }] }).api, system);
-    expect(await getSetting('demo_data')).toBeNull();
+    const f = fakeApi({ ...none, users: [{ uid: 'u9' }] });
+    expect((await syncWorldGuide(f.api, system)).error).toContain('demo data');
+    expect(f.calls).toEqual([]);
+    expect(await query(`select uid from app_users where uid = 'u9'`)).toEqual([]);
+    expect(await one(`select outcome from audit_log where action = 'sync.run' order by id desc limit 1`)).toEqual({ outcome: 'failure' });
+    await setSetting('demo_data', null);
   });
 });
 

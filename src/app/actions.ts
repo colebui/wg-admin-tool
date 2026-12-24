@@ -10,7 +10,7 @@ import { ROLES, type Role } from '@/lib/rbac';
 import { getAdmin, adminLabel, ownersLeft } from '@/lib/admins';
 import { createToken, revokeToken } from '@/lib/tokens';
 import { verifyAuditChain, recordAudit, type ChainReport } from '@/lib/audit';
-import { WorldGuideApi, describeSync, syncWorldGuide } from '@/lib/worldguide';
+import { WorldGuideApi, describeSync, liveBackend, syncWorldGuide } from '@/lib/worldguide';
 import { demoSignInOpen } from '@/lib/demo-login';
 import { getSetting, setSetting } from '@/lib/settings';
 import { requestMeta } from '@/lib/request';
@@ -128,7 +128,7 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
     const reason = typed(formData.get('reason'), 200);
     const user = await one<{ used_days: string[]; plan: string }>('select used_days, plan from app_users where uid = $1', [uid]);
     if (!user) return fail('User not found.');
-    const api = WorldGuideApi.fromEnv();
+    const api = await liveBackend();
     let previousUsedDays = user.used_days;
     let simulated = false;
     if (api) {
@@ -184,7 +184,7 @@ export async function setEventHidden(_: ActionState, formData: FormData): Promis
     const event = await one<{ title: string; place_id: string | null; place_name: string }>('select title, place_id, place_name from local_events where id = $1', [id]);
     if (!event) return fail('That event is gone. It may have been replaced by the last sync.');
     const target = { action, targetType: 'event', targetId: id, targetName: `${event.title}, ${event.place_name}` };
-    const api = WorldGuideApi.fromEnv();
+    const api = await liveBackend();
     if (api) {
       try {
         await api.setEventHidden(id, hidden, { id: session.admin.id, email: session.admin.email }, reason);

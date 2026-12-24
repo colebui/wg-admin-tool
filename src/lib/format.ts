@@ -13,6 +13,8 @@ export function pctChange(current: number, previous: number): number | null {
   if (!previous) return null;
   return (current - previous) / previous;
 }
+/** "12.4%", and "3,026x" for a period that started from next to nothing. */
+export const changeBy = (change: number) => (change >= 10 ? `${num(Math.round(change + 1))}x` : `${Math.abs(change * 100).toFixed(1)}%`);
 
 const dt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
 const d = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });

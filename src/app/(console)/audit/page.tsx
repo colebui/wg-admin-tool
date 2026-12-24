@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import { requirePagePermission, type Session } from '@/lib/session';
-import { auditActor, auditTarget, listAudit, type AuditFilter } from '@/lib/audit';
+import { auditActor, auditHashes, auditTarget, listAudit, type AuditFilter } from '@/lib/audit';
 import { appAuditLog, type AppAuditRow } from '@/lib/spend';
 import { maskDetails } from '@/lib/mask';
 import { typed } from '@/lib/text';
@@ -100,7 +100,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       by: `${r.actor_type === 'scim' ? 'SCIM · ' : r.actor_type === 'system' ? 'System · ' : ''}${auditActor(r, p)}`,
       facts: [
         ['Time', dateTime(r.occurred_at)], ['IP', session.mask(r.ip, 'ip') || '—'], ['User agent', r.user_agent ?? '—'],
-        ['Details', JSON.stringify(maskDetails(r.action, r.details, p), null, 2)], ['Hash', r.hash], ['Previous', r.prev_hash ?? 'genesis'],
+        ['Details', JSON.stringify(maskDetails(r.action, r.details, p), null, 2)], ['Hash', auditHashes(r, p).hash], ['Previous', auditHashes(r, p).previous],
       ],
     }));
     if (rows.length === PAGE) older = String(rows.at(-1)!.id);

@@ -3,7 +3,7 @@
 // guides that are already written keep opening. The console reads where they stand (adminApi GET /budget).
 import { one } from './db';
 import { getSetting } from './settings';
-import { WorldGuideApi, WorldGuideApiError } from './worldguide';
+import { liveBackend, WorldGuideApiError } from './worldguide';
 
 export interface Spent {
   spent: number;
@@ -70,7 +70,7 @@ async function demoLimits(): Promise<Limits> {
 }
 
 async function readLimits(): Promise<Limits> {
-  const api = WorldGuideApi.fromEnv();
+  const api = await liveBackend();
   if (!api) return (await getSetting('demo_data')) ? demoLimits() : { kind: 'none' };
   try {
     const limits = parseLimits(await api.budget());

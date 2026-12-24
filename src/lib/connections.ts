@@ -162,6 +162,7 @@ export interface ConnectionRow extends Connection {
 /** What the traces, paid calls and syncs say. Everything in it raises data_version when it changes, so it can be kept until then. */
 function measured() {
   const { start } = windows(30);
+  const week = windows(7).start;
   return Promise.all([
     query<Paid>(
       `select provider, model, sum(greatest(requests, 1))::int as calls, sum(cost_usd)::float8 as cost, max(occurred_at) as last_at
@@ -176,28 +177,28 @@ function measured() {
          from (
            select case when s.attributes ? 'server.address' then 'host' when s.attributes ? 'db.system.name' then 'db' else 'step' end as kind,
                   coalesce(s.attributes->>'server.address', s.attributes->>'db.system.name', s.step) as key,
-                  s.status = 'error' as failed, s.duration_ms as ms, t.occurred_at as at, t.occurred_at >= now() - interval '7 days' as recent
+                  s.status = 'error' as failed, s.duration_ms as ms, t.occurred_at as at, t.occurred_at >= $2 as recent
              from trace_spans s join traces t using (trace_id)
             where t.occurred_at >= $1
               and (s.attributes ? 'server.address' or s.attributes ? 'db.system.name' or (s.step = 'auth' and s.depth = 1))
          ) x group by 1, 2`,
-      [start],
+      [start, week],
     ),
     // How many requests came with Apple's word for the app (wg.app_check on the sign-in check).
     one<{ calls: number; week: number; valid: number; last_at: Date | null }>(
       `select count(*)::int as calls, count(*) filter (where recent)::int as week, count(*) filter (where recent and result = 'valid')::int as valid, max(at) as last_at
-         from (select s.attributes->>'wg.app_check' as result, t.occurred_at as at, t.occurred_at >= now() - interval '7 days' as recent
+         from (select s.attributes->>'wg.app_check' as result, t.occurred_at as at, t.occurred_at >= $2 as recent
                  from trace_spans s join traces t using (trace_id)
                 where t.occurred_at >= $1 and s.step = 'auth' and s.depth = 1 and s.attributes ? 'wg.app_check') x`,
-      [start],
+      [start, week],
     ),
     // The backend itself: every request that reached it.
     query<Seen>(
       `select 'backend' as key, count(*)::int as calls, count(*) filter (where recent)::int as recent, count(*) filter (where recent and status = 'error')::int as recent_errors,
               percentile_cont(0.5) within group (order by duration_ms) filter (where status = 'ok') as p50, max(occurred_at) as last_at
-         from (select status, duration_ms, occurred_at, occurred_at >= now() - interval '7 days' as recent from traces where occurred_at >= $1) x
+         from (select status, duration_ms, occurred_at, occurred_at >= $2 as recent from traces where occurred_at >= $1) x
        having count(*) > 0`,
-      [start],
+      [start, week],
     ),
     one<{ size: number }>(`select pg_database_size(current_database()) as size`),
     one<{ last_at: Date | null; failing: number }>(

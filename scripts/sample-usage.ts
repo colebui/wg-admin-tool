@@ -56,5 +56,5 @@ if (isMain(import.meta.url)) {
     : (Number.isInteger(days) && days >= 2 && days <= 365
         ? addSampleUsage({ days }).then((r) => console.log(`added ${r.events} sample usage events for ${r.users} users`))
         : Promise.reject(new Error('--days must be a whole number from 2 to 365')));
-  run.catch((err) => { console.error(err.message ?? err); process.exitCode = 1; }).finally(closePool);
+  run.catch((err) => { console.error(err.message || err); process.exitCode = 1; }).finally(closePool);
 }

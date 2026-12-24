@@ -5,7 +5,7 @@ import { parseFilter, filterToSql } from '@/lib/scim/filter';
 import { applyUserPatch, fieldsFromResource } from '@/lib/scim/users';
 import { canonicalJson, computeHash } from '@/lib/audit';
 import { ScimError } from '@/lib/scim/errors';
-import { hashTarget } from '@/lib/format';
+import { changeBy, hashTarget } from '@/lib/format';
 import { windows } from '@/lib/spend';
 import { containing, cut, storable, storableJson, typed } from '@/lib/text';
 import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
@@ -78,6 +78,12 @@ describe('the last so many days', () => {
     expect(Object.fromEntries(Object.entries(w).map(([k, d]) => [k, d.toISOString().slice(0, 16)]))).toEqual({
       start: '2026-12-18T00:00', end: '2026-12-25T00:00', prevStart: '2026-12-11T00:00', prevEnd: '2026-12-17T07:55',
     });
+  });
+});
+
+describe('how much a figure changed', () => {
+  it('is a percentage, or a multiple of next to nothing', () => {
+    expect([0.124, -0.5, 9.99, 10, 3025.08].map(changeBy)).toEqual(['12.4%', '50.0%', '999.0%', '11x', '3,026x']);
   });
 });
 
@@ -180,11 +186,13 @@ describe('audit hashing', () => {
   it('hash depends on content and on the previous hash', () => {
     const row = {
       occurred_at: new Date('2026-12-03T00:00:00Z'), actor_type: 'admin' as const, actor_id: '1', actor_name: 'A', action: 'x',
-      target_type: null, target_id: null, target_name: null, outcome: 'success' as const, ip: null, user_agent: null, details: {}, prev_hash: null,
+      target_type: null, target_id: null, target_name: null, outcome: 'success' as const, ip: null, user_agent: null, details: {}, prev_hash: null, salt: null,
     };
     const h = computeHash(row);
     expect(computeHash({ ...row, action: 'y' })).not.toBe(h);
     expect(computeHash({ ...row, prev_hash: 'abc' })).not.toBe(h);
+    expect(computeHash({ ...row, salt: 'abc' })).not.toBe(h);
+    expect(h, 'entries from before there was a salt still match').toBe('0ba181370f6de119dd3a2be3ec38552acb3eb109b98c4c251745dfddfce62e37');
     expect(computeHash({ ...row })).toBe(h);
   });
 });

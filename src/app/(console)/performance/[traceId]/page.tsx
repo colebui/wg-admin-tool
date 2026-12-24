@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { requirePagePermission, auditAs } from '@/lib/session';
 import { getTrace, traceSpans, traceCost, spanLabel, type SpanRow } from '@/lib/traces';
 import { duration, dateTime, num, numCompact, usd } from '@/lib/format';
+import { operationLabel } from '@/lib/providers';
 import { maskJson, maskPlacePath } from '@/lib/mask';
 import { Sensitive } from '@/components/Sensitive';
 import { Avatar } from '@/components/Avatar';
@@ -12,8 +13,6 @@ import { TraceStatus } from '@/components/TraceStatus';
 import { IconBack } from '@/components/Icons';
 
 export const metadata = { title: 'Trace' };
-
-const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup', itinerary_chat: 'Trip planner' };
 
 /** A short, human caption for a span: tokens for GenAI, status for HTTP, cache result for lookups. */
 function caption(s: SpanRow): string | undefined {
@@ -161,7 +160,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
               <tbody>
                 {cost.map((c, i) => (
                   <tr key={i}>
-                    <td>{OP_LABEL[c.operation] ?? c.operation}</td>
+                    <td>{operationLabel(c.operation)}</td>
                     <td>{c.model}</td>
                     <td className="r">{c.input_tokens || c.output_tokens ? `${num(c.input_tokens)} in / ${num(c.output_tokens)} out` : c.characters ? `${num(c.characters)} chars` : '—'}</td>
                     <td className="r" style={{ fontWeight: 600 }}>{usd(c.cost_usd, true)}</td>

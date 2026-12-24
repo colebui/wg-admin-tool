@@ -1,21 +1,8 @@
 'use client';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { SPEND_SERIES, type SpendSeriesKey } from '@/lib/providers';
 
-export interface SpendPoint {
-  day: string;
-  openai: number;
-  elevenlabs: number;
-  google: number;
-  anthropic: number;
-  total: number;
-}
-
-const SERIES = [
-  { key: 'openai', label: 'OpenAI', color: 'var(--series-1)' },
-  { key: 'elevenlabs', label: 'ElevenLabs', color: 'var(--series-2)' },
-  { key: 'google', label: 'Google Maps', color: 'var(--series-3)' },
-  { key: 'anthropic', label: 'Anthropic', color: 'var(--series-4)' },
-] as const;
+export type SpendPoint = { day: string; total: number } & Record<SpendSeriesKey, number>;
 
 const H = 240;
 const PAD = { top: 10, right: 8, bottom: 26, left: 44 };
@@ -40,7 +27,7 @@ const dayLabel = (d: string, long = false) =>
   new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(long ? { weekday: 'short' } : {}), timeZone: 'UTC' });
 
 /** Daily spend as stacked columns by provider, with a hover tooltip and a legend. */
-export function SpendChart({ data, series = SERIES.map((s) => s.key) }: { data: SpendPoint[]; series?: readonly string[] }) {
+export function SpendChart({ data }: { data: SpendPoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
   // Draw at the container's real width so tick labels stay 11px on phones instead of scaling down.
   const box = useRef<HTMLDivElement>(null);
@@ -52,7 +39,8 @@ export function SpendChart({ data, series = SERIES.map((s) => s.key) }: { data: 
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const shown = SERIES.filter((s) => series.includes(s.key));
+  // "Other" only appears once a provider outside the four has cost something.
+  const shown = SPEND_SERIES.filter((s) => s.key !== 'other' || data.some((d) => d.other > 0));
   const peak = Math.max(...data.map((d) => d.total), 0);
   const step = niceStep(peak);
   const max = Math.max(step, Math.ceil(peak / step) * step);
@@ -90,7 +78,7 @@ export function SpendChart({ data, series = SERIES.map((s) => s.key) }: { data: 
           const x = PAD.left + i * band + (band - barW) / 2;
           let acc = 0;
           const segs = shown
-            .map((s) => ({ ...s, v: d[s.key as keyof SpendPoint] as number }))
+            .map((s) => ({ ...s, v: d[s.key] }))
             .filter((s) => s.v > 0);
           return (
             <g key={d.day}>
@@ -136,7 +124,7 @@ export function SpendChart({ data, series = SERIES.map((s) => s.key) }: { data: 
                 <i className="swatch" style={{ background: s.color }} />
                 {s.label}
               </span>
-              <span className="num">{usd(hovered[s.key as keyof SpendPoint] as number)}</span>
+              <span className="num">{usd(hovered[s.key])}</span>
             </div>
           ))}
           <div className="row" style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--line)', fontWeight: 600 }}>
@@ -150,7 +138,7 @@ export function SpendChart({ data, series = SERIES.map((s) => s.key) }: { data: 
         <thead><tr><th>Day</th>{shown.map((s) => <th key={s.key}>{s.label}</th>)}<th>Total</th></tr></thead>
         <tbody>
           {data.map((d) => (
-            <tr key={d.day}><td>{d.day}</td>{shown.map((s) => <td key={s.key}>{usd(d[s.key as keyof SpendPoint] as number)}</td>)}<td>{usd(d.total)}</td></tr>
+            <tr key={d.day}><td>{d.day}</td>{shown.map((s) => <td key={s.key}>{usd(d[s.key])}</td>)}<td>{usd(d.total)}</td></tr>
           ))}
         </tbody>
       </table>

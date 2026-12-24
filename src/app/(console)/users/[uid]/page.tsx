@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ViewTransition, type CSSProperties } from 'react';
 import { requirePagePermission, auditAs } from '@/lib/session';
-import { getAppUser, userTotals, dailySpend, byModel, recentEvents, appAuditFor, PROVIDER_LABEL, type Provider } from '@/lib/spend';
+import { getAppUser, userTotals, dailySpend, byModel, recentEvents, appAuditFor } from '@/lib/spend';
+import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
 import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
 import { userPerf, slowTraces } from '@/lib/traces';
 import { TraceStatus } from '@/components/TraceStatus';
@@ -15,8 +16,6 @@ import { IconBack } from '@/components/Icons';
 
 export const metadata = { title: 'User' };
 
-const SERIES_COLOR: Record<Provider, string> = { openai: 'var(--series-1)', elevenlabs: 'var(--series-2)', google: 'var(--series-3)', anthropic: 'var(--series-4)' };
-const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup', itinerary_chat: 'Trip planner' };
 const TRIAL_DAYS = 5;
 
 export default async function UserDetail({ params }: { params: Promise<{ uid: string }> }) {
@@ -80,12 +79,12 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
               {models.map((m, i) => (
                 <div key={`${m.model}-${m.operation}`}>
                   <div className="hbar-top">
-                    <span className="row" style={{ gap: 8 }}><i className="swatch" style={{ background: SERIES_COLOR[m.provider] }} /><strong style={{ fontWeight: 600 }}>{m.model}</strong><span className="footnote">{OP_LABEL[m.operation] ?? m.operation}</span></span>
+                    <span className="row" style={{ gap: 8 }}><i className="swatch" style={{ background: providerColor(m.provider) }} /><strong style={{ fontWeight: 600 }}>{m.model}</strong><span className="footnote">{operationLabel(m.operation)}</span></span>
                     <span className="num" style={{ fontWeight: 600 }}>{usd(m.cost)}</span>
                   </div>
-                  <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(m.cost / maxModel) * 100}%`, background: SERIES_COLOR[m.provider], '--i': i } as CSSProperties} /></div>
+                  <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(m.cost / maxModel) * 100}%`, background: providerColor(m.provider), '--i': i } as CSSProperties} /></div>
                   <div className="caption num" style={{ marginTop: 4 }}>
-                    {num(m.calls)} calls · {m.operation === 'place_content' || m.operation === 'itinerary_chat' ? `${num(m.input_tokens)} input + ${num(m.output_tokens)} output tokens` : m.operation === 'tts' ? `${num(m.characters)} characters` : `${num(m.requests)} requests`} · {PROVIDER_LABEL[m.provider]}
+                    {num(m.calls)} calls · {billedBy(m, num)} · {providerLabel(m.provider)}
                   </div>
                 </div>
               ))}
@@ -161,8 +160,8 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
               {events.map((e) => (
                 <tr key={e.id}>
                   <td className="muted num" style={{ whiteSpace: 'nowrap' }}>{dateTime(e.occurred_at)}</td>
-                  <td>{OP_LABEL[e.operation] ?? e.operation}{e.tier === 'premium' ? <> <span className="badge sub">Premium</span></> : null}</td>
-                  <td><span className="row" style={{ gap: 6 }}><i className="swatch" style={{ background: SERIES_COLOR[e.provider] }} />{e.model}</span></td>
+                  <td>{operationLabel(e.operation)}{e.tier === 'premium' ? <> <span className="badge sub">Premium</span></> : null}</td>
+                  <td><span className="row" style={{ gap: 6 }}><i className="swatch" style={{ background: providerColor(e.provider) }} />{e.model}</span></td>
                   <td className="r">{e.input_tokens ? num(e.input_tokens) : '—'}</td>
                   <td className="r muted">{e.cached_input_tokens ? num(e.cached_input_tokens) : '—'}</td>
                   <td className="r">{e.output_tokens ? num(e.output_tokens) : '—'}</td>

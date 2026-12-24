@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
-import { closePool, one } from '@/lib/db';
+import { closePool, one, query } from '@/lib/db';
 import { config } from '@/lib/config';
 import { metaFromHeaders } from '@/lib/request';
 import { handleScim } from '@/lib/scim/handler';
@@ -8,6 +8,8 @@ import { createToken } from '@/lib/tokens';
 import { resetPublicDemo } from '@/lib/demo-reset';
 import { verifyAuditChain } from '@/lib/audit';
 import { hit, LIMITS, allowRequest } from '@/lib/rate-limit';
+import { pendingMigrations } from '../scripts/migrate';
+import { prepareDemoDatabase } from '../scripts/vercel-build';
 
 const saved = { ...process.env };
 beforeAll(resetDb);
@@ -75,5 +77,27 @@ describe('public demo mode', () => {
     expect(counts).toMatchObject({ users: 52, personas: 3 });
     expect(counts!.events).toBeGreaterThan(5000);
     expect((await verifyAuditChain()).ok).toBe(true);
+  });
+
+  it('rebuilds the demo on deploy only when a production build brings new migrations', async () => {
+    const quiet = { log: () => {} };
+    const latest = async () => (await one<{ name: string }>('select name from schema_migrations order by name desc limit 1'))!.name;
+    // Pretend this deploy adds the newest migration, and mark the data so a rebuild shows.
+    await query('delete from schema_migrations where name = $1', [await latest()]);
+    await query(`update app_users set plan = 'free'`);
+    const pending = await pendingMigrations();
+    expect(pending).toHaveLength(1);
+
+    for (const env of [{ VERCEL_ENV: 'production' }, { VERCEL_ENV: 'preview', PUBLIC_DEMO: 'true' }, { PUBLIC_DEMO: 'true' }]) {
+      process.env = { ...saved, ...env };
+      expect(await prepareDemoDatabase(quiet)).toBe('skipped');
+    }
+    expect(await pendingMigrations()).toEqual(pending);
+
+    process.env = { ...saved, VERCEL_ENV: 'production', PUBLIC_DEMO: 'true' };
+    expect(await prepareDemoDatabase(quiet)).toBe('rebuilt');
+    expect(await pendingMigrations()).toEqual([]);
+    expect((await one<{ n: number }>(`select count(*)::int n from app_users where plan = 'subscriber'`))!.n).toBeGreaterThan(0);
+    expect(await prepareDemoDatabase(quiet)).toBe('current');
   });
 });

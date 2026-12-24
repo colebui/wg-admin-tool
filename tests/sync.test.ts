@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import { closePool, query, one } from '@/lib/db';
 import { WorldGuideApi, syncWorldGuide, TRACES_NOT_DEPLOYED } from '@/lib/worldguide';
-import { dailySpend } from '@/lib/spend';
+import { dailySpend, spendSummary } from '@/lib/spend';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
@@ -60,6 +60,38 @@ describe('World Guide sync', () => {
     expect(today.anthropic).toBeCloseTo(0.0125);
     expect(today.total).toBeCloseTo(0.0125);
     await query(`delete from usage_events where id = 'claude-1'`);
+  });
+
+  it('accepts a provider it has never heard of, and counts it as Other', async () => {
+    await query(`delete from sync_state where stream = 'usage'`);
+    const at = new Date().toISOString();
+    const rows = [
+      { ...ev('new-1', 'u1', 0.5, at), provider: 'brand_new_service', model: 'search-v1', operation: 'venue_lookup' },
+      { ...ev('new-2', 'u1', 0.25, at), provider: '' }, // nothing to show, but it still cost money
+    ];
+    const r = await syncWorldGuide(fakeApi({ users: [], usage: rows, audit: [], traces: [] }).api, { actorType: 'system', actorName: 'test' });
+    expect(r).toMatchObject({ usage: 2 });
+    expect(r.error).toBeUndefined();
+    const today = (await dailySpend(7, 'u1')).at(-1)!;
+    expect(today.other).toBeCloseTo(0.75);
+    expect(today.total).toBeCloseTo(0.75);
+    expect(await one(`select provider from usage_events where id = 'new-2'`)).toEqual({ provider: 'unknown' });
+    await query(`delete from usage_events where id like 'new-%'`);
+  });
+
+  it('counts what scheduled jobs spend, without counting them as a user', async () => {
+    await query(`delete from sync_state where stream = 'usage'`);
+    const at = new Date().toISOString();
+    const rows = [
+      ev('job-1', 'u1', 0.02, at),
+      { ...ev('job-2', 'system', 0.1, at), provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'event_discovery' },
+    ];
+    await syncWorldGuide(fakeApi({ users: [], usage: rows, audit: [], traces: [] }).api, { actorType: 'system', actorName: 'test' });
+    const s = await spendSummary(7);
+    expect(s.cost).toBeCloseTo(0.12);
+    expect(s.systemCost).toBeCloseTo(0.1);
+    expect(s.activeUsers).toBe(1);
+    await query(`delete from usage_events where id like 'job-%'`);
   });
 
   it('mirrors account.delete by anonymising the user locally', async () => {

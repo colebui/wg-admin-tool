@@ -5,6 +5,7 @@ import { parseFilter, filterToSql } from '@/lib/scim/filter';
 import { applyUserPatch, fieldsFromResource } from '@/lib/scim/users';
 import { canonicalJson, computeHash } from '@/lib/audit';
 import { ScimError } from '@/lib/scim/errors';
+import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
 
 describe('masking', () => {
   it('masks emails keeping a hint of the shape', () => {
@@ -32,6 +33,27 @@ describe('masking', () => {
     const out = maskJson({ userName: 'a.b@c.com', nested: [{ uid: 'abcdefghij', note: 'mail z@q.org' }], count: 3 }, true) as Record<string, unknown>;
     expect(out).toEqual({ userName: 'a.***@***.com', nested: [{ uid: '***ghij', note: 'ma***@***.org' }], count: 3 });
     expect(maskJson({ email: 'a@b.com' }, false)).toEqual({ email: 'a@b.com' });
+  });
+});
+
+describe('provider and operation names', () => {
+  it('names the services we know', () => {
+    expect(providerLabel('google')).toBe('Google Maps');
+    expect(providerColor('anthropic')).toBe('var(--series-4)');
+    expect(operationLabel('event_discovery')).toBe('Finding events');
+  });
+  it('stays readable for ones it has never seen', () => {
+    expect(providerLabel('brand_new_service')).toBe('Brand new service');
+    expect(providerColor('brand_new_service')).toBe('var(--series-other)');
+    expect(providerLabel('other')).toBe('Other');
+    expect(operationLabel('venue_lookup')).toBe('Venue lookup');
+  });
+  it('says what a call is billed by', () => {
+    const none = { input_tokens: 0, output_tokens: 0, characters: 0, requests: 0 };
+    expect(billedBy({ ...none, input_tokens: 2100, output_tokens: 900, requests: 1 }, String)).toBe('2100 in / 900 out tokens');
+    expect(billedBy({ ...none, characters: 2400, requests: 1 }, String)).toBe('2400 characters');
+    expect(billedBy({ ...none, requests: 1 }, String)).toBe('1 request');
+    expect(billedBy({ ...none, requests: 12 }, String)).toBe('12 requests');
   });
 });
 

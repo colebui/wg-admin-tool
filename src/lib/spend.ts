@@ -1,8 +1,5 @@
 import { one, query } from './db';
-
-export const PROVIDERS = ['openai', 'elevenlabs', 'google', 'anthropic'] as const;
-export type Provider = (typeof PROVIDERS)[number];
-export const PROVIDER_LABEL: Record<Provider, string> = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', google: 'Google Maps', anthropic: 'Anthropic' };
+import { NOT_PEOPLE, PROVIDERS } from './providers';
 
 export const RANGES = { '7d': 7, '30d': 30, '90d': 90 } as const;
 export type RangeKey = keyof typeof RANGES;
@@ -17,9 +14,15 @@ function windows(days: number) {
   return { start, end, prevStart };
 }
 
+/** SQL list of the uids that are not people ("deleted", "system"). Constants from this repo, never input. */
+const NOT_PEOPLE_SQL = NOT_PEOPLE.map((u) => `'${u}'`).join(', ');
+
 export interface SpendSummary {
   cost: number;
   prevCost: number;
+  /** The part of `cost` spent by scheduled jobs rather than by someone using the app. */
+  systemCost: number;
+  prevSystemCost: number;
   activeUsers: number;
   prevActiveUsers: number;
   guides: number;
@@ -35,8 +38,10 @@ export async function spendSummary(days: number): Promise<SpendSummary> {
     `select
        coalesce(sum(cost_usd) filter (where occurred_at >= $2), 0)::float8 as "cost",
        coalesce(sum(cost_usd) filter (where occurred_at < $2), 0)::float8 as "prevCost",
-       count(distinct uid) filter (where occurred_at >= $2 and uid <> 'deleted')::int as "activeUsers",
-       count(distinct uid) filter (where occurred_at < $2 and uid <> 'deleted')::int as "prevActiveUsers",
+       coalesce(sum(cost_usd) filter (where occurred_at >= $2 and uid = 'system'), 0)::float8 as "systemCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $2 and uid = 'system'), 0)::float8 as "prevSystemCost",
+       count(distinct uid) filter (where occurred_at >= $2 and uid not in (${NOT_PEOPLE_SQL}))::int as "activeUsers",
+       count(distinct uid) filter (where occurred_at < $2 and uid not in (${NOT_PEOPLE_SQL}))::int as "prevActiveUsers",
        count(distinct request_id) filter (where occurred_at >= $2 and operation = 'place_content')::int as "guides",
        count(distinct request_id) filter (where occurred_at < $2 and operation = 'place_content')::int as "prevGuides",
        coalesce(sum(input_tokens) filter (where occurred_at >= $2), 0)::int8 as "inputTokens",
@@ -54,6 +59,8 @@ export interface DailyPoint {
   elevenlabs: number;
   google: number;
   anthropic: number;
+  /** Every provider without its own chart color. */
+  other: number;
   total: number;
 }
 
@@ -66,17 +73,18 @@ export async function dailySpend(days: number, uid?: string): Promise<DailyPoint
             coalesce(sum(e.cost_usd) filter (where e.provider = 'elevenlabs'), 0)::float8 as elevenlabs,
             coalesce(sum(e.cost_usd) filter (where e.provider = 'google'), 0)::float8 as google,
             coalesce(sum(e.cost_usd) filter (where e.provider = 'anthropic'), 0)::float8 as anthropic,
+            coalesce(sum(e.cost_usd) filter (where e.provider <> all($4::text[])), 0)::float8 as other,
             coalesce(sum(e.cost_usd), 0)::float8 as total
        from d left join usage_events e
          on e.occurred_at >= d.day and e.occurred_at < d.day + interval '1 day'
         and ($3::text is null or e.uid = $3)
       group by d.day order by d.day`,
-    [start, end, uid ?? null],
+    [start, end, uid ?? null, [...PROVIDERS]],
   );
 }
 
 export interface ModelBreakdown {
-  provider: Provider;
+  provider: string;
   model: string;
   operation: string;
   cost: number;
@@ -174,7 +182,7 @@ export async function userTotals(uid: string) {
 export interface UsageEventRow {
   id: string;
   occurred_at: Date;
-  provider: Provider;
+  provider: string;
   model: string;
   operation: string;
   input_tokens: number;

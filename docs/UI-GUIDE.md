@@ -62,8 +62,10 @@ Fixed order, never cycled. Validated for color-vision deficiency in both themes.
 | 2 | `#f47230` | `#e76624` | ElevenLabs |
 | 3 | `#00b894` | `#00a888` | Google Maps |
 | 4 | `#f2a600` | `#d28e05` | Anthropic |
+| Other | `#8e8e93` | `#8b8896` | Every other provider together, always last, and only when it has cost something |
 
-More than four series in one chart: fold the rest into "Other" or split the chart.
+More than four series in one chart: fold the rest into "Other" or split the chart. Lists that name each
+provider can still show it by name; it just shares the neutral swatch.
 
 ---
 

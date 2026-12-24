@@ -1,8 +1,9 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import { closePool, pool, query, one } from '@/lib/db';
-import { insertTraces, type ApiTrace } from '@/lib/worldguide';
-import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, getTrace, traceSpans, traceCost, userPerf, dailyLatency, spanLabel } from '@/lib/traces';
+import { insertAppAudit, insertTraces, type ApiTrace } from '@/lib/worldguide';
+import { appAuditLog } from '@/lib/spend';
+import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, getTrace, traceSpans, traceCost, userPerf, dailyLatency, spanLabel, routeLabel, routeStats, nobodyLabel } from '@/lib/traces';
 import { duration } from '@/lib/format';
 import { maskJson, maskPlacePath } from '@/lib/mask';
 import { generateUsage, insertUsageRows, rng } from '../scripts/usage-gen';
@@ -96,6 +97,42 @@ describe('trace queries (Performance screen)', () => {
     const withCost = slow.find((r) => r.request_id);
     if (withCost) expect((await traceCost(withCost.request_id!)).length).toBeGreaterThanOrEqual(3);
     expect((await userPerf('u1', 30)).requests).toBeGreaterThan(0);
+  });
+
+  it('lists every kind of request, and keeps small ones out of a guide’s steps', async () => {
+    await resetDb();
+    const at = new Date().toISOString();
+    const auth = (durationMs: number) => [{ spanId: 'a', name: 'auth.verify', depth: 1, step: 'auth', startOffsetMs: 0, durationMs, events: [] }];
+    const request = (id: string, route: string, patch: Partial<ApiTrace> = {}): ApiTrace => ({ id, occurredAt: at, name: `POST ${route}`, route, status: 'ok', durationMs: 80, spans: auth(500), ...patch });
+    await insertTraces(pool(), [
+      request('g1', '/streamPlaceContent', { cache: 'miss', durationMs: 9000, spans: auth(20) }),
+      request('w1', '/walkNearby'), request('w2', '/walkNearby', { status: 'error', statusCode: 500 }), request('n1', '/aRouteFromTheFuture'),
+    ]);
+    expect((await routeStats(7)).map((r) => [routeLabel(r.route), r.requests, r.errors, r.p50])).toEqual([
+      ['Walk mode popular places', 2, 1, 80], ['A route from the future', 1, 0, 80], ['Streamed guide', 1, 0, 9000],
+    ]);
+    expect(await stepStats(7)).toMatchObject([{ step: 'auth', calls: 1, p50: 20 }]);
+  });
+
+  it('says why a request has no user', () => {
+    expect([{ uid: 'deleted', status_code: 200 }, { uid: null, status_code: 401 }, { uid: null, status_code: 200 }].map(nobodyLabel)).toEqual(['Deleted account', 'Not signed in', 'Not recorded']);
+  });
+});
+
+describe('World Guide’s own audit log', () => {
+  it('filters by action, uid and event title, newest first, and pages by time', async () => {
+    await resetDb();
+    const row = (id: string, hour: number, action: string, patch = {}) => ({ id, occurredAt: `2026-12-20T0${hour}:00:00.000Z`, action, actorType: 'system', ...patch });
+    await insertAppAudit(pool(), [
+      row('1', 1, 'trial.reset', { targetUid: 'uid-1' }), row('2', 2, 'event.hide', { details: { title: '100% vinyl' } }), row('3', 3, 'budget.warning'), row('4', 4, 'budget.reached'),
+    ] as never);
+    const ids = async (f: Omit<Parameters<typeof appAuditLog>[0], 'limit'>) => (await appAuditLog({ limit: 10, ...f })).map((r) => r.id);
+    expect(await ids({})).toEqual(['4', '3', '2', '1']);
+    expect(await ids({ action: 'budget.' })).toEqual(['4', '3']);
+    expect(await ids({ q: 'uid-1' })).toEqual(['1']);
+    expect(await ids({ q: '0% vin' })).toEqual(['2']);
+    expect(await ids({ q: '%' })).toEqual(['2']); // a percent sign is just that
+    expect(await ids({ before: new Date('2026-12-20T03:00:00Z') })).toEqual(['2', '1']);
   });
 });
 

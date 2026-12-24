@@ -1,0 +1,91 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { resetDb } from './helpers';
+import { closePool, pool, query } from '@/lib/db';
+import { appSpeed, guideSpeed, insertPageTimings, judge, pageSpeed, parsePageTimings } from '@/lib/speed';
+import { pagePattern } from '@/lib/pages';
+import { insertTimings, insertTraces, type ApiTrace } from '@/lib/worldguide';
+
+const stat = (p50: number, n = 40) => ({ n, p50, p95: p50 * 1.5 });
+const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+describe('the verdict on 10x', () => {
+  it('needs both releases, and enough requests on the new one', () => {
+    expect(judge(null, stat(500), null)).toBeNull();
+    expect(judge(stat(9000), null, null)).toBeNull();
+    expect(judge(stat(9000), stat(500, 19), null)).toEqual({ kind: 'early', n: 19 });
+    expect(judge(stat(9000, 3), stat(500), null)).toEqual({ kind: 'reached' }); // the old release won't get more requests
+  });
+  it('says when Claude alone already takes longer than the goal, and only then', () => {
+    expect(judge(stat(9000), stat(4000), { what: 'writing', ms: 3500 })).toEqual({ kind: 'limit', target: 900, floor: 3500, what: 'writing' });
+    expect(judge(stat(9000), stat(4000), { what: 'first_token', ms: 700 })).toEqual({ kind: 'short', target: 900 });
+    expect(judge(stat(9000), stat(4000), null)).toEqual({ kind: 'short', target: 900 });
+    expect(judge(stat(9000), stat(900), { what: 'writing', ms: 3500 })).toEqual({ kind: 'reached' });
+  });
+});
+
+describe('measured from real requests', () => {
+  beforeAll(resetDb);
+  afterAll(closePool);
+
+  it('compares the old backend with the newest release, on what the reader got', async () => {
+    const llm = { spanId: 'l', name: 'chat claude', depth: 1, step: 'llm', startOffsetMs: 100, durationMs: 3500, attributes: { 'gen_ai.response.time_to_first_chunk': 0.7 }, events: [] };
+    const old = (i: number, patch = {}) => ({ id: `old${i}`, occurredAt: ago(200), name: 'x', route: '/streamPlaceContent', status: 'ok', durationMs: 10_000, cache: 'miss', spans: [], ...patch });
+    const fresh = (i: number, patch = {}) => ({
+      ...old(i), id: `new${i}`, occurredAt: ago(5), durationMs: 6000, service: { release: '2.1.0' }, spans: [llm],
+      milestones: { firstWordsMs: 900, photosMs: 500, firstAudioMs: 2000, guideMs: 4000 }, ...patch,
+    });
+    const times = (n: number, f: (i: number) => unknown) => Array.from({ length: n }, (_, i) => f(i)) as ApiTrace[];
+    await insertTraces(pool(), [
+      ...times(25, (i) => old(i)), ...times(25, (i) => fresh(i)),
+      ...times(25, (i) => old(100 + i, { cache: 'hit', durationMs: 400 })), ...times(25, (i) => fresh(100 + i, { cache: 'hit', milestones: { guideMs: 100 }, spans: [] })),
+      // Failures say nothing about how long a guide takes.
+      ...times(30, (i) => fresh(200 + i, { status: 'error', durationMs: 50, milestones: null })),
+    ]);
+    const speed = await guideSpeed();
+    expect(speed).toMatchObject({ release: '2.1.0', claude: { firstToken: 700, writing: 3500 } });
+    const row = (key: string) => speed.rows.find((r) => r.key === key);
+    expect(row('new_words')).toMatchObject({ before: { n: 25, p50: 10_000 }, now: { n: 25, p50: 900 }, verdict: { kind: 'reached' } });
+    expect(row('new_words')!.factor).toBeCloseTo(11.1, 1);
+    expect(row('new_complete')).toMatchObject({ now: { p50: 4000 }, verdict: { kind: 'limit', target: 1000, floor: 3500, what: 'writing' } });
+    expect(row('new_everything')).toMatchObject({ now: { p50: 6000 }, verdict: { kind: 'limit' } });
+    expect(row('saved_ready')).toMatchObject({ before: { p50: 400 }, now: { p50: 100 }, factor: 4, verdict: { kind: 'short', target: 40 } });
+    expect(row('new_photos')).toMatchObject({ before: null, factor: null, verdict: null }); // no old guide here had photos
+  });
+
+  it('keeps what the phone already had apart from what it had to fetch', async () => {
+    const timing = (id: string, release: string, durationMs: number, cache: string | null, hours: number) => ({ id, occurredAt: ago(hours), action: cache ? 'tap_to_first_words' : 'launch_to_pins', durationMs, release, cache, network: 'wifi' });
+    const many = (prefix: string, ...rest: [string, number, string | null, number]) => Array.from({ length: 20 }, (_, i) => timing(`${prefix}${i}`, ...rest));
+    await insertTimings(pool(), many('a', '1.1.0', 900, 'miss', 50));
+    // One release: nothing to compare with yet.
+    expect(await appSpeed()).toMatchObject({ release: '1.1.0', previous: null, rows: [{ key: 'tap_to_first_words:miss', before: null, now: { n: 20, p50: 900 }, factor: null }] });
+
+    await insertTimings(pool(), [...many('b', '1.2.0', 600, 'miss', 4), ...many('c', '1.2.0', 40, 'hit', 3), ...many('d', '1.2.0', 700, null, 2)]);
+    const speed = await appSpeed();
+    expect(speed).toMatchObject({ release: '1.2.0', previous: '1.1.0' });
+    expect(speed.rows.map((r) => [r.label, r.detail, r.before?.p50 ?? null, r.now?.p50 ?? null])).toEqual([
+      ['Open the app, see pins', undefined, null, 700],
+      ['Tap a place, first words', 'already on the phone', null, 40],
+      ['Tap a place, first words', 'not on the phone yet', 900, 600],
+    ]);
+  });
+});
+
+describe('the console’s own page times', () => {
+  afterAll(closePool);
+
+  it('never stores whose page was open', () => {
+    expect(pagePattern('/users/abc123')).toBe('/users/[uid]');
+    expect(pagePattern('/performance/0af7')).toBe('/performance/[traceId]');
+    expect(['/login', '/users/a/b', '/nope'].map(pagePattern)).toEqual([null, null, null]);
+  });
+  it('drops what no browser of ours would send', async () => {
+    const good = { page: '/users', kind: 'navigate', ms: 81.234 };
+    const rows = parsePageTimings([good, { ...good, page: '/users/abc123' }, { ...good, kind: 'x' }, { ...good, ms: -1 }, { ...good, ms: 1e9 }, { ...good, ms: '5' }, null, 'x']);
+    expect(rows).toEqual([{ page: '/users', kind: 'navigate', ms: 81.2 }]);
+    expect(parsePageTimings({ page: '/users' })).toEqual([]);
+    expect(parsePageTimings(Array.from({ length: 500 }, () => good))).toHaveLength(50);
+    await insertPageTimings([...rows, { page: '/users', kind: 'load', ms: 300 }]);
+    expect(await pageSpeed()).toMatchObject([{ page: '/users', opens: 1, loads: 1, p50: 81.2, load_p50: 300 }]);
+    expect(Object.keys((await query('select * from page_timings limit 1'))[0]!)).toEqual(['id', 'occurred_at', 'page', 'kind', 'duration_ms']);
+  });
+});

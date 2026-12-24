@@ -32,11 +32,11 @@ service World Guide depends on is up.
 | **Connections** | All 25 databases, APIs and services World Guide and this console talk to: what for, which key, what it costs, and how it has been doing, measured from real requests. |
 | **Performance (OpenTelemetry)** | The backend emits one trace per request with a span per step and GenAI semantic conventions on the Claude call. The console compares releases on what people wait for, says when 10x can't be reached and why, and shows latency per step, a waterfall of a typical guide, top failures and the slowest requests, each joined to what it cost. [More](docs/PERFORMANCE.md) |
 | **Privacy mode** | On by default and locked on for viewers. Masking runs server-side, so masked names and emails never reach the browser, the CSV or a screen recording. After 30 days the record of a request no longer says who asked or where, and a paid call no longer says where. |
-| **iOS-style UI** | Sidebar and glass bars, inset grouped lists, segmented controls, sheets, ⌘K search, light, dark and phone. Tabs switch in 29 to 46 ms ([measured](docs/PERFORMANCE.md#how-fast-the-console-is)). Follows the shared [UI guide](docs/UI-GUIDE.md). |
+| **iOS-style UI** | Sidebar and glass bars, inset grouped lists, segmented controls, sheets, ⌘K search, light, dark and phone. Tabs switch in 27 to 45 ms ([measured](docs/PERFORMANCE.md#how-fast-the-console-is)). Follows the shared [UI guide](docs/UI-GUIDE.md). |
 
 <table>
   <tr>
-    <td><img src="docs/screenshots/discover-light.png" alt="Discover: trending places with their hot meter, and the week's events"></td>
+    <td><img src="docs/screenshots/discover-light.png" alt="Discover: trending places with their hot meter and how each score moved over 30 days"></td>
     <td><img src="docs/screenshots/connections-dark.png" alt="Connections: every database, API and service with its health"></td>
   </tr>
   <tr>
@@ -113,8 +113,8 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 122 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
-npm run test:e2e    # 15 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
+npm test            # 161 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
+npm run test:e2e    # 35 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
                     # signing out, every page works on a phone and logs no error, charts read as tables
 npm run measure     # how long every page takes, on the server and from click to page
 ```

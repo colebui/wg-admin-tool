@@ -5,14 +5,10 @@ Everything on screen stays masked.
 
 ## Before you record
 
-If your `.env` normally points at real data, change it first:
-
-- `DATABASE_URL`: your demo database. The next command deletes everything in the one it names. It refuses
-  when that isn't demo data, but don't rely on it.
-- `WORLD_GUIDE_ADMIN_API_URL` and `WORLD_GUIDE_ADMIN_API_KEY`: comment them out. Otherwise **Sync now**
-  pulls real users into the demo database, which signs the demo roles out until the next reset, and
-  **Reset trial** sends a fictional uid to the real backend (which rejects it). Without them, trial resets
-  and hidden events are simulated locally.
+If your `.env` normally points at real data, point `DATABASE_URL` at your demo database first. The next
+command deletes everything in the one it names. It refuses when that isn't marked as a demo, but don't rely
+on it. The backend's address and key can stay: with a demo database the console never uses them, and trial
+resets and hidden events are simulated.
 
 ```bash
 npm run db:reset                 # fresh fictional dataset
@@ -66,5 +62,5 @@ npm run build && npm start
 - Append-only, hash-chained audit log with one-click verification.
 - OpenTelemetry traces from a serverless backend without a collector: spans assembled per
   request and written before the response, pulled with the spend data, percentiles in Postgres.
-- Tabs switch in 29 to 46 ms, 4 to 6 times faster than before the rebuild, with the reason it can't be 10.
-- Postgres with plain SQL migrations; 122 unit and integration tests plus Playwright e2e in CI.
+- Tabs switch in 27 to 45 ms, 4 to 6 times faster than before the rebuild, with the reason it can't be 10.
+- Postgres with plain SQL migrations; 161 unit and integration tests and 35 browser tests in CI.

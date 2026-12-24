@@ -131,20 +131,20 @@ here.
 ## How fast the console is
 
 The December 2026 rebuild aimed for 10x. This is what came out, on the same computer, database and
-browser: the median of 30 requests and 6 clicks per page, before (commit `76ab4b5`) and after.
+browser: the median of 30 requests and 20 clicks per page, before (commit `76ab4b5`) and after.
 
 | Page | Click to page, before | after | | Server, before | after |
 |---|--:|--:|--:|--:|--:|
-| Overview | 210 ms | **40 ms** | 5.3x | 42 ms | 22 ms |
-| Users | 170 ms | **34 ms** | 5.0x | 38 ms | 22 ms |
-| One user | 176 ms | **121 ms** | 1.5x | 38 ms | 29 ms |
-| Performance | 270 ms | **46 ms** | 5.9x | 121 ms | 30 ms |
-| One trace | 109 ms | **60 ms** | 1.8x | 26 ms | 28 ms |
-| Audit | 177 ms | **41 ms** | 4.3x | 33 ms | 21 ms |
-| Admins | 182 ms | **33 ms** | 5.5x | 21 ms | 21 ms |
-| Settings | 169 ms | **29 ms** | 5.8x | 16 ms | 16 ms |
-| Discover (new) | | **41 ms** | | | 24 ms |
-| Connections (new) | | **34 ms** | | | 19 ms |
+| Overview | 222 ms | **36 ms** | 6.2x | 41 ms | 21 ms |
+| Users | 159 ms | **37 ms** | 4.3x | 38 ms | 20 ms |
+| One user | 261 ms | **120 ms** | 2.2x | 38 ms | 26 ms |
+| Performance | 274 ms | **45 ms** | 6.1x | 112 ms | 27 ms |
+| One trace | 149 ms | **61 ms** | 2.4x | 25 ms | 26 ms |
+| Audit | 183 ms | **39 ms** | 4.7x | 31 ms | 18 ms |
+| Admins | 155 ms | **31 ms** | 5.0x | 18 ms | 18 ms |
+| Settings | 109 ms | **27 ms** | 4.0x | 13 ms | 14 ms |
+| Discover (new) | | **35 ms** | | | 21 ms |
+| Connections (new) | | **33 ms** | | | 18 ms |
 
 **Click to page** runs from the click to the first frame with the new page in it. **Server** runs from the
 request to the last byte.
@@ -165,17 +165,17 @@ request to the last byte.
   the audit log and these page times.
 - **One question to the database before the page.** Session, role, privacy mode and that version number
   come in a single round trip.
-- **Less to send.** The audit log's page went from 284 to 120 KB, because an entry's details are only
+- **Less to send.** The audit log's page went from 308 to 115 KB, because an entry's details are only
   put together when it is opened. The search panel loads once the page is idle.
 
 ### Why it isn't 10x
 
-A tenth of the old click is 17 to 27 ms. That is what is left when nothing is fetched at all:
+A tenth of the old click is 11 to 27 ms. That is less than what is left when nothing is fetched at all:
 
-- Going back to a page the browser still has takes 26 to 40 ms, with no request to the server. Of that,
+- Going back to a page the browser still has takes 26 to 37 ms, with no request to the server. Of that,
   10 to 18 ms is React building the page and 6 to 17 ms is the browser working out styles and layout.
   Then it waits for the screen's next refresh, up to 17 ms at 60 a second.
-- On the server a tenth would be 2 to 12 ms. Next.js needs 13 ms for a page with nearly nothing on it
+- On the server a tenth would be 1 to 11 ms. Next.js needs 13 ms for a page with nearly nothing on it
   and no question to the database (`/forbidden`).
 
 Less than that would take smaller pages, not faster code. Anything up to about 100 ms
@@ -189,7 +189,7 @@ npm run build && npm start
 npm run measure                 # every page of a console with demo sign-in, takes under two minutes
 ```
 
-Run it with nothing else going on. To compare versions, check the other one out into its own folder,
+Run it with nothing else going on. The table above took `-- --clicks 20`. To compare versions, check the other one out into its own folder,
 start it on another port against the same database, and pass `--base http://localhost:3100`.
 
 In daily use the console times itself: `SpeedMeter` reports every page opened, from the click to the

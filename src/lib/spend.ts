@@ -16,15 +16,21 @@ function windows(days: number) {
   return { start, end, prevStart };
 }
 
+/** What it takes to make one guide. Trip planning, events and trends are paid calls too, but not a guide's. */
+const GUIDE_OPERATIONS = ['place_content', 'tts', 'place_details'];
+
 /** SQL list of the uids that are not people ("deleted", "system"). Constants from this repo, never input. */
 const NOT_PEOPLE_SQL = NOT_PEOPLE.map((u) => `'${u}'`).join(', ');
 
 export interface SpendSummary {
   cost: number;
   prevCost: number;
-  /** The part of `cost` spent by scheduled jobs rather than by someone using the app. */
+  /** The part of `cost` spent in the background rather than by someone using the app. */
   systemCost: number;
   prevSystemCost: number;
+  /** The part of `cost` that made guides: the text, the narration and looking the place up. */
+  guideCost: number;
+  prevGuideCost: number;
   activeUsers: number;
   prevActiveUsers: number;
   guides: number;
@@ -42,6 +48,8 @@ export async function spendSummary(days: number): Promise<SpendSummary> {
        coalesce(sum(cost_usd) filter (where occurred_at < $2), 0)::float8 as "prevCost",
        coalesce(sum(cost_usd) filter (where occurred_at >= $2 and uid = 'system'), 0)::float8 as "systemCost",
        coalesce(sum(cost_usd) filter (where occurred_at < $2 and uid = 'system'), 0)::float8 as "prevSystemCost",
+       coalesce(sum(cost_usd) filter (where occurred_at >= $2 and operation = any($4::text[]) and uid <> 'system'), 0)::float8 as "guideCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $2 and operation = any($4::text[]) and uid <> 'system'), 0)::float8 as "prevGuideCost",
        count(distinct uid) filter (where occurred_at >= $2 and uid not in (${NOT_PEOPLE_SQL}))::int as "activeUsers",
        count(distinct uid) filter (where occurred_at < $2 and uid not in (${NOT_PEOPLE_SQL}))::int as "prevActiveUsers",
        count(distinct request_id) filter (where occurred_at >= $2 and operation = 'place_content')::int as "guides",
@@ -50,7 +58,7 @@ export async function spendSummary(days: number): Promise<SpendSummary> {
        coalesce(sum(output_tokens) filter (where occurred_at >= $2), 0)::int8 as "outputTokens",
        coalesce(sum(characters) filter (where occurred_at >= $2), 0)::int8 as "characters"
      from usage_events where occurred_at >= $1 and occurred_at < $3`,
-    [prevStart, start, end],
+    [prevStart, start, end, GUIDE_OPERATIONS],
   );
   return row!;
 }
@@ -215,3 +223,13 @@ export interface AppAuditRow {
 
 export const appAuditFor = (uid: string) =>
   query<AppAuditRow>('select * from app_audit_events where target_uid = $1 order by occurred_at desc limit 20', [uid]);
+
+/** World Guide's own audit trail: accounts, trials, subscriptions, hidden events and spending limits. */
+export const appAuditLog = (f: { q?: string; action?: string; before?: Date; limit: number }) =>
+  query<AppAuditRow>(
+    `select * from app_audit_events
+      where ($1::text is null or action like $1 || '%') and ($2::timestamptz is null or occurred_at < $2)
+        and ($3::text is null or action ilike $3 or target_uid ilike $3 or details->>'title' ilike $3)
+      order by occurred_at desc, id limit $4`,
+    [f.action ?? null, f.before ?? null, f.q ? `%${f.q.replace(/[\\%_]/g, '\\$&')}%` : null, f.limit],
+  );

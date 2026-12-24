@@ -85,16 +85,17 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
   let i = -1;
   return (
     <dialog ref={dialog} className="finder glass" aria-label="Search" onClose={onClose} onClick={(e) => e.target === dialog.current && onClose()} onKeyDown={onKeyDown}>
-      <label className="finder-field">
+      <div className="finder-field">
         <IconSearch />
         <input
           autoFocus
+          aria-label="Search"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
             setActive(0);
           }}
-          placeholder="Search users, places, events and pages"
+          placeholder="Users, places, events, pages"
           type="search"
           role="combobox"
           aria-expanded={rows.length > 0}
@@ -105,7 +106,8 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
           spellCheck={false}
           maxLength={100}
         />
-      </label>
+        <button type="button" className="btn plain small finder-cancel" onClick={onClose}>Cancel</button>
+      </div>
       <div className="finder-list" id="finder-list" role="listbox" aria-label="Results">
         {groups.map((g) => (
           <div key={g.title} role="group" aria-label={g.title}>

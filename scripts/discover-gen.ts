@@ -1,124 +1,175 @@
 // Fictional data for the Discover screen and the speed comparison: trending places with 30 days of
 // history, local events, walking alerts, background jobs, the phone's own timings and the console's.
-// The cities are real, every venue, event and number is made up. Links go to `.example` addresses.
-import type { Pool, PoolClient } from 'pg';
-import { dayIn } from '../src/lib/discover';
+// The cities are real, every venue, event, article and number is made up. Links go to `.example`
+// addresses. Scores follow World Guide's own rules (functions/src/trending/score.ts there), so a
+// place's number always fits the evidence shown under it.
+import { createHash, randomUUID } from 'node:crypto';
+import type { Pool } from 'pg';
+import { dayIn, HEAT } from '../src/lib/discover';
 import { PAGES } from '../src/lib/pages';
 import { insertPageTimings, type PageTiming } from '../src/lib/speed';
 import {
-  insertJobRuns, insertTimings, insertUsage, upsertAlertDays, upsertHotPlaces, upsertLocalEvents,
+  insertJobRuns, insertTimings, upsertAlertDays, upsertHotPlaces, upsertLocalEvents,
   type ApiAlertDay, type ApiHotPlace, type ApiJobRun, type ApiLocalEvent, type ApiTiming,
 } from '../src/lib/worldguide';
 import { FAST_DAYS, FAST_RELEASE } from './trace-gen';
-import { helpers, price, PRICE_VERSION, rng } from './usage-gen';
+import { helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
 
 const DAY = 86_400_000;
 /** Walk mode went out this many days ago. Its trending and event alerts came with the hot meter. */
 const WALK_DAYS = 26;
 
-const CITIES: Record<string, string> = {
+const CITIES = {
   'New York': 'America/New_York',
   'San Francisco': 'America/Los_Angeles',
   'Mexico City': 'America/Mexico_City',
   London: 'Europe/London',
   Lisbon: 'Europe/Lisbon',
   Tokyo: 'Asia/Tokyo',
-};
+} as const;
+type City = keyof typeof CITIES;
 
-/** name, city, score today, change against last week, against last month, days since it was first seen. */
-const PLACES: [string, keyof typeof CITIES, number, number | null, number | null, number][] = [
-  ['Ninth Lantern Ramen', 'Tokyo', 94, 212, null, 12],
-  ['The Quiet Volcano', 'Mexico City', 91, 164, 310, 40],
-  ['Night Heron Karaoke Lounge', 'New York', 88, 96, 240, 75],
-  ['Glasshouse Nine Rooftop', 'London', 84, 131, 188, 33],
-  ['Paper Comet Books', 'Lisbon', 81, 148, null, 16],
-  ['Saffron Switchboard', 'New York', 77, 58, 121, 120],
-  ['Moth & Marble Supper Club', 'San Francisco', 74, 71, 90, 64],
-  ['Low Tide Listening Room', 'Lisbon', 72, 44, 135, 88],
-  ['Bluebell Pinball Arcade', 'Tokyo', 69, 39, 82, 140],
-  ['Copperline Night Market', 'Mexico City', 67, 52, 76, 51],
-  ['Harbor Fig Bakery', 'San Francisco', 66, 63, null, 21],
-  ['The Velvet Compass', 'London', 63, 28, 66, 200],
-  ['Otter & Anvil Taproom', 'New York', 61, 33, 41, 96],
-  ['Foxglove Open Air Cinema', 'Lisbon', 60, 47, 58, 45],
-  ['Tin Sparrow Coffee Works', 'Tokyo', 57, 22, 49, 170],
-  ['Mosaic Steps Garden', 'Mexico City', 55, 18, 37, 210],
-  ['Static Orchard Records', 'London', 53, 26, 29, 110],
-  ['Salt Lantern Oyster Bar', 'San Francisco', 51, 15, 44, 77],
-  ['Brass Pelican Social', 'New York', 48, 12, 30, 150],
-  ['Little Meridian Observatory', 'Lisbon', 46, 9, 26, 230],
-  ['Union Kiln Pottery Bar', 'San Francisco', 44, 14, 19, 61],
-  ['Moonlit Quarry Baths', 'Tokyo', 42, 7, 22, 99],
+interface Place {
+  name: string;
+  city: City;
+  category: string;
+  /** Change in Wikipedia readers, in percent: this week against the four before, this month against the last. */
+  readers?: [week: number, month: number];
+  /** Why readers rose, once a search found out. */
+  why?: string;
+  /** Ages in days of the articles that mention it, one per publisher, and what they say. */
+  articles?: { ages: number[]; about: string };
+  /** Bad news: kept off the meter. */
+  blocked?: true;
+}
+
+const PLACES: Place[] = [
+  { name: 'The Quiet Volcano', city: 'Mexico City', category: 'sightseeing', readers: [170, 96], why: 'Night walks along the crater, new this month', articles: { ages: [4, 9, 15], about: 'Night walks along the crater, new this month' } },
+  { name: 'Night Heron Karaoke Lounge', city: 'New York', category: 'nightlife', articles: { ages: [3, 8, 14, 21], about: 'Four city guides call it the best new karaoke room' } },
+  { name: 'Ninth Lantern Ramen', city: 'Tokyo', category: 'food', articles: { ages: [11, 13, 19, 24], about: 'New ramen counter, opened in November' } },
+  { name: 'Little Meridian Observatory', city: 'Lisbon', category: 'museums', readers: [62, 38], why: 'Reopened after a two-year restoration', articles: { ages: [12, 16, 27], about: 'Reopened after a two-year restoration' } },
+  { name: 'Moonlit Quarry Baths', city: 'Tokyo', category: 'activities', articles: { ages: [6, 10, 18], about: 'New open-air baths in an old quarry' } },
+  { name: 'Glasshouse Nine Rooftop', city: 'London', category: 'drinks', articles: { ages: [5, 7, 12], about: 'New rooftop bar, opened in December' } },
+  { name: 'Paper Comet Books', city: 'Lisbon', category: 'shopping', articles: { ages: [14, 22, 26], about: 'New bookshop with readings every night' } },
+  { name: 'Saffron Switchboard', city: 'New York', category: 'food', articles: { ages: [2, 17], about: 'Its chef just won a city award' } },
+  { name: 'Moth & Marble Supper Club', city: 'San Francisco', category: 'nightlife', articles: { ages: [6, 25], about: 'New supper club with a house jazz trio' } },
+  { name: 'Mosaic Steps Garden', city: 'Mexico City', category: 'outdoors', readers: [84, 41], why: 'Winter lights are on until January 6' },
+  { name: 'Harbor Fig Bakery', city: 'San Francisco', category: 'coffee', articles: { ages: [16, 20], about: 'New bakery with a line around the block' } },
+  { name: 'Copperline Night Market', city: 'Mexico City', category: 'shopping', articles: { ages: [9, 28], about: 'Night market is now on every weekend' } },
+  { name: 'Low Tide Listening Room', city: 'Lisbon', category: 'nightlife', articles: { ages: [20, 23], about: 'New listening bar by the river' } },
+  { name: 'Bluebell Pinball Arcade', city: 'Tokyo', category: 'activities', readers: [51, 22], why: 'Hosts the pinball world final in January' },
+  { name: 'The Velvet Compass', city: 'London', category: 'nightlife', articles: { ages: [33, 36], about: 'Comedy nights moved in upstairs' } },
+  { name: 'Union Kiln Pottery Bar', city: 'San Francisco', category: 'activities', articles: { ages: [5], about: 'New pottery bar, opened in December' } },
+  { name: 'Otter & Anvil Taproom', city: 'New York', category: 'drinks', articles: { ages: [7], about: 'New beer hall with a weekly quiz' } },
+  { name: 'Foxglove Open Air Cinema', city: 'Lisbon', category: 'activities', readers: [29, 31] },
+  { name: 'Tin Sparrow Coffee Works', city: 'Tokyo', category: 'coffee', articles: { ages: [18], about: 'New roastery in an old garage' } },
+  { name: 'Salt Lantern Oyster Bar', city: 'San Francisco', category: 'food', articles: { ages: [22], about: 'New oyster bar on the pier' } },
+  { name: 'Static Orchard Records', city: 'London', category: 'shopping', articles: { ages: [29], about: 'Record shop now hosts live sessions' } },
+  { name: 'Halfmoon Tide Pools', city: 'San Francisco', category: 'outdoors', readers: [26, 18] },
+  // Three the app doesn't show: it cooled down, nobody knows yet why its readers rose, and bad news.
+  { name: 'Brass Pelican Social', city: 'New York', category: 'nightlife', articles: { ages: [38], about: 'New social club with dancing on Wednesdays' } },
+  { name: 'Old Signal Tower', city: 'London', category: 'sightseeing', readers: [320, 140] },
+  { name: 'Cinder Bridge', city: 'New York', category: 'sightseeing', readers: [210, 95], blocked: true },
 ];
 
-/** place, city, title, category, weekday (0 = Sunday) or days from now, start, end, how sure. */
-const EVENTS: [string, keyof typeof CITIES, string, string, { weekday: number } | { inDays: number }, string | null, string | null, number][] = [
-  ['Night Heron Karaoke Lounge', 'New York', 'Thursday karaoke', 'karaoke', { weekday: 4 }, '20:00', '01:00', 0.97],
-  ['Night Heron Karaoke Lounge', 'New York', 'Sunday duets night', 'karaoke', { weekday: 0 }, '19:00', '23:00', 0.88],
-  ['Otter & Anvil Taproom', 'New York', 'Pub quiz', 'trivia', { weekday: 2 }, '19:30', '21:30', 0.94],
-  ['Otter & Anvil Taproom', 'New York', 'Bluegrass brunch', 'live_music', { weekday: 6 }, '11:00', '14:00', 0.81],
-  ['Brass Pelican Social', 'New York', 'Salsa class, then dancing', 'dance', { weekday: 3 }, '20:30', '00:30', 0.9],
-  ['Brass Pelican Social', 'New York', 'Vinyl Friday', 'live_music', { weekday: 5 }, '21:00', '02:00', 0.72],
-  ['Saffron Switchboard', 'New York', 'Supper and stories', 'food', { weekday: 1 }, '18:30', '21:00', 0.58],
-  ['Moth & Marble Supper Club', 'San Francisco', 'Jazz trio', 'live_music', { weekday: 5 }, '19:30', '22:30', 0.95],
-  ['Moth & Marble Supper Club', 'San Francisco', 'Open mic', 'open_mic', { weekday: 2 }, '19:00', '22:00', 0.86],
-  ['Salt Lantern Oyster Bar', 'San Francisco', 'Oyster happy hour', 'food', { weekday: 1 }, '16:00', '18:00', 0.92],
-  ['Union Kiln Pottery Bar', 'San Francisco', 'Throw and sip', 'class', { weekday: 4 }, '18:00', '20:00', 0.83],
-  ['Union Kiln Pottery Bar', 'San Francisco', 'Glaze night', 'class', { weekday: 6 }, '17:00', '20:00', 0.46],
-  ['Harbor Fig Bakery', 'San Francisco', 'Winter bread workshop', 'class', { inDays: 9 }, '10:00', '13:00', 0.9],
-  ['Copperline Night Market', 'Mexico City', 'Night market', 'market', { weekday: 5 }, '18:00', '23:30', 0.96],
-  ['Copperline Night Market', 'Mexico City', 'Night market', 'market', { weekday: 6 }, '18:00', '23:30', 0.96],
-  ['The Quiet Volcano', 'Mexico City', 'Son jarocho session', 'live_music', { weekday: 3 }, '20:00', '22:30', 0.79],
-  ['Mosaic Steps Garden', 'Mexico City', 'Sunrise yoga', 'fitness', { weekday: 0 }, '07:00', '08:00', 0.68],
-  ['Glasshouse Nine Rooftop', 'London', 'Rooftop DJ set', 'live_music', { weekday: 6 }, '20:00', '01:00', 0.91],
-  ['The Velvet Compass', 'London', 'Stand-up Monday', 'comedy', { weekday: 1 }, '19:45', '22:00', 0.93],
-  ['The Velvet Compass', 'London', 'Quiz and curry', 'trivia', { weekday: 3 }, '19:00', '21:30', 0.89],
-  ['Static Orchard Records', 'London', 'In-store session', 'live_music', { weekday: 4 }, '18:30', '20:00', 0.62],
-  ['Static Orchard Records', 'London', 'Record fair', 'market', { inDays: 16 }, '10:00', '17:00', 0.87],
-  ['Low Tide Listening Room', 'Lisbon', 'Fado by candlelight', 'live_music', { weekday: 4 }, '21:30', '23:30', 0.94],
-  ['Low Tide Listening Room', 'Lisbon', 'Ambient Sunday', 'live_music', { weekday: 0 }, '17:00', '20:00', 0.54],
-  ['Foxglove Open Air Cinema', 'Lisbon', 'Classic film night', 'film', { weekday: 5 }, '20:30', '23:00', 0.9],
-  ['Paper Comet Books', 'Lisbon', 'Poetry in two languages', 'open_mic', { weekday: 2 }, '18:30', '20:00', 0.77],
-  ['Little Meridian Observatory', 'Lisbon', 'Public star viewing', 'class', { inDays: 5 }, '21:00', '23:30', 0.95],
-  ['Bluebell Pinball Arcade', 'Tokyo', 'Pinball league', 'games', { weekday: 3 }, '19:00', '22:00', 0.85],
-  ['Bluebell Pinball Arcade', 'Tokyo', 'High score Saturday', 'games', { weekday: 6 }, '15:00', '21:00', 0.71],
-  ['Tin Sparrow Coffee Works', 'Tokyo', 'Latte art throwdown', 'food', { inDays: 13 }, '18:00', '20:30', 0.82],
-  ['Moonlit Quarry Baths', 'Tokyo', 'Silent soak', 'wellness', { weekday: 1 }, '20:00', '22:00', 0.41],
+/** How sure the backend is: the place's own page, another site's, or a page that doesn't say how old it is. */
+const SURE = { own: 0.9, listing: 0.75, undated: 0.65 } as const;
+
+/** place, title, category, weekday (0 = Sunday) or days from now, start, end, where it was found. */
+const EVENTS: [string, string, string, { weekday: number } | { inDays: number }, string | null, string | null, keyof typeof SURE][] = [
+  ['Night Heron Karaoke Lounge', 'Thursday karaoke', 'karaoke', { weekday: 4 }, '20:00', '01:00', 'own'],
+  ['Night Heron Karaoke Lounge', 'Sunday duets night', 'karaoke', { weekday: 0 }, '19:00', '23:00', 'listing'],
+  ['Otter & Anvil Taproom', 'Pub quiz', 'trivia', { weekday: 2 }, '19:30', '21:30', 'own'],
+  ['Otter & Anvil Taproom', 'Bluegrass brunch', 'live_music', { weekday: 6 }, '11:00', '14:00', 'own'],
+  ['Brass Pelican Social', 'Salsa class, then dancing', 'dancing', { weekday: 3 }, '20:30', '00:30', 'own'],
+  ['Brass Pelican Social', 'Vinyl Friday', 'dj', { weekday: 5 }, '21:00', '02:00', 'undated'],
+  ['Saffron Switchboard', 'Supper and stories', 'food', { weekday: 1 }, '18:30', '21:00', 'undated'],
+  ['Moth & Marble Supper Club', 'House jazz trio', 'live_music', { weekday: 5 }, '19:30', '22:30', 'own'],
+  ['Moth & Marble Supper Club', 'Open mic', 'open_mic', { weekday: 2 }, '19:00', '22:00', 'own'],
+  ['Salt Lantern Oyster Bar', 'Oyster happy hour', 'happy_hour', { weekday: 1 }, '16:00', '18:00', 'own'],
+  ['Union Kiln Pottery Bar', 'Throw and sip', 'art', { weekday: 4 }, '18:00', '20:00', 'own'],
+  ['Union Kiln Pottery Bar', 'Glaze night', 'art', { weekday: 6 }, '17:00', '20:00', 'undated'],
+  ['Harbor Fig Bakery', 'Winter bread workshop', 'food', { inDays: 9 }, '10:00', '13:00', 'own'],
+  ['Copperline Night Market', 'Night market', 'market', { weekday: 5 }, '18:00', '23:30', 'own'],
+  ['Copperline Night Market', 'Night market', 'market', { weekday: 6 }, '18:00', '23:30', 'own'],
+  ['The Quiet Volcano', 'Lantern walk to the crater', 'tour', { weekday: 3 }, '19:00', '21:30', 'listing'],
+  ['Mosaic Steps Garden', 'Sunrise yoga', 'sports', { weekday: 0 }, '07:00', '08:00', 'undated'],
+  ['Glasshouse Nine Rooftop', 'Rooftop DJ set', 'dj', { weekday: 6 }, '20:00', '01:00', 'own'],
+  ['The Velvet Compass', 'Stand-up Monday', 'comedy', { weekday: 1 }, '19:45', '22:00', 'own'],
+  ['The Velvet Compass', 'Quiz and curry', 'trivia', { weekday: 3 }, '19:00', '21:30', 'listing'],
+  ['Static Orchard Records', 'In-store session', 'live_music', { weekday: 4 }, '18:30', '20:00', 'listing'],
+  ['Static Orchard Records', 'Record fair', 'market', { inDays: 16 }, '10:00', '17:00', 'own'],
+  ['Low Tide Listening Room', 'Fado by candlelight', 'live_music', { weekday: 4 }, '21:30', '23:30', 'own'],
+  ['Low Tide Listening Room', 'Ambient Sunday', 'dj', { weekday: 0 }, '17:00', '20:00', 'listing'],
+  ['Foxglove Open Air Cinema', 'Classic film night', 'theater', { weekday: 5 }, '20:30', '23:00', 'own'],
+  ['Paper Comet Books', 'Poetry in two languages', 'open_mic', { weekday: 2 }, '18:30', '20:00', 'own'],
+  ['Little Meridian Observatory', 'Public star viewing', 'tour', { inDays: 5 }, '21:00', '23:30', 'own'],
+  ['Bluebell Pinball Arcade', 'Pinball league', 'sports', { weekday: 3 }, '19:00', '22:00', 'own'],
+  ['Bluebell Pinball Arcade', 'High score Saturday', 'other', { weekday: 6 }, '15:00', '21:00', 'listing'],
+  ['Tin Sparrow Coffee Works', 'Latte art throwdown', 'food', { inDays: 13 }, '18:00', '20:30', 'own'],
+  ['Moonlit Quarry Baths', 'Silent soak', 'other', { weekday: 1 }, '20:00', null, 'own'],
+  ['Ninth Lantern Ramen', 'Late-night bowl hour', 'happy_hour', { weekday: 5 }, '22:00', '23:30', 'listing'],
 ];
 
-const slug = (s: string) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-');
-const site = (place: string) => `https://${slug(place).replace(/-/g, '')}.example/`;
+const slug = (s: string) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
+/** Ids look like the backend's: the same thing always gets the same one. */
+const stableId = (...parts: string[]) => createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 24);
+const placeIdOf = (name: string) => `ChIJ${createHash('sha256').update(`demo ${name}`).digest('base64url').slice(0, 23)}`;
+const cityOf = (name: string) => PLACES.find((p) => p.name === name)!.city;
+/** Made-up guides and newspapers. Which one wrote first goes by the place, so links stay the same. */
+const PRESS = ['thelongweekend.example', 'citytable.example', 'afterdark.example', 'thecornerpost.example'];
+
+// ---------- World Guide's scoring rules ----------
+
+const CURVE = [[1, 0], [1.25, 40], [1.6, 60], [2.5, 80], [6, 100]] as const;
+/** Points for growing by this factor. Between two points of the curve it moves evenly on a log scale. */
+function scoreForRatio(ratio: number): number {
+  for (let i = 1; i < CURVE.length; i++) {
+    const [[r0, s0], [r1, s1]] = [CURVE[i - 1]!, CURVE[i]!];
+    if (ratio <= r1) return Math.max(0, Math.round(s0 + ((s1 - s0) * Math.log(ratio / r0)) / Math.log(r1 / r0)));
+  }
+  return 100;
+}
+const riseOf = ([week, month]: [number, number]) => Math.max(scoreForRatio(1 + week / 100), scoreForRatio((1 + month / 100) ** 1.2));
+/** Points for this many publishers, the newest article being this old. */
+const pressOf = (publishers: number, newest: number) => (publishers ? [45, 62, 74, 84][Math.min(publishers, 4) - 1]! + (newest <= 7 ? 5 : newest > 30 ? -10 : 0) : 0);
+/** The stronger source decides, and a second one that agrees adds a little. */
+const combined = (a: number, b: number) => Math.min(100, Math.max(a, b) + (a >= 40 && b >= 40 ? 10 : 0));
 
 function hotPlaces(now: number, rand: () => number): { today: ApiHotPlace[]; history: { id: string; day: string; score: number }[] } {
   const { between, int } = helpers(rand);
   const history: { id: string; day: string; score: number }[] = [];
-  const today = PLACES.map(([name, city, score, weekPct, monthPct, age]): ApiHotPlace => {
-    const id = slug(name);
-    // A slow start, then a climb toward today's score that is steeper the more it grew this week.
-    const days = Math.min(30, age);
-    const base = score * (weekPct && weekPct > 100 ? 0.28 : 0.55);
-    const bend = weekPct && weekPct > 100 ? 3.2 : 1.6;
-    for (let i = days - 1; i >= 1; i--) {
-      const t = 1 - i / days;
-      history.push({ id, day: new Date(now - i * DAY).toISOString().slice(0, 10), score: Math.max(4, Math.min(99, base + (score - base) * t ** bend + between(-3, 3))) });
-    }
-    const isNew = age <= 30;
+  const today = PLACES.map((p): ApiHotPlace => {
+    const id = stableId(placeIdOf(p.name));
+    const ages = p.articles?.ages ?? [];
+    const full = p.readers ? riseOf(p.readers) : 0;
+    // A rise this steep is news, and news waits until someone has found out what it is.
+    const shown = p.readers && !p.blocked && (p.why || Math.max(...p.readers) <= 150) ? full : 0;
+    const firstSeen = Math.max(...ages, p.readers ? int(12, 26) : 0);
+    /** The score `ago` days back: only the articles that were out by then, and readers on their way up. */
+    const at = (ago: number) => {
+      const out = ages.filter((a) => a >= ago);
+      const rise = Math.round(shown * (1 - 0.7 * (ago / (firstSeen + 1)) ** 0.8) + (ago ? between(-2.5, 2.5) : 0));
+      return combined(rise >= 40 ? rise : 0, pressOf(out.length, Math.min(...out) - ago));
+    };
+    for (let ago = Math.min(firstSeen, 29); ago >= 1; ago--) history.push({ id, day: new Date(now - ago * DAY).toISOString().slice(0, 10), score: at(ago) });
+    const score = at(0);
+    const [week, month] = p.readers ?? [0, 0];
+    const [grew, during] = week >= month ? [week, 'week'] : [month, 'month'];
+    const readersText = `Readers up ${grew}% this ${during}`;
+    const press = PRESS[slug(p.name).length % PRESS.length]!;
+    const evidence = [
+      ...(ages.length ? [{ points: pressOf(ages.length, ages[0]!), reason: p.articles!.about, sourceName: press, sourceUrl: `https://${press}/${slug(p.city)}/${slug(p.name)}`, signal: { source: 'articles', label: 'In the press', value: `${ages.length} publisher${ages.length === 1 ? '' : 's'} in 45 days` } }] : []),
+      ...(shown >= 40 ? [{ points: shown, reason: p.why ?? `Looked up ${grew}% more than usual this ${during}`, sourceName: 'Wikipedia', sourceUrl: `https://encyclopedia.example/${slug(p.name)}`, signal: { source: 'wikipedia', label: 'Wikipedia', value: readersText } }] : []),
+    ].sort((a, b) => b.points - a.points);
     return {
-      id, placeId: `ChIJ-demo-${id}`.slice(0, 40), name, city, score,
-      level: score >= 80 ? 'on_fire' : score >= 60 ? 'hot' : 'warming_up',
-      trend: { weekPct, monthPct },
-      reasons: [
-        ...(isNew ? [`New: first noticed ${age} days ago`] : []),
-        ...(weekPct && weekPct > 90 ? ['Up a lot this week'] : weekPct && weekPct > 30 ? ['Up this week'] : ['Climbing slowly']),
-        ...(EVENTS.some(([place]) => place === name) ? ['Has regular events'] : []),
-      ],
-      signals: [
-        { source: 'world_guide', label: 'Guide opens', value: `${int(20, 60) + Math.round(score / 2)} this week` },
-        ...(weekPct !== null ? [{ source: 'wikipedia', label: 'Wikipedia page views', value: `+${Math.round(weekPct * between(0.6, 1.1))}% in a week` }] : []),
-        ...(isNew ? [{ source: 'new_places', label: 'New places lists', value: `on ${int(2, 6)} of them` }] : [{ source: 'mentions', label: 'Mentions on the web', value: `${int(4, 40)} this month` }]),
-      ],
-      computedAt: new Date(now - 3 * 3600_000).toISOString(),
-      firstSeenAt: new Date(now - age * DAY).toISOString(),
+      id, placeId: placeIdOf(p.name), name: p.name, city: p.city, category: p.category, score,
+      level: HEAT.find((h) => score >= h.from)?.level ?? 'none',
+      trend: { weekPct: p.readers?.[0] ?? null, monthPct: p.readers?.[1] ?? null },
+      reasons: [...new Set(evidence.map((e) => e.reason))], signals: evidence.map((e) => e.signal),
+      sourceName: evidence[0]?.sourceName ?? '', sourceUrl: evidence[0]?.sourceUrl ?? null,
+      computedAt: new Date(now - 3 * 3600_000).toISOString(), firstSeenAt: new Date(now - firstSeen * DAY).toISOString(),
+      expiresAt: new Date(now + 28 * DAY).toISOString(), // longer than the real ones, so a demo doesn't thin out
     };
   });
   return { today, history };
@@ -126,46 +177,87 @@ function hotPlaces(now: number, rand: () => number): { today: ApiHotPlace[]; his
 
 function events(now: number, rand: () => number): ApiLocalEvent[] {
   const { int } = helpers(rand);
-  return EVENTS.map(([placeName, city, title, category, on, startTime, endTime, confidence], i) => {
-    const timeZone = CITIES[city]!;
-    const at = { startTime, endTime };
+  return EVENTS.map(([placeName, title, category, on, startTime, endTime, found]) => {
+    const city = cityOf(placeName);
+    const timeZone = CITIES[city];
+    const once = 'inDays' in on ? dayIn(timeZone, new Date(now + on.inDays * DAY)) : null;
+    const host = found === 'listing' ? `whatson-${slug(city)}.example` : `${slug(placeName)}.example`;
     return {
-      id: `${slug(placeName)}-${slug(title)}-${'weekday' in on ? on.weekday : 'once'}`,
-      placeId: `ChIJ-demo-${slug(placeName)}`.slice(0, 40), placeName, city, title, category,
-      recurrence: 'weekday' in on ? { kind: 'weekly', weekday: on.weekday, ...at } : { kind: 'once', date: dayIn(timeZone, new Date(now + on.inDays * DAY)), ...at },
-      timeZone, source: i % 4 === 3 ? 'events_calendar' : 'venue_website', sourceUrl: `${site(placeName)}events`, confidence,
-      lastVerifiedAt: new Date(now - int(1, 12) * DAY).toISOString(), expiresAt: new Date(now + int(14, 40) * DAY).toISOString(),
+      id: stableId(placeIdOf(placeName), category, once ?? String((on as { weekday: number }).weekday)), placeId: placeIdOf(placeName), placeName, city, title, category,
+      recurrence: once ? { kind: 'once', date: once, startTime, endTime } : { kind: 'weekly', weekday: (on as { weekday: number }).weekday, startTime, endTime },
+      timeZone, source: 'web', sourceName: host, sourceUrl: `https://${host}/${found === 'listing' ? slug(placeName) : 'events'}`, confidence: SURE[found],
+      lastVerifiedAt: new Date(now - int(1, 6) * DAY - int(0, 20) * 3600_000).toISOString(),
+      expiresAt: new Date(once ? Date.parse(once) + 2 * DAY : now + 28 * DAY).toISOString(),
       hidden: title === 'Glaze night', // one an editor already took out of the app
     };
   });
 }
 
-/** One run a day of each job, with the Claude calls the event job paid for. */
+/**
+ * What the background look-ups did in the last 30 days, for six cities: sights every day, articles
+ * every third day, events every week, and a venue now and then when someone opens its page. Claude's
+ * tokens, its web searches and Google's name matching are in the usage rows, under the uid "system".
+ */
 function jobs(now: number, rand: () => number) {
-  const { between, int } = helpers(rand);
+  const { between, int, pick } = helpers(rand);
   const runs: ApiJobRun[] = [];
-  const usage: Parameters<typeof insertUsage>[1] = [];
-  for (let d = FAST_DAYS + 12; d >= 0; d--) {
-    const at = (hour: number) => new Date(Date.UTC(new Date(now - d * DAY).getUTCFullYear(), new Date(now - d * DAY).getUTCMonth(), new Date(now - d * DAY).getUTCDate(), hour, int(0, 4), int(0, 59)));
-    const day = new Date(now - d * DAY).toISOString().slice(0, 10);
-    const scored = at(4);
-    if (scored.getTime() <= now) runs.push({ id: `hot_scores-${day}`, job: 'hot_scores', occurredAt: scored.toISOString(), durationMs: between(18_000, 42_000), ok: true, itemsRead: int(380, 460), itemsWritten: PLACES.length, costUsd: 0, error: null });
-    const found = at(5);
-    if (found.getTime() > now) continue;
-    const failed = d === 6;
-    const id = `event_discovery-${day}`;
-    let cost = 0;
-    for (let i = 0; i < (failed ? 2 : int(5, 8)); i++) {
-      const inputTokens = int(14_000, 36_000);
-      const outputTokens = int(700, 1900);
-      const costUsd = Math.round(price.sonnet(inputTokens, 0, outputTokens) * 1e6) / 1e6;
-      cost += costUsd;
-      usage.push({ id: `${id}-${i}`, uid: 'system', occurredAt: new Date(found.getTime() + i * 9000).toISOString(), provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'event_discovery', inputTokens, outputTokens, costUsd, priceVersion: PRICE_VERSION, requestId: id });
+  const usage: UsageRow[] = [];
+
+  /** One question to Claude that needs the web. Returns what it cost. */
+  function search(at: number, operation: string, requestId: string, searches: number, pages: number): number {
+    const inputTokens = 9_000 + searches * int(5_000, 9_000) + pages * int(2_500, 5_000);
+    const cachedInputTokens = Math.round(inputTokens * between(0.45, 0.65));
+    const outputTokens = int(1_800, 4_200);
+    const row = { uid: 'system', at: new Date(at), provider: 'anthropic', operation, requestId };
+    const [tokens, looks] = [price.sonnet(inputTokens, cachedInputTokens, outputTokens), price.webSearch(searches)];
+    usage.push({ ...row, model: 'claude-sonnet-5-6', inputTokens, cachedInputTokens, outputTokens, cost: tokens }, { ...row, model: 'web-search', requests: searches, cost: looks });
+    return Math.round((tokens + looks) * 1e6) / 1e6;
+  }
+  function match(at: number, requestId: string, names: number) {
+    for (let i = 0; i < names; i++) usage.push({ uid: 'system', at: new Date(at + i * 90), provider: 'google', model: 'places-text-search-pro', operation: 'place_match', requests: 1, cost: price.textSearch(1), requestId });
+  }
+
+  Object.keys(CITIES).forEach((city, c) => {
+    const places = PLACES.filter((p) => p.city === city).length;
+    const nights = EVENTS.filter(([p]) => cityOf(p) === city).length;
+    for (let d = 29; d >= 0; d--) {
+      const start = new Date(now - d * DAY).setUTCHours([15, 17, 16, 9, 10, 1][c]!, int(0, 59), int(0, 59), 0);
+      if (start > now) continue;
+      const requestId = randomUUID();
+      const run = (job: string, after: number, durationMs: number, r: Partial<ApiJobRun>) =>
+        runs.push({ id: randomUUID(), job, occurredAt: new Date(start + after).toISOString(), durationMs: Math.round(durationMs), ok: !r.error, itemsRead: 0, itemsWritten: 0, costUsd: 0, error: null, ...r });
+
+      run('area', 0, between(900, 2600), { itemsRead: int(180, 420) });
+      if (city === 'Tokyo' && d === 17) {
+        run('sights', 3_000, 30_200, { error: 'Wikipedia didn’t answer in time' });
+        continue;
+      }
+      // Counting readers is free. Claude is only asked when a rise needs explaining.
+      const explain = rand() < 0.4;
+      if (explain) match(start + 6_000, requestId, int(1, 3));
+      run('sights', 3_000, explain ? between(34_000, 71_000) : between(4_200, 9_800), {
+        itemsRead: int(186, 200), itemsWritten: int(1, places), costUsd: explain ? search(start + 9_000, 'trend_discovery', requestId, int(2, 4), int(1, 3)) : 0,
+      });
+      if ((d + c) % 3 === 0) {
+        if (city === 'London' && d >= 9 && d < 12) run('articles', 80_000, 240, { error: "today's budget for searches is used up" });
+        else {
+          const found = int(3, 7);
+          match(start + 170_000, requestId, found);
+          run('articles', 80_000, between(62_000, 118_000), { itemsRead: found, itemsWritten: places, costUsd: search(start + 90_000, 'trend_discovery', requestId, int(9, 14), int(5, 9)) });
+        }
+      }
+      if ((d + c) % 7 === 0) {
+        const found = nights + int(0, 4);
+        match(start + 150_000, requestId, Math.min(15, Math.ceil(found * 0.7)));
+        run('events', 3_100, between(84_000, 158_000), { itemsRead: found, itemsWritten: Math.min(found, nights), costUsd: search(start + 8_000, 'event_discovery', requestId, int(11, 16), int(7, 12)) });
+      }
     }
-    runs.push({
-      id, job: 'event_discovery', occurredAt: found.toISOString(), durationMs: failed ? 121_400 : between(48_000, 96_000), ok: !failed,
-      itemsRead: failed ? 9 : int(40, 72), itemsWritten: failed ? 0 : int(6, 19), costUsd: cost, error: failed ? 'Timed out reading 4 of 6 cities. Yesterday’s events were kept.' : null,
-    });
+  });
+  // Someone opened a bar's page before its area had been looked at.
+  for (let i = 0; i < 32; i++) {
+    const at = now - int(1, 28 * 24) * 3600_000 - int(0, 3599) * 1000;
+    const found = pick([0, 0, 1, 2, 3]);
+    runs.push({ id: randomUUID(), job: 'venue_events', occurredAt: new Date(at).toISOString(), durationMs: Math.round(between(11_000, 38_000)), ok: true, itemsRead: found, itemsWritten: found, costUsd: search(at + 400, 'event_discovery', randomUUID(), int(1, 3), int(1, 3)), error: null });
   }
   return { runs, usage };
 }
@@ -199,13 +291,13 @@ function alertStats(now: number, rand: () => number): ApiAlertDay[] {
   });
 }
 
-/** Median wait per action, in ms: [before, now], and how far the slow end reaches. */
+/** Median wait per action, in ms: [before, now]. A saved guide is fetched before the tap now. */
 const WAITS: { action: string; cache: string | null; ms: [number, number] }[] = [
   { action: 'launch_to_pins', cache: null, ms: [2450, 420] },
-  { action: 'tap_to_first_words', cache: 'hit', ms: [980, 74] },
-  { action: 'tap_to_first_words', cache: 'miss', ms: [2380, 1290] },
-  { action: 'tap_to_guide', cache: 'hit', ms: [1040, 81] },
-  { action: 'tap_to_guide', cache: 'miss', ms: [16_800, 11_900] },
+  { action: 'tap_to_first_words', cache: 'hit', ms: [1240, 74] },
+  { action: 'tap_to_first_words', cache: 'miss', ms: [2380, 1490] },
+  { action: 'tap_to_photos', cache: 'miss', ms: [16_900, 1050] },
+  { action: 'tap_to_guide', cache: 'miss', ms: [16_800, 5900] },
   { action: 'listen_to_sound', cache: null, ms: [1650, 190] },
 ];
 
@@ -221,7 +313,7 @@ function timings(now: number, rand: () => number): ApiTiming[] {
         const slow = Math.exp((between(-1, 1) + between(-1, 1)) * 0.28) * (cellular ? 1.12 : 0.96); // most near the middle, a few slow ones
         rows.push({
           id: `demo-timing-${d}-${w.action}-${w.cache ?? 'any'}-${i}`, occurredAt: new Date(at).toISOString(), action: w.action,
-          durationMs: Math.round(w.ms[fast ? 1 : 0] * slow), release: fast ? FAST_RELEASE : null, cache: w.cache, network: pick([cellular ? 'cellular' : 'wifi']),
+          durationMs: Math.round(w.ms[fast ? 1 : 0] * slow), release: fast ? FAST_RELEASE : '2.0.0', cache: w.cache, network: pick([cellular ? 'cellular' : 'wifi']),
         });
       }
     }
@@ -237,19 +329,30 @@ const consoleTimings = (rand: () => number): PageTiming[] => {
   );
 };
 
-export async function seedDiscover(db: Pool | PoolClient, { now = Date.now(), seed = 20261224 } = {}) {
+export async function seedDiscover(db: Pool, { now = Date.now(), seed = 20261224 } = {}) {
   const rand = rng(seed);
   const hot = hotPlaces(now, rand);
-  await upsertHotPlaces(db, hot.today);
-  await db.query('insert into hot_place_days (id, day, score) select * from unnest($1::text[], $2::date[], $3::float8[]) on conflict do nothing', [
-    hot.history.map((h) => h.id), hot.history.map((h) => h.day), hot.history.map((h) => h.score),
-  ]);
-  const localEvents = await upsertLocalEvents(db, events(now, rand));
+  const nights = events(now, rand);
   const { runs, usage } = jobs(now, rand);
-  await insertUsage(db, usage);
-  await insertJobRuns(db, runs);
-  await upsertAlertDays(db, alertStats(now, rand));
-  await insertTimings(db, timings(now, rand));
+  const client = await db.connect();
+  try {
+    await client.query('begin'); // many small inserts: one commit instead of a thousand
+    await upsertHotPlaces(client, hot.today);
+    await client.query('insert into hot_place_days (id, day, score) select * from unnest($1::text[], $2::date[], $3::float8[]) on conflict do nothing', [
+      hot.history.map((h) => h.id), hot.history.map((h) => h.day), hot.history.map((h) => h.score),
+    ]);
+    await upsertLocalEvents(client, nights);
+    await insertUsageRows(client, usage);
+    await insertJobRuns(client, runs);
+    await upsertAlertDays(client, alertStats(now, rand));
+    await insertTimings(client, timings(now, rand));
+    await client.query('commit');
+  } catch (err) {
+    await client.query('rollback');
+    throw err;
+  } finally {
+    client.release();
+  }
   await insertPageTimings(consoleTimings(rand));
-  return { places: hot.today.length, events: localEvents, jobs: runs.length };
+  return { places: hot.today.length, events: nights.length, jobs: runs.length, hidden: nights.find((e) => e.hidden)! };
 }

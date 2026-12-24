@@ -55,9 +55,9 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
 
   return (
     <>
-      {chips.length > 1 ? <div style={{ marginBottom: 20 }}><Chips label="Filter events" options={chips} value={pick} onPick={setPick} /></div> : null}
+      {chips.length > 1 ? <div className="filters"><Chips label="Filter events" options={chips} value={pick} onPick={setPick} /></div> : null}
       {days.map((d) => ({ ...d, rows: d.rows.filter(wanted) })).filter((d) => d.rows.length).map((d) => (
-        <section key={d.key}>
+        <section key={d.key} className="group">
           <h2 className="day-head">{d.title} <span>{d.note}</span></h2>
           <div className="list">
             {d.rows.map((r) => (
@@ -72,7 +72,7 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
                   {r.category ? <span className="badge">{r.category}</span> : null}
                   {r.hidden ? <span className="badge warn"><IconEyeSlash /> Hidden</span> : <span className={`badge ${r.sure.tone}`} title={r.checked ? `Last checked ${r.checked}` : undefined}>{r.sure.label}</span>}
                   {r.source?.href ? (
-                    <a className="btn small" href={r.source.href} target="_blank" rel="noreferrer noopener" aria-label={`Where this was found: ${r.source.label}`}><IconExternal /> Source</a>
+                    <a className="btn plain small" href={r.source.href} target="_blank" rel="noreferrer noopener" aria-label={`Where this was found: ${r.source.label}`} title={r.source.label}><IconExternal /><span className="btn-text">Source</span></a>
                   ) : null}
                   {canHide ? <EventVisibility id={r.id} title={r.title} hidden={r.hidden} /> : null}
                 </div>

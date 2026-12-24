@@ -1,7 +1,7 @@
 'use client';
 import { num, usd } from '@/lib/format';
 import { ChartFrame, Tooltip } from './ChartFrame';
-import { axis, dayLabel, useDay, useWidth } from './chart';
+import { axis, dayLabel, useDay, useSize } from './chart';
 
 export interface Series {
   key: string;
@@ -10,7 +10,6 @@ export interface Series {
 }
 export type StackedDay = { day: string } & Record<string, number | string>;
 
-const H = 240;
 const PAD = { top: 10, right: 8, bottom: 26, left: 44 };
 const GAP = 2; // of the surface, between the parts of a bar
 
@@ -28,7 +27,7 @@ function bar(x: number, y: number, w: number, h: number, rounded: boolean) {
 
 /** One bar per day, stacked by series, in the order given. Colors follow the series, never its size. */
 export function StackedChart({ data, series, unit, title }: { data: StackedDay[]; series: readonly Series[]; unit: keyof typeof UNIT; title: string }) {
-  const [box, W] = useWidth(760);
+  const [box, W, H] = useSize(690, 320);
   const f = UNIT[unit];
   const at = (d: StackedDay, key: string) => Number(d[key] ?? 0);
   const total = (d: StackedDay) => series.reduce((a, s) => a + at(d, s.key), 0);

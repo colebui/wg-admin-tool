@@ -112,7 +112,8 @@ export default async function SettingsPage() {
               : 'Showing made-up demo data. Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to pull the real thing.'}
           >
             <Row label="adminApi"><Ok ok={wg.configured} yes="Connected" /></Row>
-            {STREAM_NAMES.map((stream) => {
+            {/* Without a backend and without a sync ever, ten lines of "never synced" would say nothing. */}
+            {(wg.configured || sync.some((s) => s.last_ok_at) ? STREAM_NAMES : []).map((stream) => {
               const s = sync.find((x) => x.stream === stream);
               return (
                 <Row key={stream} label={STREAMS[stream].label}>

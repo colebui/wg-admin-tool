@@ -19,18 +19,25 @@ export function axis(peak: number, fallback = 1, whole = false) {
 export const dayLabel = (day: string, long = false) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(long ? { weekday: 'short' } : {}), timeZone: 'UTC' });
 
-/** Draws at the container's real width, so labels stay 11px on a phone instead of shrinking with the picture. */
-export function useWidth(initial: number) {
+/**
+ * Draws at the container's real size, so labels stay 11px on a phone instead of shrinking with the picture.
+ * The arguments are what the server draws at, before anything can be measured.
+ */
+export function useSize(width: number, height: number) {
   const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(initial);
+  const [size, setSize] = useState({ width, height });
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry!.contentRect.width))));
+    const ro = new ResizeObserver(([entry]) => {
+      const width = Math.max(280, Math.round(entry!.contentRect.width));
+      const height = Math.max(180, Math.round(entry!.contentRect.height));
+      setSize((s) => (s.width === width && s.height === height ? s : { width, height }));
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  return [box, width] as const;
+  return [box, size.width, size.height] as const;
 }
 
 /** The day being read, from the pointer (by position, so nobody has to hit a thin mark) or the arrow keys. */

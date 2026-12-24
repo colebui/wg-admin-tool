@@ -49,10 +49,10 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
               <ViewTransition name={`avatar-${u.uid}`}><PersonAvatar user={u} session={session} /></ViewTransition>
               <div className="list-main">
                 <strong><PersonName user={u} session={session} /></strong>
-                <span className="footnote"><PersonContact user={u} session={session} /> · {num(u.guides)} guides · active {ago(u.last_at)}</span>
+                <span className="footnote"><PersonContact user={u} session={session} /> · {num(u.guides)} guides · {u.last_at ? `active ${ago(u.last_at)}` : 'not active yet'}</span>
               </div>
-              {overBudget ? <span className="badge bad">Over budget</span> : null}
-              {u.plan === 'subscriber' ? <span className="badge sub">Plus</span> : null}
+              {overBudget ? <span className="row-badges"><span className="badge bad">Over budget</span></span> : null}
+              {u.plan === 'subscriber' ? <span className="badge sub hide-phone">Plus</span> : null}
               <span className="list-value num amount">{usd(u.cost)}</span>
               <IconChevron className="chev" />
             </Link>

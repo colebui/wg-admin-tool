@@ -103,14 +103,14 @@ export function EventVisibility({ id, title, hidden }: { id: string; title: stri
       <form action={action}>
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="hidden" value="false" />
-        <SubmitButton className="btn small"><IconEye /> Bring back</SubmitButton>
+        <SubmitButton className="btn plain small" label={`Bring back ${title}`}><IconEye /><span className="btn-text">Bring back</span></SubmitButton>
         {state.error ? <Status state={state} /> : null}
       </form>
     );
   }
   return (
     <>
-      <button type="button" className="btn small" onClick={() => setOpen(true)} aria-label={`Hide ${title}`}><IconEyeSlash /> Hide</button>
+      <button type="button" className="btn plain small" onClick={() => setOpen(true)} aria-label={`Hide ${title}`}><IconEyeSlash /><span className="btn-text">Hide</span></button>
       <Sheet open={open} onClose={() => setOpen(false)} label="Hide event">
         <h2 className="title-3">Hide “{title}”?</h2>
         <p className="subhead">It disappears from the app for everyone, and stays away when the job that looks for events finds it again. You can bring it back here.</p>

@@ -7,10 +7,11 @@ import { pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
 import { setSetting } from '../src/lib/settings';
 import { createToken } from '../src/lib/tokens';
+import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { randomUUID } from 'node:crypto';
 import { seedDiscover } from './discover-gen';
-import { generateUsage, helpers, insertUsageCols, rng } from './usage-gen';
-import { seedDemoTraces } from './trace-gen';
+import { generateUsage, helpers, insertUsageRows, rng } from './usage-gen';
+import { FAST_DAYS, seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
 const { between, int, pick } = helpers(rand);
@@ -96,9 +97,8 @@ export async function seedDemo({ log = console.log } = {}) {
   }
 
   // ---------- 90 days of usage ----------
-  const cols = generateUsage(users, rand, { now });
-  await insertUsageCols(db, cols);
-  log(`seeded ${cols.id.length} usage events for ${users.length} app users`);
+  const usage = await insertUsageRows(db, generateUsage(users, rand, { now }));
+  log(`seeded ${usage} usage events for ${users.length} app users`);
 
   // ---------- World Guide's own audit trail ----------
   const deleted = users.find((u) => u.plan === 'free' && u.weight < 0.2)!;
@@ -133,6 +133,26 @@ export async function seedDemo({ log = console.log } = {}) {
   await setSetting('elevenlabs_credits', { monthly: 2_000_000, resetDay: 9 }, db);
   log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
 
+  // What the backend writes down once the limits exist: an event an editor hid, and every day that came close to a limit.
+  const jordan = 'jordan.patel@contoso-travel.example';
+  const appLog = (id: string, at: Date, action: string, actor: [type: string, id: string, email: string | null], source: string, details: object) =>
+    db.query('insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, source, details) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, at, action, ...actor, source, details]);
+  await appLog(randomUUID(), new Date(now - 4 * 86_400_000), 'event.hide', ['admin', adminIds.editor!, jordan], 'admin_api', { eventId: discover.hidden.id, placeId: discover.hidden.placeId, title: discover.hidden.title, reason: 'The bar says it has stopped' });
+  const limit = DEMO_LIMITS.ai.day;
+  const close = await db.query<{ day: string; percent: number; at: Date }>(
+    `select day, percent, min(at) as at from (
+       select to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD') as day, occurred_at as at,
+              sum(cost_usd) over (partition by (occurred_at at time zone 'UTC')::date order by occurred_at, id) as spent
+         from usage_events where provider <> 'google' and occurred_at >= date_trunc('day', now(), 'UTC') - make_interval(days => $1 - 1)
+     ) x cross join unnest($3::int[]) as percent
+     where spent >= $2 * percent / 100.0 group by day, percent`,
+    [FAST_DAYS, limit, [NEARLY * 100, 100]],
+  );
+  for (const { day, percent, at } of close.rows) {
+    const action = percent < 100 ? 'budget.warning' : 'budget.reached';
+    await appLog(`budget-ai-day-${day}-${percent}`, at, action, ['system', 'backend', null], 'backend', { purse: 'ai', period: 'day', percent, spentUsd: (limit * percent) / 100, limitUsd: limit });
+  }
+
   // ---------- Console audit history (chronological, so the hash chain is valid) ----------
   const admin = (key: string, name: string) => ({ actorType: 'admin' as const, actorId: adminIds[key]!, actorName: name });
   const history: { ago: number; entry: Parameters<typeof recordAudit>[0] }[] = [
@@ -151,6 +171,7 @@ export async function seedDemo({ log = console.log } = {}) {
     { ago: 21 * 24, entry: { ...admin('viewer', 'Sam Rivera'), action: 'access.denied', outcome: 'denied', targetType: 'permission', targetId: 'audit:read', details: { where: '/audit', role: 'viewer' } } },
     { ago: 14 * 24, entry: { actorType: 'scim', actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.user.deactivate', targetType: 'admin', targetId: adminIds.a4!, targetName: 'Taylor Brooks', details: { method: 'PATCH', changed: ['active'] } } },
     { ago: 9 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.trial.reset', targetType: 'app_user', targetId: users[3]!.uid, details: { reason: 'Support ticket' } } },
+    { ago: 4 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'event.hide', targetType: 'event', targetId: discover.hidden.id, targetName: `${discover.hidden.title}, ${discover.hidden.placeName}`, details: { reason: 'The bar says it has stopped' } } },
     { ago: 3 * 24, entry: { ...admin('owner', 'Avery Chen'), action: 'privacy.disable', details: {} } },
     { ago: 3 * 24 - 0.2, entry: { ...admin('owner', 'Avery Chen'), action: 'privacy.enable', details: {} } },
     { ago: 1, entry: { ...admin('editor', 'Jordan Patel'), action: 'audit.export', details: { rows: 42, format: 'csv' } } },

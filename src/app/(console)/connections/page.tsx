@@ -17,13 +17,9 @@ const PRICE = { paid: 'Paid', free: 'Free', 'free tier': 'Free tier' } as const;
 const i = (n: number) => ({ '--i': n }) as CSSProperties;
 
 function Status({ h }: { h: Health }) {
-  const facts = [
-    h.calls ? `${num(h.calls)} calls` : null,
-    h.p50 !== null ? `typically ${duration(h.p50)}` : null,
-    h.cost ? usd(h.cost) : null,
-    h.note ?? null,
-    h.lastAt && !h.note ? `last ${ago(h.lastAt)}` : null,
-  ].filter(Boolean).join(' · ');
+  const line = (...facts: (string | null | undefined | false)[]) => facts.filter(Boolean).join(' · ');
+  const totals = line(h.calls > 0 && `${num(h.calls)} calls`, h.p50 !== null && `typically ${duration(h.p50)}`, h.cost !== null && h.cost > 0 && usd(h.cost));
+  const recent = line(h.note ?? (h.lastAt && `last used ${ago(h.lastAt)}`), h.recentErrors > 0 && `${num(h.recentErrors)} failed this week`);
   if (h.state === 'failing') {
     return (
       <div className="conn-health">
@@ -36,14 +32,15 @@ function Status({ h }: { h: Health }) {
   return (
     <div className="conn-health">
       <div className="row"><i className={`status-dot${dot}`} aria-hidden />{word}</div>
-      {facts ? <p className="caption num">{facts}{h.recentErrors ? ` · ${num(h.recentErrors)} failed this week` : ''}</p> : null}
+      {totals ? <p className="caption num">{totals}</p> : null}
+      {recent ? <p className="caption num">{recent}</p> : null}
     </div>
   );
 }
 
 function Group({ title, about, rows, icon, n }: { title: string; about: string; rows: ConnectionRow[]; icon: ReactNode; n: number }) {
   return (
-    <section className="enter" style={{ marginTop: n === 1 ? 24 : 28, ...i(n + 1) }}>
+    <section className="group enter" style={i(n + 1)}>
       <h2 className="day-head">{title} <span>{about}</span></h2>
       <div className="list">
         {rows.map((c) => (
@@ -88,8 +85,10 @@ export default async function ConnectionsPage() {
         <div className="card stat enter" style={i(2)}><span className="stat-label">Cost, 30 days</span><span className="stat-value">{usd(cost)}</span><FastLink href="/" className="caption accent">See it per day</FastLink></div>
       </section>
 
-      {found.length ? <Group title="Found" about="Called by the backend, but nobody has described it here yet." rows={found} icon={<IconPlug />} n={1} /> : null}
-      {groups.map((g, n) => <Group key={g.title} title={g.title} about={g.about} rows={g.items} icon={ICON[g.title] ?? <IconPlug />} n={n + 1} />)}
+      <div style={{ marginTop: 28 }}>
+        {found.length ? <Group title="Found" about="Called by the backend, but nobody has described it here yet." rows={found} icon={<IconPlug />} n={1} /> : null}
+        {groups.map((g, n) => <Group key={g.title} title={g.title} about={g.about} rows={g.items} icon={ICON[g.title] ?? <IconPlug />} n={n + 1} />)}
+      </div>
 
       <p className="list-footer" style={{ marginTop: 16 }}>
         Health covers the last 30 days and comes from the traces, paid calls and sync state in this database. A service turns red when more than one in ten of a week’s calls fail. What only the phone calls can’t be seen from here.

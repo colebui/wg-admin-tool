@@ -4,20 +4,24 @@
 
 -- ---------- Discover ----------
 
--- Trending places right now (adminApi GET /hot). Each sync replaces the whole list.
+-- Places gaining attention (adminApi GET /hot). Each sync replaces the whole list.
 create table hot_places (
   id             text primary key,
-  place_id       text,                      -- Google place id, when the backend matched one
+  place_id       text,                      -- Google place id
   name           text not null,
   city           text,
+  category       text,                      -- food, nightlife, museums, ... as in the app
   score          double precision not null, -- 0 to 100
-  level          text,                      -- warming_up, hot, on_fire. Open: a new one is shown as it is
-  week_pct       double precision,          -- change against the week before
+  level          text,                      -- warming_up, hot, on_fire, or none: known, but off the meter
+  week_pct       double precision,          -- change in readers against the weeks before
   month_pct      double precision,
   reasons        text[] not null default '{}',
   signals        jsonb not null default '[]', -- [{ source, label, value }]
+  source_name    text,
+  source_url     text,                      -- http(s) only, checked when stored
   first_seen_at  timestamptz,
   computed_at    timestamptz not null,
+  expires_at     timestamptz,               -- the app stops showing it here
   synced_at      timestamptz not null default now()
 );
 create index hot_places_score_idx on hot_places (score desc);
@@ -42,6 +46,7 @@ create table local_events (
   recurrence        jsonb not null,         -- { kind: weekly, weekday, startTime, endTime } or { kind: once, date, ... }
   time_zone         text,
   source            text,
+  source_name       text,
   source_url        text,                   -- http(s) only, checked when stored
   confidence        double precision,       -- 0 to 1
   last_verified_at  timestamptz,
@@ -65,10 +70,10 @@ create table alert_days (
   synced_at   timestamptz not null default now()
 );
 
--- Runs of the backend's scheduled jobs (adminApi GET /jobs).
+-- Runs of the backend's background searches and counts (adminApi GET /jobs).
 create table job_runs (
-  id             text primary key,          -- also the request_id of the paid calls it made
-  job            text not null,
+  id             text primary key,
+  job            text not null,             -- area, sights, articles, events, venue_events
   occurred_at    timestamptz not null,
   duration_ms    double precision not null default 0,
   ok             boolean not null,
@@ -96,13 +101,13 @@ create table app_timings (
 create index app_timings_action_time_idx on app_timings (action, occurred_at);
 
 -- When a reader got each part of a guide, in ms from the start of the request, and which backend
--- release served it. A trace's total can include work after the reader already has everything, so
+-- release served it. A trace's total can include work after the reader already has the text, so
 -- releases are compared on these.
 alter table traces add column service_release text;
 alter table traces add column first_words_ms double precision;
 alter table traces add column photos_ms double precision;
-alter table traces add column first_audio_ms double precision;
-alter table traces add column complete_ms double precision;
+alter table traces add column first_audio_ms double precision;  -- narration can start
+alter table traces add column complete_ms double precision;     -- all the text
 
 -- Traces stored before this migration: work the same numbers out from their spans, by the same rules
 -- as milestonesOf() in src/lib/worldguide.ts.
@@ -112,17 +117,15 @@ with marks as (
            where s.trace_id = t.trace_id and s.depth = 0 and e->>'name' = 'wg.first_byte') as first_byte,
          (select min((e->>'offsetMs')::float8) from trace_spans s, jsonb_array_elements(s.events) e
            where s.trace_id = t.trace_id and s.step = 'llm' and e->>'name' = 'gen_ai.first_chunk') as first_chunk,
-         (select max(s.start_offset_ms + s.duration_ms) from trace_spans s
-           where s.trace_id = t.trace_id and s.step = 'photos' and s.depth = 1 and s.status <> 'error') as photos,
-         (select max(s.start_offset_ms + s.duration_ms) from trace_spans s
-           where s.trace_id = t.trace_id and s.step = 'tts' and s.depth = 1 and s.status <> 'error') as audio
+         exists (select 1 from trace_spans s where s.trace_id = t.trace_id and s.step = 'photos' and s.depth = 1 and s.status <> 'error') as photos,
+         exists (select 1 from trace_spans s where s.trace_id = t.trace_id and s.step = 'tts' and s.depth = 1 and s.status <> 'error') as audio
     from traces t where t.status = 'ok' and t.cache is not null
 )
 update traces t set
   first_words_ms = coalesce(case when m.cache = 'miss' and m.streamed then m.first_chunk end, m.first_byte, m.duration_ms),
   complete_ms    = case when m.cache = 'hit' then coalesce(m.first_byte, m.duration_ms) else m.duration_ms end,
-  photos_ms      = case when m.cache = 'miss' then m.photos end,
-  first_audio_ms = case when m.cache = 'miss' then m.audio end
+  photos_ms      = case when m.cache = 'miss' and m.photos then m.duration_ms end,
+  first_audio_ms = case when m.cache = 'miss' and m.audio then m.duration_ms end
 from marks m where m.trace_id = t.trace_id;
 
 -- Console: how long its own pages take for the people using it. Page pattern and time only, no admin.

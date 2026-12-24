@@ -3,7 +3,8 @@ import type { CSSProperties } from 'react';
 import { requirePagePermission } from '@/lib/session';
 import { parseRange, rangeOptions, RANGES } from '@/lib/spend';
 import {
-  perfSummary, stepStats, typicalGeneration, dailyLatency, topFailures, slowTraces, hasTraces, releaseDays, routeLabel, spanLabel, STEP_LABEL, MIN_PRIOR_SAMPLE, type Anatomy,
+  perfSummary, stepStats, routeStats, typicalGeneration, dailyLatency, topFailures, slowTraces, hasTraces, releaseDays, nobodyLabel, routeLabel, spanLabel, STEP_LABEL,
+  MIN_PRIOR_SAMPLE, type Anatomy,
 } from '@/lib/traces';
 import { appSpeed, guideSpeed, pageSpeed } from '@/lib/speed';
 import { syncStatus, NOT_DEPLOYED } from '@/lib/worldguide';
@@ -13,7 +14,7 @@ import { PageHead } from '@/components/PageHead';
 import { Delta } from '@/components/Delta';
 import { Person } from '@/components/Person';
 import { LatencyChart } from '@/components/LatencyChart';
-import { Versus, VersusLegend, verdictLine } from '@/components/Versus';
+import { Versus, VersusLegend, verdictLine, Waits } from '@/components/Versus';
 import { Waterfall } from '@/components/Waterfall';
 import { TraceStatus } from '@/components/TraceStatus';
 import { IconPulse, IconWarning } from '@/components/Icons';
@@ -59,12 +60,13 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
     );
   }
 
-  const [{ current: s, previous: prev }, guides, phone, pages, steps, daily, releases, failures, slow] = await Promise.all([
+  const [{ current: s, previous: prev }, guides, phone, pages, steps, routes, daily, releases, failures, slow] = await Promise.all([
     cached(`perf:${days}`, () => perfSummary(days)),
     cached('speed:guides', () => guideSpeed()),
     cached('speed:phone', () => appSpeed()),
     pageSpeed(), // this console's own timings don't count as a change to the data, so this one is always asked
     cached(`steps:${days}`, () => stepStats(days)),
+    cached(`routes:${days}`, () => routeStats(days)),
     cached(`latency:${days}`, () => dailyLatency(days)),
     cached('releases', releaseDays),
     cached(`failures:${days}`, () => topFailures(days)),
@@ -84,12 +86,12 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
 
       <section className="grid grid-4" aria-label="Key figures">
         <div className="card stat enter" style={i(1)}>
-          <span className="stat-label">New guide, median</span>
+          <span className="stat-label">New guide text, median</span>
           <span className="stat-value">{duration(s.p50Gen)}</span>
-          <span className="caption">{s.firstWords !== null ? `first words after ${duration(s.firstWords)}` : `${num(s.generations)} generated`}</span>
+          <span className="caption">{s.firstWords !== null ? `first words after ${duration(s.firstWords)}` : `${num(s.generations)} written`}</span>
         </div>
         <div className="card stat enter" style={i(2)}>
-          <span className="stat-label">New guide, p95</span>
+          <span className="stat-label">New guide text, p95</span>
           <span className="stat-value">{duration(s.p95Gen)}</span>
           <Delta current={s.p95Gen} previous={priorOk ? prev.p95Gen : null} />
         </div>
@@ -105,7 +107,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
         </div>
       </section>
 
-      <section className="grid grid-2 section" style={{ alignItems: 'start' }}>
+      <section className="grid grid-2 section">
         <div className="card enter" style={i(5)}>
           <div className="card-head">
             <h2 className="title-3">Before and now: the backend</h2>
@@ -123,21 +125,21 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           {phone.rows.length ? (
             <>
               <p className="subhead" style={{ marginBottom: 12 }}>Timed by the app, from the tap to the screen. Network and drawing are included.</p>
-              <VersusLegend />
-              <Versus rows={phone.rows} />
+              {phone.previous !== null ? <><VersusLegend /><Versus rows={phone.rows} /></> : <Waits rows={phone.rows} />}
             </>
           ) : <p className="footnote">The app hasn’t sent any timings yet. They start with the version that measures them.</p>}
         </div>
       </section>
 
-      <section className="grid grid-main section" style={{ alignItems: 'start' }}>
+      <section className="grid grid-main section">
         <div className="stack">
-          <div className="card enter" style={i(6)}>
+          <div className="card fill enter" style={i(6)}>
             <div className="card-head">
               <h2 className="title-3">New guides, day by day</h2>
               <span className="footnote num">{num(s.requests)} requests · {num(s.generations)} generated</span>
             </div>
             <LatencyChart data={daily} releases={releases} />
+            <p className="caption" style={{ marginTop: 10 }}>From the tap reaching the backend until all the text is there.</p>
           </div>
           <div className="card enter" style={i(6)}>
             <div className="card-head">
@@ -167,7 +169,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <div className="card enter" style={i(6)}>
             <div className="card-head">
               <h2 className="title-3">By step</h2>
-              <span className="footnote">p95, last {days} days</span>
+              <span className="footnote">of a guide, p95</span>
             </div>
             <div className="hbars">
               {steps.map((x) => (
@@ -207,6 +209,29 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
 
       <section className="card section enter" style={i(6)}>
         <div className="card-head">
+          <h2 className="title-3">Every kind of request</h2>
+          <span className="footnote">last {days} days</span>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Request</th><th className="r">Requests</th><th className="r">Median</th><th className="r">p95</th><th className="r">Failed</th></tr></thead>
+            <tbody>
+              {routes.map((r) => (
+                <tr key={r.route}>
+                  <td><strong className="strong">{routeLabel(r.route)}</strong> <span className="caption mono">{r.route}</span></td>
+                  <td className="r">{num(r.requests)}</td>
+                  <td className="r strong">{duration(r.p50)}</td>
+                  <td className="r">{duration(r.p95)}</td>
+                  <td className="r">{r.errors ? pct(r.errors / r.requests) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="card section enter" style={i(6)}>
+        <div className="card-head">
           <h2 className="title-3">{errorsOnly ? 'Recent failed requests' : 'Slowest requests'}</h2>
           <Segmented label="Requests" value={errorsOnly ? 'errors' : 'slow'} options={[
             { value: 'slow', label: 'Slowest', href: `/performance?${new URLSearchParams({ range })}` },
@@ -224,7 +249,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   <td>
                     {t.uid && t.uid !== 'deleted'
                       ? <Person user={{ ...t, uid: t.uid, is_anonymous: t.is_anonymous ?? true }} session={session} />
-                      : <span className="muted">{t.uid === 'deleted' ? 'Deleted account' : 'Not signed in'}</span>}
+                      : <span className="muted">{nobodyLabel(t)}</span>}
                   </td>
                   <td>
                     {/* Not prefetched: opening a trace is recorded in the audit log. */}

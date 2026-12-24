@@ -1,6 +1,6 @@
 'use client';
 import { ChartFrame, Tooltip } from './ChartFrame';
-import { axis, dayLabel, useDay, useWidth } from './chart';
+import { axis, dayLabel, useDay, useSize } from './chart';
 
 export interface LatencyPoint {
   day: string;
@@ -17,13 +17,12 @@ const SERIES = [
   { key: 'p50', label: 'Median', color: 'var(--muted)', dash: '4 4' },
 ] as const;
 
-const H = 220;
 const PAD = { top: 22, right: 54, bottom: 26, left: 44 };
 const secs = (ms: number | null) => (ms === null ? '—' : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`);
 
 /** Median and p95 of new guides per day, with a line where a new backend release went live. */
 export function LatencyChart({ data, releases = [] }: { data: LatencyPoint[]; releases?: { day: string; name: string }[] }) {
-  const [box, W] = useWidth(720);
+  const [box, W, H] = useSize(690, 300);
   const innerW = W - PAD.left - PAD.right;
   const innerH = H - PAD.top - PAD.bottom;
   const last = Math.max(1, data.length - 1);
@@ -45,6 +44,16 @@ export function LatencyChart({ data, releases = [] }: { data: LatencyPoint[]; re
     return d;
   };
   const read = day === null ? null : data[day]!;
+  // The names at the right end keep a line's height between them, however close the lines come.
+  const ends = SERIES.flatMap((s) => {
+    const i = data.findLastIndex((d) => d[s.key] !== null);
+    return i < 0 ? [] : [{ ...s, x: x(i) + 8, y: y(data[i]![s.key]!) + 4 }];
+  });
+  if (ends.length === 2 && ends[1]!.y - ends[0]!.y < 14) {
+    const middle = (ends[0]!.y + ends[1]!.y) / 2;
+    ends[0]!.y = middle - 7;
+    ends[1]!.y = middle + 7;
+  }
   const marks = releases.flatMap((r) => {
     const i = data.findIndex((d) => d.day === r.day);
     return i > 0 ? [{ ...r, x: x(i) }] : [];
@@ -75,10 +84,7 @@ export function LatencyChart({ data, releases = [] }: { data: LatencyPoint[]; re
             </g>
           ))}
           {SERIES.map((s) => <path key={s.key} className={`line${s.dash ? '' : ' draw'}`} d={path(s.key)} stroke={s.color} strokeDasharray={s.dash} pathLength={s.dash ? undefined : 1} />)}
-          {SERIES.map((s) => {
-            const i = data.findLastIndex((d) => d[s.key] !== null);
-            return i < 0 ? null : <text key={s.key} className="tick" x={x(i) + 8} y={y(data[i]![s.key]!) + 4}>{s.label}</text>;
-          })}
+          {ends.map((e) => <text key={e.key} className="tick" x={e.x} y={e.y}>{e.label}</text>)}
           {read ? (
             <g>
               <line className="crosshair" x1={x(day!)} x2={x(day!)} y1={PAD.top} y2={PAD.top + innerH} />

@@ -10,7 +10,7 @@
 import './env';
 import { pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
-import { generateUsage, insertUsageCols, rng, type UsageUser } from './usage-gen';
+import { generateUsage, insertUsageRows, rng, type UsageUser } from './usage-gen';
 
 export const SAMPLE_PREFIX = 'sample-';
 
@@ -38,8 +38,7 @@ export async function addSampleUsage({ days = 90, now = Date.now() } = {}) {
     joined: Math.max(0, Math.min(days - 1, Math.floor((now - u.created_at.getTime()) / 86_400_000))),
     premiumShare: u.plan === 'subscriber' ? 0.45 : 0.2,
   }));
-  const cols = generateUsage(users, rand, { now, days, idPrefix: SAMPLE_PREFIX });
-  const inserted = await insertUsageCols(db, cols);
+  const inserted = await insertUsageRows(db, generateUsage(users, rand, { now, days, idPrefix: SAMPLE_PREFIX }));
   await recordAudit({
     actorType: 'system', actorName: 'sample-usage', action: 'system.bootstrap',
     details: { note: 'Sample usage added for existing app users', users: users.length, events: inserted, days },

@@ -10,15 +10,20 @@ import { readable } from './providers';
 
 /** The goal for the December 2026 rebuild. */
 export const TARGET = 10;
-/** A median of fewer than this many requests says little, so the comparison is marked as early. */
+/**
+ * A median of fewer than this many requests says little. For the new release that means waiting for more.
+ * The old one is gone and won't get more, so a small "before" is judged anyway and said out loud.
+ */
 export const MIN_SAMPLE = 20;
 
 export const MEASURES = [
   { key: 'saved_ready', label: 'Open a saved guide', waitsFor: null },
   { key: 'new_words', label: 'New guide: first words', waitsFor: 'first_token' },
   { key: 'new_photos', label: 'New guide: photos', waitsFor: null },
-  { key: 'new_audio', label: 'New guide: narration ready', waitsFor: null },
-  { key: 'new_complete', label: 'New guide: everything', waitsFor: 'writing' },
+  { key: 'new_audio', label: 'New guide: listening can start', waitsFor: null },
+  { key: 'new_complete', label: 'New guide: all the text', waitsFor: 'writing' },
+  // The last chapter can only be spoken once it is written.
+  { key: 'new_everything', label: 'New guide: everything, narration included', waitsFor: 'writing' },
 ] as const;
 export type MeasureKey = (typeof MEASURES)[number]['key'];
 
@@ -39,6 +44,8 @@ export interface Stat {
 export interface Comparison {
   key: string;
   label: string;
+  /** Which of these waits, in a few words. */
+  detail?: string;
   before: Stat | null;
   now: Stat | null;
   /** before.p50 / now.p50. Above 1 is faster. */
@@ -56,7 +63,7 @@ export type Verdict =
 /** Judges one comparison against the 10x goal, with Claude's own time as the floor where it applies. */
 export function judge(before: Stat | null, now: Stat | null, floor: { what: 'first_token' | 'writing'; ms: number | null } | null): Verdict | null {
   if (!before || !now || !now.p50) return null;
-  if (Math.min(before.n, now.n) < MIN_SAMPLE) return { kind: 'early', n: Math.min(before.n, now.n) };
+  if (now.n < MIN_SAMPLE) return { kind: 'early', n: now.n };
   const target = before.p50 / TARGET;
   if (now.p50 <= target) return { kind: 'reached' };
   if (floor?.ms && floor.ms > target) return { kind: 'limit', target, floor: floor.ms, what: floor.what };
@@ -91,7 +98,8 @@ export async function guideSpeed(days = 90): Promise<GuideSpeed> {
            ('new_words', case when t.cache = 'miss' and t.route = '/streamPlaceContent' then t.first_words_ms end),
            ('new_photos', case when t.cache = 'miss' then t.photos_ms end),
            ('new_audio', case when t.cache = 'miss' then t.first_audio_ms end),
-           ('new_complete', case when t.cache = 'miss' then t.complete_ms end)
+           ('new_complete', case when t.cache = 'miss' then t.complete_ms end),
+           ('new_everything', case when t.cache = 'miss' then t.duration_ms end)
          ) as m (measure, ms)
         where t.status = 'ok' and m.ms is not null and t.occurred_at >= now() - make_interval(days => $1)
           and (t.service_release is null or t.service_release = $2)
@@ -138,7 +146,8 @@ export async function appSpeed(days = 90): Promise<AppSpeed> {
   if (!releases.length) return { release: null, previous: null, rows: [] };
   const newest = releases.at(-1)!.release;
   const oldest = releases.length > 1 ? releases[0]!.release : null;
-  // Saved and new guides are compared apart. Mixed, a week with more saved guides would look like faster code.
+  // Compared apart: what the phone had fetched before the tap, and what it had to ask for. Mixed, a week
+  // with more of the first would look like faster code.
   const stats = await query<Stat & { release: string; key: string; action: string; cache: string | null }>(
     `select coalesce(release, '') as release, action || coalesce(':' || cache, '') as key, action, cache, count(*)::int as n,
             percentile_cont(0.5) within group (order by duration_ms) as p50, percentile_cont(0.95) within group (order by duration_ms) as p95
@@ -152,12 +161,11 @@ export async function appSpeed(days = 90): Promise<AppSpeed> {
     const r = rel === null ? undefined : stats.find((s) => s.release === rel && s.key === key);
     return r ? { n: r.n, p50: r.p50, p95: r.p95 } : null;
   };
-  const label = (k: { action: string; cache: string | null }) =>
-    `${ACTIONS[k.action] ?? readable(k.action)}${k.cache === 'hit' ? ' (saved guide)' : k.cache === 'miss' ? ' (new guide)' : ''}`;
+  const had = (cache: string | null) => (cache === 'hit' ? 'already on the phone' : cache === 'miss' ? 'not on the phone yet' : undefined);
   return {
     release: newest || null,
     previous: oldest,
-    rows: kinds.map((k) => compare(k.key, label(k), find(oldest, k.key), find(newest, k.key), null)).filter((r) => r.before || r.now),
+    rows: kinds.map((k) => ({ ...compare(k.key, ACTIONS[k.action] ?? readable(k.action), find(oldest, k.key), find(newest, k.key), null), detail: had(k.cache) })).filter((r) => r.before || r.now),
   };
 }
 

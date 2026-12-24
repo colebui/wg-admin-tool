@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { CSSProperties, ReactNode } from 'react';
 import { requirePagePermission, auditAs } from '@/lib/session';
-import { getTrace, traceSpans, traceCost, routeLabel, spanLabel, type SpanRow } from '@/lib/traces';
+import { getTrace, traceSpans, traceCost, nobodyLabel, routeLabel, spanLabel, type SpanRow } from '@/lib/traces';
 import { duration, dateTime, num, numCompact, usd } from '@/lib/format';
 import { operationLabel } from '@/lib/providers';
 import { maskJson, maskPlacePath } from '@/lib/mask';
@@ -21,9 +21,12 @@ function caption(s: SpanRow): string | undefined {
   if (typeof a['gen_ai.usage.output_tokens'] === 'number') {
     return `${numCompact(Number(a['gen_ai.usage.input_tokens'] ?? 0))} in / ${numCompact(Number(a['gen_ai.usage.output_tokens']))} out tokens`;
   }
-  if (typeof a['wg.tts.characters'] === 'number' && s.depth === 1) return `${numCompact(Number(a['wg.tts.characters']))} chars`;
+  if (typeof a['wg.tts.characters'] === 'number' && s.depth === 1) {
+    return `${numCompact(Number(a['wg.tts.characters']))} chars${typeof a['wg.tts.credits'] === 'number' ? `, ${numCompact(a['wg.tts.credits'])} credits` : ''}`;
+  }
   if (a['wg.cache']) return String(a['wg.cache']);
   if (a['wg.rejected']) return String(a['wg.rejected']);
+  if (a['wg.app_check']) return a['wg.app_check'] === 'valid' ? 'from the app' : `app check ${String(a['wg.app_check'])}`;
   if (typeof a['http.response.status_code'] === 'number' && s.depth > 0) return String(a['http.response.status_code']);
   if (s.depth === 1 && s.step) return spanLabel(s.name, s.step);
   return undefined;
@@ -73,8 +76,8 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
 
   const [spans, cost] = await Promise.all([traceSpans(id), trace.request_id ? traceCost(trace.request_id) : Promise.resolve([])]);
   const p = session.privacy;
-  const reader = [['First words', trace.first_words_ms], ['Photos', trace.photos_ms], ['Narration', trace.first_audio_ms], ['Whole guide', trace.complete_ms]] as const;
-  const milestones = trace.cache === 'miss' ? reader.filter(([, ms]) => ms !== null) : [];
+  const reader = [['First words', trace.first_words_ms], ['Photos', trace.photos_ms], ['Narration can start', trace.first_audio_ms], ['All the text', trace.complete_ms]] as const;
+  const milestones = trace.cache !== 'hit' ? reader.filter(([, ms]) => ms !== null).toSorted(([, a], [, b]) => a! - b!) : []; // a saved guide comes in one go
   const failed = spans.filter((s) => s.status === 'error' && s.depth > 0);
   const totalCost = cost.reduce((a, c) => a + c.cost_usd, 0);
 
@@ -120,7 +123,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
             <Link href={`/users/${encodeURIComponent(trace.uid)}`} prefetch={false} style={{ marginTop: 4 }}>
               <Person user={{ ...trace, uid: trace.uid, is_anonymous: trace.is_anonymous ?? true }} session={session} />
             </Link>
-          ) : <span className="stat-value" style={{ fontSize: '1.25rem' }}>{trace.uid === 'deleted' ? 'Deleted' : 'Not signed in'}</span>}
+          ) : <span className="stat-value" style={{ fontSize: '1.25rem' }}>{nobodyLabel(trace)}</span>}
         </div>
       </section>
 

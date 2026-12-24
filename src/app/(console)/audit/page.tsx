@@ -1,8 +1,9 @@
 import Form from 'next/form';
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
-import { requirePagePermission } from '@/lib/session';
+import { requirePagePermission, type Session } from '@/lib/session';
 import { auditActor, auditTarget, listAudit, type AuditFilter } from '@/lib/audit';
+import { appAuditLog, type AppAuditRow } from '@/lib/spend';
 import { maskJson } from '@/lib/mask';
 import { dateTime, ago } from '@/lib/format';
 import { PageHead } from '@/components/PageHead';
@@ -14,70 +15,129 @@ import { IconDownload, IconSearch } from '@/components/Icons';
 export const metadata = { title: 'Audit log' };
 
 const PAGE = 60;
-const CATEGORIES = [
-  { value: '', label: 'All actions' },
-  { value: 'auth.', label: 'Sign-ins' },
-  { value: 'scim.', label: 'SCIM provisioning' },
-  { value: 'admin.', label: 'Admin roles' },
-  { value: 'group.', label: 'Group mappings' },
-  { value: 'appuser.', label: 'App users' },
-  { value: 'trace.', label: 'Traces opened' },
-  { value: 'event.', label: 'Local events' },
-  { value: 'settings.', label: 'Dashboard settings' },
-  { value: 'token.', label: 'Tokens' },
-  { value: 'privacy.', label: 'Privacy mode' },
-  { value: 'access.', label: 'Access denied' },
-  { value: 'sync.', label: 'Sync' },
-  { value: 'audit.', label: 'Audit log' },
-];
+type Category = { value: string; label: string };
+const LOGS = {
+  dashboard: {
+    label: 'Dashboard',
+    about: 'Every admin action, sign-in, SCIM change and denied attempt. Append-only and hash-chained, so editing or deleting an entry breaks verification.',
+    search: 'Search actor, target or action',
+    categories: [
+      { value: '', label: 'All actions' },
+      { value: 'auth.', label: 'Sign-ins' },
+      { value: 'scim.', label: 'SCIM provisioning' },
+      { value: 'admin.', label: 'Admin roles' },
+      { value: 'group.', label: 'Group mappings' },
+      { value: 'appuser.', label: 'App users' },
+      { value: 'trace.', label: 'Traces opened' },
+      { value: 'event.', label: 'Local events' },
+      { value: 'settings.', label: 'Dashboard settings' },
+      { value: 'token.', label: 'Tokens' },
+      { value: 'privacy.', label: 'Privacy mode' },
+      { value: 'access.', label: 'Access denied' },
+      { value: 'sync.', label: 'Sync' },
+      { value: 'audit.', label: 'Audit log' },
+    ],
+  },
+  app: {
+    label: 'World Guide',
+    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events and spending limits.',
+    search: 'Search action, uid or event',
+    categories: [
+      { value: '', label: 'All actions' },
+      { value: 'account.', label: 'Accounts' },
+      { value: 'subscription.', label: 'Subscriptions' },
+      { value: 'trial.', label: 'Trial resets' },
+      { value: 'event.', label: 'Local events' },
+      { value: 'budget.', label: 'Spending limits' },
+    ],
+  },
+} as const satisfies Record<string, { label: string; about: string; search: string; categories: readonly Category[] }>;
 
-export default async function AuditPage({ searchParams }: { searchParams: Promise<{ q?: string; action?: string; outcome?: string; before?: string }> }) {
+const PURSE: Record<string, string> = { ai: 'AI', google: 'Google Maps' };
+
+/** What an entry of the app's own log was about: a person, an event, or a spending limit. */
+function appTarget(e: AppAuditRow, session: Session): string | null {
+  if (e.target_uid) return session.mask(e.target_uid, 'id');
+  const d = e.details;
+  if (e.action.startsWith('budget.')) return `${PURSE[String(d.purse)] ?? String(d.purse)}, ${String(d.percent)}% of a ${String(d.period)}’s limit`;
+  return typeof d.title === 'string' ? d.title : null;
+}
+
+const appItem = (e: AppAuditRow, session: Session): AuditItem => ({
+  id: e.id, action: e.action, target: appTarget(e, session), outcome: e.action === 'budget.reached' ? 'failure' : 'success', ago: ago(e.occurred_at),
+  by: e.actor_type === 'admin' ? `Admin · ${session.mask(e.actor_email ?? e.actor_id, e.actor_email ? 'email' : 'id')}` : e.actor_type === 'system' ? `System · ${e.actor_id ?? 'backend'}` : 'The user',
+  facts: [['Time', dateTime(e.occurred_at)], ['Source', e.source ?? '—'], ['Details', JSON.stringify(maskJson(e.details, session.privacy), null, 2)]],
+});
+
+type Params = { log?: string; q?: string; action?: string; outcome?: string; before?: string };
+
+export default async function AuditPage({ searchParams }: { searchParams: Promise<Params> }) {
   const session = await requirePagePermission('audit:read', '/audit');
   const sp = await searchParams;
-  const outcome = sp.outcome === 'denied' || sp.outcome === 'failure' || sp.outcome === 'success' ? sp.outcome : undefined;
-  const filter: AuditFilter = { q: sp.q?.trim() || undefined, action: sp.action || undefined, outcome, before: /^\d{1,15}$/.test(sp.before ?? '') ? Number(sp.before) : undefined, limit: PAGE };
-  const rows = await listAudit(filter);
+  const log = sp.log === 'app' ? 'app' : 'dashboard';
+  const { about, search, categories } = LOGS[log];
+  const q = sp.q?.trim() || undefined;
+  const action = sp.action || undefined;
+  const outcome = log === 'dashboard' && (sp.outcome === 'denied' || sp.outcome === 'failure' || sp.outcome === 'success') ? sp.outcome : undefined;
   const p = session.privacy;
-  const items = rows.map((r): AuditItem => ({
-    id: r.id, action: r.action, target: auditTarget(r, p), outcome: r.outcome, ago: ago(r.occurred_at), time: dateTime(r.occurred_at),
-    by: `${r.actor_type === 'scim' ? 'SCIM · ' : r.actor_type === 'system' ? 'System · ' : ''}${auditActor(r, p)}`,
-    ip: session.mask(r.ip, 'ip') || '—', agent: r.user_agent ?? '—', details: JSON.stringify(maskJson(r.details, p), null, 2), hash: r.hash, prev: r.prev_hash ?? 'genesis',
-  }));
-  const qs = (patch: Record<string, string | undefined>) => {
-    const merged = { q: filter.q, action: filter.action, outcome, ...patch };
-    return new URLSearchParams(Object.entries(merged).filter(([, v]) => v) as [string, string][]).toString();
-  };
+
+  let items: AuditItem[];
+  let older: string | undefined;
+  if (log === 'app') {
+    const before = sp.before && !Number.isNaN(Date.parse(sp.before)) ? new Date(sp.before) : undefined;
+    const rows = await appAuditLog({ q, action, before, limit: PAGE });
+    items = rows.map((e) => appItem(e, session));
+    if (rows.length === PAGE) older = rows.at(-1)!.occurred_at.toISOString();
+  } else {
+    const filter: AuditFilter = { q, action, outcome, before: /^\d{1,15}$/.test(sp.before ?? '') ? Number(sp.before) : undefined, limit: PAGE };
+    const rows = await listAudit(filter);
+    items = rows.map((r): AuditItem => ({
+      id: String(r.id), number: `#${r.id}`, action: r.action, target: auditTarget(r, p), outcome: r.outcome, ago: ago(r.occurred_at),
+      by: `${r.actor_type === 'scim' ? 'SCIM · ' : r.actor_type === 'system' ? 'System · ' : ''}${auditActor(r, p)}`,
+      facts: [
+        ['Time', dateTime(r.occurred_at)], ['IP', session.mask(r.ip, 'ip') || '—'], ['User agent', r.user_agent ?? '—'],
+        ['Details', JSON.stringify(maskJson(r.details, p), null, 2)], ['Hash', r.hash], ['Previous', r.prev_hash ?? 'genesis'],
+      ],
+    }));
+    if (rows.length === PAGE) older = String(rows.at(-1)!.id);
+  }
+  const qs = (patch: Record<string, string | undefined>) =>
+    new URLSearchParams(Object.entries({ log: log === 'app' ? log : undefined, q, action, outcome, ...patch }).filter(([, v]) => v) as [string, string][]).toString();
 
   return (
     <>
-      <PageHead title="Audit log" about="Every admin action, sign-in, SCIM change and denied attempt. Entries are append-only and hash-chained, so editing or deleting one breaks verification.">
+      <PageHead title="Audit log" about={about}>
         <div className="row wrap">
-          <VerifyChainButton />
-          <a className="btn" href={`/api/audit/export?${qs({})}`}><IconDownload /> Export CSV</a>
+          {log === 'dashboard' ? <><VerifyChainButton /><a className="btn" href={`/api/audit/export?${qs({})}`}><IconDownload /> Export CSV</a></> : null}
+          <Segmented label="Log" value={log} options={[
+            { value: 'dashboard', label: LOGS.dashboard.label, href: '/audit' },
+            { value: 'app', label: LOGS.app.label, href: '/audit?log=app' },
+          ]} />
         </div>
       </PageHead>
 
       <div className="row wrap enter" style={{ marginBottom: 14, '--i': 1 } as CSSProperties}>
-        <Form action="/audit" className="row wrap" role="search" prefetch={false}>
-          <span className="search"><IconSearch /><input className="input" name="q" defaultValue={filter.q} placeholder="Search actor, target or action" aria-label="Search audit log" /></span>
-          <select className="select" name="action" defaultValue={filter.action ?? ''} aria-label="Action type">
-            {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+        <Form key={log} action="/audit" className="row wrap" role="search" prefetch={false}>
+          {log === 'app' ? <input type="hidden" name="log" value="app" /> : null}
+          <span className="search"><IconSearch /><input className="input" name="q" defaultValue={q} placeholder={search} aria-label="Search audit log" /></span>
+          <select className="select" name="action" defaultValue={action ?? ''} aria-label="Action type">
+            {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           {outcome ? <input type="hidden" name="outcome" value={outcome} /> : null}
           <button className="btn">Filter</button>
         </Form>
         <span className="spacer" />
-        <Segmented label="Outcome" value={outcome ?? 'all'} options={[
-          { value: 'all', label: 'All', href: `/audit?${qs({ outcome: undefined })}` },
-          { value: 'denied', label: 'Denied', href: `/audit?${qs({ outcome: 'denied' })}` },
-          { value: 'failure', label: 'Failed', href: `/audit?${qs({ outcome: 'failure' })}` },
-        ]} />
+        {log === 'dashboard' ? (
+          <Segmented label="Outcome" value={outcome ?? 'all'} options={[
+            { value: 'all', label: 'All', href: `/audit?${qs({ outcome: undefined })}` },
+            { value: 'denied', label: 'Denied', href: `/audit?${qs({ outcome: 'denied' })}` },
+            { value: 'failure', label: 'Failed', href: `/audit?${qs({ outcome: 'failure' })}` },
+          ]} />
+        ) : null}
       </div>
 
       <div className="enter" style={{ '--i': 2 } as CSSProperties}><AuditList items={items} /></div>
-      {rows.length === PAGE ? (
-        <div style={{ marginTop: 14 }}><Link className="btn" prefetch={false} href={`/audit?${qs({ before: String(rows.at(-1)!.id) })}`}>Older entries</Link></div>
-      ) : null}
+      {older ? <div style={{ marginTop: 14 }}><Link className="btn" prefetch={false} href={`/audit?${qs({ before: older })}`}>Older entries</Link></div> : null}
     </>
   );
 }

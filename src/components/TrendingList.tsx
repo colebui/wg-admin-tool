@@ -1,40 +1,43 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { Chips, cityOptions } from './Chips';
-import { HeatBadge, HeatMeter, Sparkline, type Heat } from './Heat';
-import { IconChevron } from './Icons';
+import { HeatBadge, HeatMeter, Sparkline, type Heat, type SparkPoint } from './Heat';
+import { IconChevron, IconExternal } from './Icons';
 
 export interface TrendingRow {
   id: string;
-  rank: number;
+  /** Null for a place the app doesn't show. */
+  rank: number | null;
   name: string;
   city: string | null;
+  category: string | null;
   score: number;
   heat: Heat | null;
-  /** "+42%", or null when the backend doesn't have enough history. */
-  week: string | null;
-  month: string | null;
   reasons: string[];
-  signals: { label: string; value: string; source: string | null }[];
-  points: number[];
-  since: string | null;
+  /** Everything else that is known, as label and value. */
+  facts: { label: string; value: string }[];
+  points: SparkPoint[];
+  source: { label: string; href: string } | null;
 }
 
 const FIRST = 40;
+const NOT_SHOWN = ' not shown'; // no city is called this: names are trimmed
 
 /** Trending places with their hot meter. A row opens to say why the place is trending. */
 export function TrendingList({ rows }: { rows: TrendingRow[] }) {
-  const [city, setCity] = useState('');
+  const [pick, setPick] = useState('');
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 
   // A link such as /discover#place-abc (from search or Overview) opens that row.
   useEffect(() => {
     const show = () => {
-      const id = decodeURIComponent(window.location.hash.replace(/^#place-/, ''));
-      if (!window.location.hash.startsWith('#place-') || !rows.some((r) => r.id === id)) return;
-      setCity('');
-      setAll(rows.findIndex((r) => r.id === id) >= FIRST);
+      if (!window.location.hash.startsWith('#place-')) return;
+      const id = decodeURIComponent(window.location.hash.slice('#place-'.length));
+      const row = rows.find((r) => r.id === id);
+      if (!row) return;
+      setPick(row.heat ? '' : NOT_SHOWN);
+      setAll(true);
       setOpen(id);
       requestAnimationFrame(() => document.getElementById(`place-${id}`)?.scrollIntoView({ block: 'center' }));
     };
@@ -43,48 +46,43 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
     return () => window.removeEventListener('hashchange', show);
   }, [rows]);
 
-  const chips = cityOptions(rows);
-  const inCity = city ? rows.filter((r) => r.city === city) : rows;
-  const shown = all ? inCity : inCity.slice(0, FIRST);
+  const hot = rows.filter((r) => r.heat);
+  const rest = rows.length - hot.length;
+  const cities = cityOptions(hot);
+  const chips = [...(cities.length ? cities : [{ value: '', label: 'All', n: hot.length }]), ...(rest ? [{ value: NOT_SHOWN, label: 'Not shown', n: rest }] : [])];
+  const picked = pick === NOT_SHOWN ? rows.filter((r) => !r.heat) : pick ? hot.filter((r) => r.city === pick) : hot;
+  const shown = all ? picked : picked.slice(0, FIRST);
 
   return (
     <>
-      {chips.length ? <Chips label="City" options={chips} value={city} onPick={setCity} /> : null}
-      <div className="list" style={{ marginTop: chips.length ? 14 : 0 }}>
+      {chips.length > 1 ? <div className="filters"><Chips label="Filter places" options={chips} value={pick} onPick={setPick} /></div> : null}
+      {pick === NOT_SHOWN ? <p className="list-note">Known to the backend, not shown in the app: they cooled down, nobody has looked up yet why more people read about them, or the attention was bad news.</p> : null}
+      <div className="list">
         {shown.map((r) => (
           <details key={r.id} id={`place-${r.id}`} className="admin-row hot" open={open === r.id} onToggle={(e) => e.currentTarget.open ? setOpen(r.id) : open === r.id && setOpen(null)}>
             <summary className="hot-row">
               <span className="hot-rank">{r.rank}</span>
-              <span className="list-main"><strong>{r.name}</strong><span className="footnote">{[r.city, r.week ? `${r.week} this week` : null].filter(Boolean).join(' · ')}</span></span>
+              <span className="list-main"><strong>{r.name}</strong><span className="footnote">{[r.city, r.category, r.reasons[0]].filter(Boolean).join(' · ')}</span></span>
               <HeatBadge heat={r.heat} />
-              <span className="hot-spark"><Sparkline points={r.points} color={r.heat?.color ?? 'var(--series-other)'} label={`Score over the last ${r.points.length} days, from ${Math.round(r.points[0] ?? 0)} to ${Math.round(r.score)}`} /></span>
+              <span className="hot-spark"><Sparkline points={r.points} color={r.heat?.color ?? 'var(--series-other)'} label={`Score over the last 30 days, now ${Math.round(r.score)}`} /></span>
               <HeatMeter score={r.score} heat={r.heat} />
               <IconChevron className="chev disclosure" width={14} height={14} />
             </summary>
             <div className="hot-detail">
-              {r.reasons.length ? (
+              {r.reasons.length || r.source ? (
                 <div className="wide">
                   <p className="caption">Why</p>
                   {r.reasons.map((t) => <p key={t}>{t}</p>)}
+                  {r.source ? <a className="footnote accent row source-link" href={r.source.href} target="_blank" rel="noreferrer noopener"><IconExternal width={13} height={13} /> {r.source.label}</a> : null}
                 </div>
               ) : null}
-              {[
-                ...r.signals,
-                ...(r.week ? [{ label: 'Compared with last week', value: r.week, source: null }] : []),
-                ...(r.month ? [{ label: 'Compared with last month', value: r.month, source: null }] : []),
-                ...(r.since ? [{ label: 'On the list since', value: r.since, source: null }] : []),
-              ].map((s) => (
-                <div key={`${s.source}-${s.label}`}>
-                  <p className="caption">{s.label}</p>
-                  <strong className="strong">{s.value}</strong>
-                  {s.source ? <p className="caption">from {s.source}</p> : null}
-                </div>
-              ))}
+              {r.facts.map((f) => <div key={f.label}><p className="caption">{f.label}</p><strong className="strong">{f.value}</strong></div>)}
             </div>
           </details>
         ))}
+        {hot.length === 0 && pick !== NOT_SHOWN ? <p className="empty">No place is trending right now.</p> : null}
       </div>
-      {shown.length < inCity.length ? <p style={{ marginTop: 14 }}><button type="button" className="btn" onClick={() => setAll(true)}>Show all {inCity.length}</button></p> : null}
+      {shown.length < picked.length ? <p style={{ marginTop: 14 }}><button type="button" className="btn" onClick={() => setAll(true)}>Show all {picked.length}</button></p> : null}
     </>
   );
 }

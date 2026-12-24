@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { requirePagePermission, type Session } from '@/lib/session';
 import {
-  ALERT_KINDS, ALERT_SETTINGS, alertDays, alertTotals, clock, heatOf, hotPlaces, localEvents, sureness, upcoming, type LocalEvent,
+  ALERT_KINDS, ALERT_SETTINGS, alertDays, alertTotals, categoryLabel, clock, heatOf, hotPlaces, localEvents, sureness, upcoming, type LocalEvent,
 } from '@/lib/discover';
 import { NOT_DEPLOYED, syncStatus, type Stream } from '@/lib/worldguide';
 import { parseRange, rangeOptions, RANGES } from '@/lib/spend';
@@ -18,7 +18,7 @@ export const metadata = { title: 'Discover' };
 
 const VIEWS = {
   trending: { label: 'Trending', about: 'Places gaining traction, with the same hot meter people see in the app. Open one to see why.' },
-  events: { label: 'Events', about: 'What places do every week, and one-off events, found by searching their own pages. Hide one and it’s gone from the app.' },
+  events: { label: 'Events', about: 'What places do every week, and one-off events, read from their own pages and local listings. Hide one and it’s gone from the app.' },
   alerts: { label: 'Alerts', about: 'Walk mode: notifications about good places nearby. Counted per day, never per person or place.' },
 } as const;
 type View = keyof typeof VIEWS;
@@ -37,23 +37,37 @@ async function Empty({ session, stream, icon, title, waiting }: { session: Sessi
   );
 }
 
-const change = (n: number | null) => (n === null ? null : `${n > 0 ? '+' : ''}${Math.round(n)}%`);
+const LOOKED_UP = 'World Guide looks an area up when someone opens it in the app. What it finds arrives here with the next sync.';
+const change = (n: number) => `${n > 0 ? '+' : ''}${Math.round(n)}%`;
+const hostOf = (url: string | null) => (url ? new URL(url).hostname.replace(/^www\./, '') : null);
+const DAY = 86_400_000;
 
 async function Trending({ session }: { session: Session }) {
   const places = await session.cached('hot', () => hotPlaces());
-  if (!places.length) return <Empty session={session} stream="hot" icon={<IconFlame />} title="Nothing is trending yet" waiting="Scores arrive with the next sync after the backend has looked for trends, once a day." />;
-  const rows = places.map((p, n): TrendingRow => {
+  if (!places.length) return <Empty session={session} stream="hot" icon={<IconFlame />} title="Nothing is trending yet" waiting={LOOKED_UP} />;
+  const today = Date.parse(new Date().toISOString().slice(0, 10));
+  let shown = 0;
+  const rows = places.map((p): TrendingRow => {
     const heat = heatOf(p.score, p.level);
     return {
-      id: p.id, rank: n + 1, name: p.name, city: p.city, score: p.score, heat: heat && { label: heat.label, color: heat.color },
-      week: change(p.week_pct), month: change(p.month_pct), reasons: p.reasons, signals: p.signals, points: p.history.map((h) => h.score), since: p.first_seen_at ? date(p.first_seen_at) : null,
+      id: p.id, rank: heat ? ++shown : null, name: p.name, city: p.city, category: p.category ? categoryLabel(p.category) : null,
+      score: p.score, heat: heat && { label: heat.label, color: heat.color }, reasons: p.reasons,
+      points: p.history.map((h) => ({ ago: Math.round((today - Date.parse(h.day)) / DAY), score: h.score })),
+      source: p.source_url ? { label: p.source_name ?? hostOf(p.source_url)!, href: p.source_url } : null,
+      facts: [
+        ...(p.week_pct !== null ? [{ label: 'Wikipedia readers, this week', value: change(p.week_pct) }] : []),
+        ...(p.month_pct !== null ? [{ label: 'Wikipedia readers, this month', value: change(p.month_pct) }] : []),
+        // The readers are already above, with both numbers.
+        ...p.signals.filter((s) => s.source !== 'wikipedia' || (p.week_pct ?? p.month_pct) === null).map((s) => ({ label: s.label, value: s.value })),
+        ...(p.first_seen_at ? [{ label: 'On the list since', value: date(p.first_seen_at) }] : []),
+        { label: 'Last scored', value: ago(p.computed_at) },
+      ],
     };
   });
-  const scored = places.reduce((a, p) => (p.computed_at > a ? p.computed_at : a), places[0]!.computed_at);
   return (
     <div className="enter" style={i(1)}>
       <TrendingList rows={rows} />
-      <p className="list-footer">{num(places.length)} places, scored {ago(scored)}. The meter runs from 0 to 100: Warming up from 40, Hot from 60, On fire from 80.</p>
+      <p className="list-footer">The meter runs from 0 to 100: Warming up from 40, Hot from 60, On fire from 80. The lines cover the last 30 days.</p>
     </div>
   );
 }
@@ -62,11 +76,11 @@ const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday
 const dayName = (day: string, opts: Intl.DateTimeFormatOptions) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { ...opts, timeZone: 'UTC' });
 
 function eventRow(e: LocalEvent & { date: string }): EventRow {
-  const host = e.source_url ? new URL(e.source_url).hostname.replace(/^www\./, '') : null;
+  const host = e.source_name ?? hostOf(e.source_url);
   return {
     id: e.id, title: e.title, place: e.place_name, city: e.city, from: clock(e.recurrence.startTime), to: clock(e.recurrence.endTime),
     repeats: e.recurrence.kind === 'weekly' ? `Every ${WEEKDAY[e.recurrence.weekday]}` : dayName(e.date, { month: 'short', day: 'numeric' }),
-    category: e.category ? readable(e.category) : null, sure: sureness(e.confidence), source: host || e.source ? { label: host ?? e.source!, href: e.source_url } : null,
+    category: e.category ? categoryLabel(e.category) : null, sure: sureness(e.confidence), source: host || e.source ? { label: host ?? e.source!, href: e.source_url } : null,
     checked: e.last_verified_at ? ago(e.last_verified_at) : null, hidden: e.hidden,
   };
 }
@@ -74,10 +88,10 @@ function eventRow(e: LocalEvent & { date: string }): EventRow {
 async function Events({ session }: { session: Session }) {
   const events = await session.cached('events', localEvents);
   const days = upcoming(events);
-  if (!days.length) return <Empty session={session} stream="events" icon={<IconCalendar />} title="No events yet" waiting="Events arrive with the next sync after the backend has looked for them. It searches a few places at a time." />;
+  if (!days.length) return <Empty session={session} stream="events" icon={<IconCalendar />} title="No events yet" waiting={LOOKED_UP} />;
   const today = new Date().toISOString().slice(0, 10);
   const rows = days.map((d): EventDayRows => {
-    const n = d.day === 'later' ? 2 : Math.round((Date.parse(d.day) - Date.parse(today)) / 86_400_000);
+    const n = d.day === 'later' ? 2 : Math.round((Date.parse(d.day) - Date.parse(today)) / DAY);
     return {
       key: d.day,
       title: d.day === 'later' ? 'Later' : n <= 0 ? 'Today' : n === 1 ? 'Tomorrow' : dayName(d.day, { weekday: 'long' }),
@@ -88,14 +102,24 @@ async function Events({ session }: { session: Session }) {
   return (
     <div className="enter" style={i(1)}>
       <EventList days={rows} canHide={session.can('events:write')} />
-      <p className="list-footer">Times are local to the place. “Confirmed” means the place’s own page says so, “Unsure” means only one other page does.</p>
+      <p className="list-footer">Times are local to the place. Confirmed: the place’s own page lists it and is up to date. Likely: another site does, or that page doesn’t say how old it is.</p>
     </div>
   );
 }
 
 const ENDED: Record<string, string> = { user: 'Turned off by hand', timer: 'Turned itself off' };
 
-async function Alerts({ session, days }: { session: Session; days: number }) {
+/** The range stands where the other views have their filters, so the view switch above it never moves. */
+async function Alerts({ session, range }: { session: Session; range: keyof typeof RANGES }) {
+  return (
+    <>
+      <div className="filters"><Segmented label="Date range" value={range} options={rangeOptions((k) => `/discover?show=alerts&range=${k}`)} /></div>
+      <AlertFigures session={session} days={RANGES[range]} />
+    </>
+  );
+}
+
+async function AlertFigures({ session, days }: { session: Session; days: number }) {
   const rows = await session.cached(`alerts:${days}`, () => alertDays(days));
   const t = alertTotals(rows);
   if (!t.sessions && !t.sentTotal) return <Empty session={session} stream="alerts" icon={<IconBell />} title="Nobody has walked with it yet" waiting="Once someone turns on Walk mode in the app, its daily totals show up here." />;
@@ -110,7 +134,7 @@ async function Alerts({ session, days }: { session: Session; days: number }) {
       </section>
 
       <section className="grid grid-main section">
-        <div className="card enter" style={i(5)}>
+        <div className="card fill enter" style={i(5)}>
           <div className="card-head"><h2 className="title-3">Alerts per day</h2><span className="footnote">by what they were about</span></div>
           <StackedChart title="Alerts sent per day" unit="count" series={ALERT_KINDS} data={rows.map((r) => ({ day: r.day, ...r.sent }))} />
         </div>
@@ -171,16 +195,12 @@ export default async function DiscoverPage({ searchParams }: { searchParams: Pro
   const session = await requirePagePermission('discover:read', '/discover');
   const sp = await searchParams;
   const view: View = sp.show && Object.hasOwn(VIEWS, sp.show) ? (sp.show as View) : 'trending';
-  const range = parseRange(sp.range);
   return (
     <>
       <PageHead title="Discover" about={VIEWS[view].about}>
-        <div className="row wrap">
-          {view === 'alerts' ? <Segmented label="Date range" value={range} options={rangeOptions((k) => `/discover?show=alerts&range=${k}`)} /> : null}
-          <Segmented label="Show" value={view} options={(Object.keys(VIEWS) as View[]).map((v) => ({ value: v, label: VIEWS[v].label, href: v === 'trending' ? '/discover' : `/discover?show=${v}` }))} />
-        </div>
+        <Segmented label="Show" value={view} options={(Object.keys(VIEWS) as View[]).map((v) => ({ value: v, label: VIEWS[v].label, href: v === 'trending' ? '/discover' : `/discover?show=${v}` }))} />
       </PageHead>
-      {view === 'trending' ? <Trending session={session} /> : view === 'events' ? <Events session={session} /> : <Alerts session={session} days={RANGES[range]} />}
+      {view === 'trending' ? <Trending session={session} /> : view === 'events' ? <Events session={session} /> : <Alerts session={session} range={parseRange(sp.range)} />}
     </>
   );
 }

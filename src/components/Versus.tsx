@@ -10,8 +10,8 @@ function VerdictNote({ v }: { v: Verdict | null }): ReactNode {
   if (!v) return null;
   if (v.kind === 'early') return <span className="badge"><IconClock /> Early, {num(v.n)} of {MIN_SAMPLE} requests</span>;
   if (v.kind === 'reached') return <span className="badge good"><IconCheck /> {TARGET}x reached</span>;
-  if (v.kind === 'short') return <span className="footnote">{TARGET}x would be {duration(v.target)}</span>;
-  return <span className="footnote">{TARGET}x would be {duration(v.target)}, but Claude alone needs {duration(v.floor)} to {Claude[v.what]}</span>;
+  if (v.kind === 'short') return <span className="caption">{TARGET}x would be {duration(v.target)}</span>;
+  return <span className="caption">{TARGET}x would be {duration(v.target)}, but Claude alone needs {duration(v.floor)} to {Claude[v.what]}</span>;
 }
 
 const amount = (f: number) => (f >= 10 ? f.toFixed(0) : f.toFixed(1));
@@ -30,12 +30,32 @@ export function Versus({ rows }: { rows: Comparison[] }) {
         );
         return (
           <div key={r.key} className="vs-row">
-            <div><strong className="strong" style={{ display: 'block' }}>{r.label}</strong><VerdictNote v={r.verdict} /></div>
+            <div><strong className="strong">{r.label}</strong>{r.detail ? <span className="caption" style={{ display: 'block' }}>{r.detail}</span> : null}</div>
             <div className="vs-bars">{bar(r.before, 'var(--faint)', 'Before')}{bar(r.now, 'var(--accent)', 'Now')}</div>
             <div className="vs-factor">{r.factor ? `${amount(r.factor)}x` : '—'}</div>
+            {r.verdict ? <div className="vs-note"><VerdictNote v={r.verdict} /></div> : null}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** One release only: how long each wait is, with nothing to hold it against yet. */
+export function Waits({ rows }: { rows: Comparison[] }) {
+  return (
+    <div className="table-wrap">
+      <table className="table">
+        <thead><tr><th>Wait</th><th className="r">Median</th><th className="r">p95</th><th className="r">Measured</th></tr></thead>
+        <tbody>
+          {rows.flatMap((r) => (r.now ? [(
+            <tr key={r.key}>
+              <td><strong className="strong">{r.label}</strong>{r.detail ? <span className="caption" style={{ display: 'block' }}>{r.detail}</span> : null}</td>
+              <td className="r strong">{duration(r.now.p50)}</td><td className="r">{duration(r.now.p95)}</td><td className="r">{num(r.now.n)}</td>
+            </tr>
+          )] : []))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -53,10 +73,13 @@ export function verdictLine(rows: Comparison[]): string {
   const judged = rows.filter((r) => r.verdict);
   const n = (k: Verdict['kind']) => judged.filter((r) => r.verdict!.kind === k).length;
   if (!judged.length) return `Nothing to compare yet. The faster backend says which release it is on every request, and this fills in once people have used it.`;
-  if (n('early') === judged.length) return `Too early for a verdict: each side needs ${MIN_SAMPLE} requests first.`;
-  const parts = [`${n('reached')} of ${judged.length} waits are ${TARGET}x shorter or better.`];
-  if (n('limit')) parts.push(`${n('limit')} can’t get there, because Claude itself takes longer than the goal.`);
-  if (n('short')) parts.push(`${n('short')} could still get there.`);
-  if (n('early')) parts.push(`${n('early')} need more requests before they count.`);
+  if (n('early') === judged.length) return `Too early for a verdict: the new release needs ${MIN_SAMPLE} requests first.`;
+  const some = (k: Verdict['kind'], one: string, many: string) => `${n(k)} ${n(k) === 1 ? one : many}`;
+  const parts = [`${n('reached')} of ${judged.length} waits ${n('reached') === 1 ? 'is' : 'are'} at least ${TARGET}x shorter.`];
+  if (n('limit')) parts.push(`${n('limit')} can’t be, because Claude itself takes longer than the goal.`);
+  if (n('short')) parts.push(`${some('short', 'isn’t', 'aren’t')} there yet.`);
+  if (n('early')) parts.push(`${some('early', 'needs', 'need')} more requests before it counts.`);
+  const fewest = Math.min(...judged.map((r) => r.before!.n));
+  if (fewest < MIN_SAMPLE) parts.push(`“Before” is as few as ${num(fewest)} requests, so take it as a rough picture.`);
   return parts.join(' ');
 }

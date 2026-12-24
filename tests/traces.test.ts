@@ -5,8 +5,8 @@ import { insertTraces, type ApiTrace } from '@/lib/worldguide';
 import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, getTrace, traceSpans, traceCost, userPerf, dailyLatency, spanLabel } from '@/lib/traces';
 import { duration } from '@/lib/format';
 import { maskJson, maskPlacePath } from '@/lib/mask';
-import { generateUsage, insertUsageCols, rng } from '../scripts/usage-gen';
-import { DEMO_REVISIONS, seedDemoTraces } from '../scripts/trace-gen';
+import { generateUsage, insertUsageRows, rng } from '../scripts/usage-gen';
+import { DEMO_REVISIONS, FAST_RELEASE, seedDemoTraces } from '../scripts/trace-gen';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
@@ -43,8 +43,8 @@ describe('trace queries (Performance screen)', () => {
     await query('delete from traces');
     const now = Date.now();
     await query(`insert into app_users (uid, is_anonymous, plan, created_at) values ('u1', false, 'free', now() - interval '90 days'), ('u2', true, 'free', now() - interval '90 days')`);
-    const cols = generateUsage([{ uid: 'u1', weight: 1, joined: 89, premiumShare: 0.3 }, { uid: 'u2', weight: 0.6, joined: 89, premiumShare: 0.1 }], rng(7), { now, days: 90 });
-    await insertUsageCols(pool(), cols);
+    const rows = generateUsage([{ uid: 'u1', weight: 1, joined: 89, premiumShare: 0.3 }, { uid: 'u2', weight: 0.6, joined: 89, premiumShare: 0.1 }], rng(7), { now, days: 90 });
+    await insertUsageRows(pool(), rows);
 
     const n = await seedDemoTraces(pool(), { now });
     expect(n).toBeGreaterThan(50);
@@ -64,11 +64,25 @@ describe('trace queries (Performance screen)', () => {
     expect(llm.p50).toBeGreaterThan(3000);
     expect(llm.p95).toBeGreaterThanOrEqual(llm.p50);
 
-    const typical = await typicalGeneration(30);
+    const typical = await typicalGeneration(30, FAST_RELEASE);
+    expect(typical.release).toBe(FAST_RELEASE);
     expect(typical.rows.map((r) => spanLabel(r.name, r.step))).toContain('AI writing');
-    const photos = typical.rows.find((r) => r.step === 'photos')!;
-    const tts = typical.rows.find((r) => r.step === 'tts')!;
-    expect(Math.abs(photos.start - tts.start)).toBeLessThan(5); // they run in parallel
+    expect(typical.total).toBeLessThan((await typicalGeneration(30)).total);
+    // One step after the other before 2.1.0. Since then photos are found and chapters spoken while Claude is still writing.
+    const afterWriting = (release: string | null) =>
+      one<{ photos: number; narration: number }>(
+        `select percentile_cont(0.5) within group (order by p.start_offset_ms - l.start_offset_ms - l.duration_ms) as photos,
+                percentile_cont(0.5) within group (order by n.start_offset_ms - l.start_offset_ms - l.duration_ms) as narration
+           from traces t join trace_spans l using (trace_id) join trace_spans p using (trace_id) join trace_spans n using (trace_id)
+          where t.cache = 'miss' and t.status = 'ok' and t.service_release is not distinct from $1
+            and (l.step, l.depth, p.step, p.depth, n.step, n.depth) = ('llm', 1, 'photos', 1, 'tts', 1)`,
+        [release],
+      );
+    const [old, fast] = [await afterWriting(null), await afterWriting(FAST_RELEASE)];
+    expect(old!.photos).toBeGreaterThanOrEqual(0);
+    expect(old!.narration).toBeCloseTo(old!.photos, 0);
+    expect(fast!.photos).toBeLessThan(0);
+    expect(fast!.narration).toBeLessThan(0);
 
     const daily = await dailyLatency(30);
     expect(daily).toHaveLength(30);

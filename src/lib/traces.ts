@@ -14,16 +14,19 @@ export const STEP_LABEL: Record<string, string> = {
   places: 'Google Places lookup',
   wikipedia: 'Wikipedia grounding',
   llm: 'AI writing',
-  photos: 'Commons photos',
+  photos: 'Photo search',
   tts: 'Narration (TTS)',
   storage: 'Audio upload',
 };
-/** Friendlier names for spans that share a step (two limit checks before release 2.0.0, cache read and write). */
+/** Friendlier names for spans that share a step (two limit checks before release 2.1.0, cache read and write). */
 export const SPAN_LABEL: Record<string, string> = {
   'metering.request': 'Free-tier check',
   'metering.generation': 'Daily limit check',
   'firestore.get places': 'Guide cache lookup',
   'firestore.set places': 'Save guide to cache',
+  'photos.backfill': 'Photos looked up again',
+  'firestore.getAll places': 'Saved guides lookup',
+  'firestore.getAll now_cells': 'Hot places and events lookup',
 };
 export const spanLabel = (name: string, step: string | null) => SPAN_LABEL[name] ?? STEP_LABEL[step ?? ''] ?? name;
 
@@ -31,9 +34,19 @@ const ROUTE_LABEL: Record<string, string> = {
   '/streamPlaceContent': 'Streamed guide',
   '/getPlaceContent': 'Guide',
   '/itineraryChat': 'Trip planner',
-  '/walkHighlights': 'Walk mode places',
+  '/mapPins': 'Map pins',
+  '/popularPlaces': 'Popular places',
+  '/searchPlaces': 'Search',
+  '/transitRoute': 'Transit directions',
+  '/nearbyGuides': 'Guides fetched before the tap',
+  '/nearbyNow': 'What’s hot nearby',
+  '/placeEvents': 'What’s on at a place',
+  '/walkHighlights': 'Walk mode favorites',
+  '/walkNearby': 'Walk mode popular places',
   '/walkReport': 'Walk mode totals',
 };
+/** The requests that write or fetch a guide. */
+const GUIDE_ROUTES = ['/streamPlaceContent', '/getPlaceContent'];
 /** What a request was for, in words: "/walkReport" is "Walk mode totals", and an unknown "/searchNearby" is "Search nearby". */
 export const routeLabel = (route: string | null) =>
   ROUTE_LABEL[route ?? ''] ?? (route ? readable(route.replace(/^\//, '').replace(/([a-z])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`)) : 'Request');
@@ -66,7 +79,7 @@ export interface PerfSummary {
   firstWords: number | null; // median time to the first words of a new guide
 }
 
-/** Until the reader has the whole guide. A request can go on after that (saving photos, counting the use). */
+/** Until the reader has all the text. A request can go on after that, with narration and saving. */
 const READY = 'coalesce(complete_ms, duration_ms)';
 
 async function summaryFor(start: Date, end: Date): Promise<PerfSummary> {
@@ -101,7 +114,10 @@ export interface StepStat {
   errors: number;
 }
 
-/** Latency and failures per pipeline step (the root's direct children only). */
+/**
+ * Latency and failures per step of a guide (the root's direct children only). Other requests, such as
+ * walk mode's, share the sign-in and limits checks and would blur them, so they're left out.
+ */
 export async function stepStats(days: number, uid?: string) {
   const { start } = since(days);
   const rows = await query<StepStat>(
@@ -110,11 +126,31 @@ export async function stepStats(days: number, uid?: string) {
             percentile_cont(0.95) within group (order by s.duration_ms) as p95,
             count(*) filter (where s.status = 'error')::int as errors
        from trace_spans s join traces t using (trace_id)
-      where t.occurred_at >= $1 and s.depth = 1 and s.step is not null and ($2::text is null or t.uid = $2)
+      where t.occurred_at >= $1 and t.route = any($3::text[]) and s.depth = 1 and s.step is not null and ($2::text is null or t.uid = $2)
       group by s.step`,
-    [start, uid ?? null],
+    [start, uid ?? null, GUIDE_ROUTES],
   );
   return rows.sort((a, b) => stepOrder(a.step) - stepOrder(b.step));
+}
+
+export interface RouteStat {
+  route: string;
+  requests: number;
+  p50: number | null;
+  p95: number | null;
+  errors: number;
+}
+
+/** Every kind of request the app makes, busiest first. New routes show up here by themselves. */
+export async function routeStats(days: number): Promise<RouteStat[]> {
+  const { start } = since(days);
+  return query<RouteStat>(
+    `select route, count(*)::int as requests, count(*) filter (where status = 'error')::int as errors,
+            percentile_cont(0.5) within group (order by ${READY}) filter (where status = 'ok') as p50,
+            percentile_cont(0.95) within group (order by ${READY}) filter (where status = 'ok') as p95
+       from traces where occurred_at >= $1 and route is not null group by route order by requests desc, route`,
+    [start],
+  );
 }
 
 export interface AnatomyRow {
@@ -321,5 +357,9 @@ export async function userPerf(uid: string, days = 30) {
     [uid, start],
   ))!;
 }
+
+/** Who made a request, for one without a user. Requests that say where someone is leave out who it was, on purpose. */
+export const nobodyLabel = (t: Pick<TraceRow, 'uid' | 'status_code'>) =>
+  t.uid === 'deleted' ? 'Deleted account' : t.status_code === 401 ? 'Not signed in' : 'Not recorded';
 
 export const hasTraces = async () => Boolean(await one('select 1 from traces limit 1'));

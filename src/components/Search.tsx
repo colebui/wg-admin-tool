@@ -33,6 +33,12 @@ export const SearchTab = () => (
 /** Opens the search panel from anywhere: ⌘K, Ctrl K, "/", or one of the buttons above. */
 export function SearchHost({ pages }: { pages: FinderPage[] }) {
   const [open, setOpen] = useState(false);
+  // Fetched once the page has nothing better to do, so the panel is there at the first key.
+  useEffect(() => {
+    if (!('requestIdleCallback' in window)) return void setTimeout(warm, 1500);
+    const id = requestIdleCallback(warm, { timeout: 4000 });
+    return () => cancelIdleCallback(id);
+  }, []);
   useEffect(() => {
     const show = () => setOpen(true);
     const onKey = (e: KeyboardEvent) => {

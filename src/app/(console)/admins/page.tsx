@@ -40,13 +40,13 @@ export default async function AdminsPage() {
                     {a.title ? ` · ${a.title}` : ''} · {a.last_login_at ? `signed in ${ago(a.last_login_at)}` : 'never signed in'}
                   </span>
                 </div>
-                <span className="badge">{SOURCE_LABEL[a.source]}</span>
+                <span className="badge hide-phone">{SOURCE_LABEL[a.source]}</span>
                 {!a.active ? <span className="badge bad">Deactivated</span> : <RoleBadge role={a.effective_role} />}
                 <IconChevron className="chev disclosure" />
               </summary>
               <div style={{ padding: '4px 16px 16px 62px' }} className="stack">
                 <div className="footnote">
-                  Direct role: <strong>{a.role ? ROLE_LABEL[a.role] : 'none'}</strong> · Groups: {a.group_names.length ? a.group_names.join(', ') : 'none'}
+                  Added by: {SOURCE_LABEL[a.source]} · Direct role: <strong>{a.role ? ROLE_LABEL[a.role] : 'none'}</strong> · Groups: {a.group_names.length ? a.group_names.join(', ') : 'none'}
                   {a.external_id ? <> · Entra id <span className="mono"><Sensitive value={a.external_id} kind="id" privacy={p} /></span></> : null}
                 </div>
                 {canWrite ? (
@@ -87,7 +87,7 @@ export default async function AdminsPage() {
         <div className="table-wrap">
           <table className="table">
             <thead>
-              <tr><th>Permission</th>{ROLES.map((r) => <th key={r} className="r" style={r === session.role ? { color: 'var(--accent-text)' } : undefined}>{ROLE_LABEL[r]}{r === session.role ? ' (you)' : ''}</th>)}</tr>
+              <tr><th>Permission</th>{ROLES.map((r) => <th key={r} className="r" style={r === session.role ? { color: 'var(--accent-text)' } : undefined}>{ROLE_LABEL[r]}{r === session.role ? <span className="hide-phone"> (you)</span> : null}</th>)}</tr>
             </thead>
             <tbody>
               {(Object.keys(PERMISSIONS) as Permission[]).map((perm) => (

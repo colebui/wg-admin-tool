@@ -2,7 +2,7 @@
 // people who may open the page it leads to. Results are masked here, like everywhere else.
 import { query } from './db';
 import type { Session } from './session';
-import { clock, heatOf } from './discover';
+import { clock, heatOf, NOT_EXPIRED } from './discover';
 import type { Recurrence } from './worldguide';
 
 export interface SearchHit {
@@ -49,14 +49,14 @@ export async function search(session: Session, input: string): Promise<SearchGro
   if (session.can('discover:read')) {
     groups.push(
       query<{ id: string; name: string; city: string | null; score: number; level: string | null }>(
-        `select id, name, city, score, level from hot_places where name ilike $1 or city ilike $1 order by score desc limit ${LIMIT}`, [like],
+        `select id, name, city, score, level from hot_places where (name ilike $1 or city ilike $1) and ${NOT_EXPIRED} order by score desc limit ${LIMIT}`, [like],
       ).then((rows) => ({
         title: 'Trending places', icon: 'flame',
-        hits: rows.map((h) => ({ id: h.id, href: `/discover#place-${encodeURIComponent(h.id)}`, title: h.name, detail: [h.city, heatOf(h.score, h.level)?.label].filter(Boolean).join(' · ') })),
+        hits: rows.map((h) => ({ id: h.id, href: `/discover#place-${encodeURIComponent(h.id)}`, title: h.name, detail: [h.city, heatOf(h.score, h.level)?.label ?? 'not shown'].filter(Boolean).join(' · ') })),
       })),
       query<{ id: string; title: string; place_name: string; city: string | null; recurrence: Recurrence; hidden: boolean }>(
         `select id, title, place_name, city, recurrence, hidden from local_events
-          where title ilike $1 or place_name ilike $1 or city ilike $1 or category ilike $1 order by title limit ${LIMIT}`, [like],
+          where (title ilike $1 or place_name ilike $1 or city ilike $1 or replace(category, '_', ' ') ilike $1) and ${NOT_EXPIRED} order by title limit ${LIMIT}`, [like],
       ).then((rows) => ({
         title: 'Events', icon: 'calendar',
         hits: rows.map((e) => ({

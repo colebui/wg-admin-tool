@@ -1,6 +1,7 @@
 // Queries behind the Discover screen: trending places, local events, walking alerts and the background
 // jobs that find them (adminApi /hot, /local-events, /alert-stats, /jobs).
 import { query } from './db';
+import { readable } from './providers';
 import type { Recurrence } from './worldguide';
 
 // ---------- Trending places ----------
@@ -13,43 +14,51 @@ export const HEAT = [
 ] as const;
 export type HeatLevel = (typeof HEAT)[number]['level'];
 
-/** The level the backend gave a place, or the one its score means if that is a name we don't know. */
+/**
+ * The level the backend gave a place, or the one its score means if that is a name we don't know. Null
+ * for a place the backend knows but the app doesn't show: it cooled down, nobody has looked up yet why
+ * its readers rose, or the attention was bad news.
+ */
 export function heatOf(score: number, level?: string | null): (typeof HEAT)[number] | null {
+  if (level === 'none') return null;
   return HEAT.find((h) => h.level === level) ?? HEAT.find((h) => score >= h.from) ?? null;
 }
+
+/** "live_music" -> "Live music". Kinds of places and events come from the backend and may grow. */
+export const categoryLabel = (category: string) => (category === 'dj' ? 'DJ' : readable(category));
 
 export interface HotPlace {
   id: string;
   place_id: string | null;
   name: string;
   city: string | null;
+  category: string | null;
   score: number;
   level: string | null;
   week_pct: number | null;
   month_pct: number | null;
   reasons: string[];
   signals: { source: string | null; label: string; value: string }[];
+  source_name: string | null;
+  source_url: string | null;
   first_seen_at: Date | null;
   computed_at: Date;
-  /** One score per day the console has seen, oldest first, up to 30 days. */
+  /** One score per day the console has seen, oldest first, up to 30 days. Days nobody looked are missing. */
   history: { day: string; score: number }[];
 }
 
-export const hotPlaces = (limit = 200) =>
+/** Rows stay in the backend for a day after they run out. The app doesn't show them then, so neither does this. */
+export const NOT_EXPIRED = '(expires_at is null or expires_at > now())';
+
+export const hotPlaces = (limit = 300) =>
   query<HotPlace>(
-    `select h.id, h.place_id, h.name, h.city, h.score, h.level, h.week_pct, h.month_pct, h.reasons, h.signals, h.first_seen_at, h.computed_at,
+    `select h.id, h.place_id, h.name, h.city, h.category, h.score, h.level, h.week_pct, h.month_pct, h.reasons, h.signals, h.source_name,
+            h.source_url, h.first_seen_at, h.computed_at,
             coalesce((select jsonb_agg(jsonb_build_object('day', d.day, 'score', d.score) order by d.day)
                         from hot_place_days d where d.id = h.id and d.day > (now() at time zone 'UTC')::date - 30), '[]') as history
-       from hot_places h order by h.score desc, h.name limit $1`,
+       from hot_places h where ${NOT_EXPIRED} order by h.score desc, h.name limit $1`,
     [limit],
   );
-
-/** Every city in a list with how many rows it has, most first. */
-export function citiesOf(rows: { city: string | null }[]): { city: string; n: number }[] {
-  const n = new Map<string, number>();
-  for (const r of rows) if (r.city) n.set(r.city, (n.get(r.city) ?? 0) + 1);
-  return [...n].map(([city, count]) => ({ city, n: count })).sort((a, b) => b.n - a.n || a.city.localeCompare(b.city));
-}
 
 // ---------- Local events ----------
 
@@ -63,6 +72,7 @@ export interface LocalEvent {
   recurrence: Recurrence;
   time_zone: string | null;
   source: string | null;
+  source_name: string | null;
   source_url: string | null;
   confidence: number | null;
   last_verified_at: Date | null;
@@ -70,7 +80,7 @@ export interface LocalEvent {
   hidden: boolean;
 }
 
-export const localEvents = () => query<LocalEvent>('select * from local_events order by place_name, title');
+export const localEvents = () => query<LocalEvent>(`select * from local_events where ${NOT_EXPIRED} order by place_name, title`);
 
 /** Today's date where the event is, or in UTC if its time zone is missing or unknown. */
 export function dayIn(timeZone: string | null, now = new Date()): string {
@@ -120,7 +130,11 @@ export function clock(hhmm: string | null): string | null {
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-/** How sure the backend is about an event, in words. */
+/**
+ * How sure the backend is about an event, in words. It judges the page, not Claude's opinion: 0.9 for the
+ * place's own up-to-date page, 0.75 for another site's, 0.25 less when the page doesn't say how old it is.
+ * It drops anything under 0.6, so "Unsure" would only show up if that changed.
+ */
 export const sureness = (confidence: number | null): { label: string; tone: 'good' | 'warn' | '' } =>
   confidence === null ? { label: 'Not rated', tone: '' } : confidence >= 0.8 ? { label: 'Confirmed', tone: 'good' } : confidence >= 0.5 ? { label: 'Likely', tone: '' } : { label: 'Unsure', tone: 'warn' };
 
@@ -199,24 +213,26 @@ export function alertTotals(rows: AlertDayRow[]) {
 export interface JobStatus {
   job: string;
   runs: number;
+  /** Runs that broke. One that stopped because the day's budget was used up isn't among them. */
   failed: number;
   cost: number;
   last_at: Date;
-  last_ok: boolean;
-  last_error: string | null;
-  last_written: number;
   last_ms: number;
+  last_error: string | null;
+  /** How the latest run went. "waiting": the day's budget for searches was used up, so it goes on tomorrow. */
+  state: 'ok' | 'waiting' | 'failed';
 }
 
-/** One row per scheduled job over the last `days` days, with how its latest run went. */
+/** One row per kind of background job over the last `days` days, with how its latest run went. */
 export const jobStatus = (days = 30) =>
   query<JobStatus>(
-    `select j.job, count(*)::int as runs, count(*) filter (where not j.ok)::int as failed, sum(j.cost_usd)::float8 as cost,
-            max(j.occurred_at) as last_at, (array_agg(j.ok order by j.occurred_at desc))[1] as last_ok,
-            (array_agg(j.error order by j.occurred_at desc))[1] as last_error,
-            (array_agg(j.items_written order by j.occurred_at desc))[1] as last_written,
-            (array_agg(j.duration_ms order by j.occurred_at desc))[1] as last_ms
-       from job_runs j where j.occurred_at >= now() - make_interval(days => $1)
-      group by j.job order by j.job`,
+    `with r as (
+       select *, case when ok then 'ok' when error ilike '%budget%' then 'waiting' else 'failed' end as state
+         from job_runs where occurred_at >= now() - make_interval(days => $1)
+     )
+     select job, count(*)::int as runs, count(*) filter (where state = 'failed')::int as failed, sum(cost_usd)::float8 as cost, max(occurred_at) as last_at,
+            (array_agg(duration_ms order by occurred_at desc))[1] as last_ms, (array_agg(error order by occurred_at desc))[1] as last_error,
+            (array_agg(state order by occurred_at desc))[1] as state
+       from r group by job order by last_at desc, job`,
     [days],
   );

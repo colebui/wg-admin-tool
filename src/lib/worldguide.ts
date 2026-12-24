@@ -78,7 +78,7 @@ export interface ApiTrace {
   spanCount?: number;
   errorCount?: number;
   service?: { revision?: string | null; release?: string | null };
-  /** When the reader got each part, in ms from the start of the request. Not on older traces. */
+  /** When the reader got each part, in ms from the start of the request (guideMs: all the text). Not before release 2.1.0. */
   milestones?: { firstWordsMs?: number | null; photosMs?: number | null; firstAudioMs?: number | null; guideMs?: number | null } | null;
   anonymizedAt?: string | null;
   spans?: ApiSpan[];
@@ -102,13 +102,17 @@ export interface ApiHotPlace {
   placeId?: string | null;
   name: string;
   city?: string | null;
+  category?: string | null;
   score: number;
   level?: string | null;
   trend?: { weekPct?: number | null; monthPct?: number | null } | null;
   reasons?: string[];
   signals?: { source?: string; label?: string; value?: string }[];
+  sourceName?: string | null;
+  sourceUrl?: string | null;
   computedAt?: string | null;
   firstSeenAt?: string | null;
+  expiresAt?: string | null;
 }
 
 export interface ApiLocalEvent {
@@ -121,6 +125,7 @@ export interface ApiLocalEvent {
   recurrence?: Record<string, unknown>;
   timeZone?: string | null;
   source?: string | null;
+  sourceName?: string | null;
   sourceUrl?: string | null;
   confidence?: number | null;
   lastVerifiedAt?: string | null;
@@ -193,9 +198,9 @@ export class WorldGuideApi {
   private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
     const what = `${init.method ?? 'GET'} ${path.split('?')[0]}`;
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      signal: AbortSignal.timeout(20_000),
       ...init,
       headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json', ...init.headers },
-      signal: AbortSignal.timeout(20_000),
     }).catch((err: unknown) => {
       throw new WorldGuideApiError(`World Guide API ${what} got no answer: ${err instanceof Error ? err.message : String(err)}`, 0);
     });
@@ -214,6 +219,11 @@ export class WorldGuideApi {
     // replace their table would empty it.
     if (!Array.isArray(rows)) throw new WorldGuideApiError(`World Guide API GET ${path} sent no "${rowsKey}" list`, 502);
     return { rows, nextCursor: typeof body.nextCursor === 'string' && body.nextCursor ? body.nextCursor : null };
+  }
+
+  /** What was spent today and this month against the backend's own ceilings. A page waits for this, so not for long. */
+  budget() {
+    return this.call<Record<string, unknown>>('/budget', { signal: AbortSignal.timeout(4_000) });
   }
 
   resetTrial(uid: string, actor: ApiActor, reason?: string) {
@@ -271,32 +281,30 @@ export interface Milestones {
 }
 
 /**
- * When the reader got each part of a guide. The backend says so on newer traces. For older ones it is
- * worked out from the spans (006_discover_and_speed.sql does the same for traces stored before it):
- * a saved guide arrives with the first byte, a streamed new one shows words from Claude's first chunk,
- * and anything else arrives when the request ends.
+ * When the reader got each part of a guide. The backend says so from release 2.1.0 on. For older traces
+ * it is worked out from the spans (006_discover_and_speed.sql does the same for the ones stored before
+ * it). Back then only the words of a streamed guide came early. Photos and narration were sent with the
+ * last message, when everything was done, however soon the backend had them.
  */
 export function milestonesOf(t: ApiTrace): Milestones {
   const none = { firstWords: null, photos: null, firstAudio: null, complete: null };
-  if (t.status === 'error' || (t.cache !== 'hit' && t.cache !== 'miss')) return none;
+  if (t.status === 'error') return none;
   if (t.milestones) {
     const m = t.milestones;
     return { firstWords: numOrNull(m.firstWordsMs), photos: numOrNull(m.photosMs), firstAudio: numOrNull(m.firstAudioMs), complete: numOrNull(m.guideMs) };
   }
+  if (t.cache !== 'hit' && t.cache !== 'miss') return none;
   const spans = t.spans ?? [];
   const eventAt = (name: string, from: ApiSpan[]) => {
     const at = from.flatMap((s) => (s.events ?? []) as { name?: string; offsetMs?: number }[]).filter((e) => e?.name === name).map((e) => numOrNull(e.offsetMs)).filter((x) => x !== null);
     return at.length ? Math.min(...at) : null;
   };
-  const endOf = (step: string) => {
-    const ends = spans.filter((s) => s.step === step && s.depth === 1 && s.status !== 'error').map((s) => num(s.startOffsetMs) + num(s.durationMs));
-    return ends.length ? Math.max(...ends) : null;
-  };
-  const total = num(t.durationMs);
+  const worked = (step: string) => spans.some((s) => s.step === step && s.depth === 1 && s.status !== 'error');
+  const end = num(t.durationMs);
   const firstByte = eventAt('wg.first_byte', spans.filter((s) => num(s.depth) === 0));
-  if (t.cache === 'hit') return { ...none, firstWords: firstByte ?? total, complete: firstByte ?? total };
+  if (t.cache === 'hit') return { ...none, firstWords: firstByte ?? end, complete: firstByte ?? end };
   const firstChunk = t.route === '/streamPlaceContent' ? eventAt('gen_ai.first_chunk', spans.filter((s) => s.step === 'llm')) : null;
-  return { firstWords: firstChunk ?? firstByte ?? total, photos: endOf('photos'), firstAudio: endOf('tts'), complete: total };
+  return { firstWords: firstChunk ?? firstByte ?? end, photos: worked('photos') ? end : null, firstAudio: worked('tts') ? end : null, complete: end };
 }
 
 // ---------- Storing it ----------
@@ -429,14 +437,17 @@ export async function upsertHotPlaces(db: Queryable, places: ApiHotPlace[]) {
       .filter((s) => s.label && s.value)
       .slice(0, 12);
     await db.query(
-      `insert into hot_places (id, place_id, name, city, score, level, week_pct, month_pct, reasons, signals, first_seen_at, computed_at, synced_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
-       on conflict (id) do update set place_id = excluded.place_id, name = excluded.name, city = excluded.city, score = excluded.score,
-         level = excluded.level, week_pct = excluded.week_pct, month_pct = excluded.month_pct, reasons = excluded.reasons,
-         signals = excluded.signals, first_seen_at = excluded.first_seen_at, computed_at = excluded.computed_at, synced_at = now()`,
+      `insert into hot_places (id, place_id, name, city, category, score, level, week_pct, month_pct, reasons, signals, source_name, source_url,
+         first_seen_at, computed_at, expires_at, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now())
+       on conflict (id) do update set place_id = excluded.place_id, name = excluded.name, city = excluded.city, category = excluded.category,
+         score = excluded.score, level = excluded.level, week_pct = excluded.week_pct, month_pct = excluded.month_pct, reasons = excluded.reasons,
+         signals = excluded.signals, source_name = excluded.source_name, source_url = excluded.source_url, first_seen_at = excluded.first_seen_at,
+         computed_at = excluded.computed_at, expires_at = excluded.expires_at, synced_at = now()`,
       [
-        id, text(h.placeId), name, text(h.city, 120), clamp(score, 0, 100), text(h.level, 40), numOrNull(h.trend?.weekPct), numOrNull(h.trend?.monthPct),
-        (Array.isArray(h.reasons) ? h.reasons : []).map((r) => text(r, 200)).filter(Boolean).slice(0, 6), JSON.stringify(signals), isoOrNull(h.firstSeenAt), computedAt,
+        id, text(h.placeId), name, text(h.city, 120), text(h.category, 60), clamp(score, 0, 100), text(h.level, 40), numOrNull(h.trend?.weekPct), numOrNull(h.trend?.monthPct),
+        (Array.isArray(h.reasons) ? h.reasons : []).map((r) => text(r, 200)).filter(Boolean).slice(0, 6), JSON.stringify(signals), text(h.sourceName, 120),
+        webUrl(h.sourceUrl), isoOrNull(h.firstSeenAt), computedAt, isoOrNull(h.expiresAt),
       ],
     );
     await db.query(
@@ -476,16 +487,16 @@ export async function upsertLocalEvents(db: Queryable, events: ApiLocalEvent[]) 
     if (!id || !placeName || !title || !recurrence) continue;
     const confidence = numOrNull(e.confidence);
     await db.query(
-      `insert into local_events (id, place_id, place_name, city, title, category, recurrence, time_zone, source, source_url, confidence,
+      `insert into local_events (id, place_id, place_name, city, title, category, recurrence, time_zone, source, source_name, source_url, confidence,
          last_verified_at, expires_at, hidden, synced_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now())
        on conflict (id) do update set place_id = excluded.place_id, place_name = excluded.place_name, city = excluded.city, title = excluded.title,
          category = excluded.category, recurrence = excluded.recurrence, time_zone = excluded.time_zone, source = excluded.source,
-         source_url = excluded.source_url, confidence = excluded.confidence, last_verified_at = excluded.last_verified_at,
+         source_name = excluded.source_name, source_url = excluded.source_url, confidence = excluded.confidence, last_verified_at = excluded.last_verified_at,
          expires_at = excluded.expires_at, hidden = excluded.hidden, synced_at = now()`,
       [
         id, text(e.placeId), placeName, text(e.city, 120), title, text(e.category, 60), recurrence, text(e.timeZone, 60), text(e.source, 60),
-        webUrl(e.sourceUrl), confidence === null ? null : clamp(confidence, 0, 1), isoOrNull(e.lastVerifiedAt), isoOrNull(e.expiresAt), e.hidden === true,
+        text(e.sourceName, 120), webUrl(e.sourceUrl), confidence === null ? null : clamp(confidence, 0, 1), isoOrNull(e.lastVerifiedAt), isoOrNull(e.expiresAt), e.hidden === true,
       ],
     );
     stored += 1;

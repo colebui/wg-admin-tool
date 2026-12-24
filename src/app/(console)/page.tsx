@@ -1,15 +1,17 @@
 import Link from 'next/link';
-import type { CSSProperties } from 'react';
-import { requirePagePermission } from '@/lib/session';
+import { Suspense, type CSSProperties, type ReactNode } from 'react';
+import { requirePagePermission, type Session } from '@/lib/session';
 import { spendSummary, dailySpend, byModel, topUsers, parseRange, rangeOptions, RANGES } from '@/lib/spend';
 import { elevenLabsCredits } from '@/lib/credits';
+import { connections } from '@/lib/connections';
 import { getSetting } from '@/lib/settings';
-import { heatOf, hotPlaces, jobStatus } from '@/lib/discover';
+import { heatOf, hotPlaces, jobStatus, type JobStatus } from '@/lib/discover';
 import { jobLabel } from '@/lib/providers';
-import { usd, num, numCompact, ago, duration } from '@/lib/format';
+import { usd, num, numCompact, ago } from '@/lib/format';
 import { SpendChart } from '@/components/SpendChart';
 import { ModelBars } from '@/components/ModelBars';
 import { CreditCard } from '@/components/CreditCard';
+import { LimitsBody } from '@/components/LimitsCard';
 import { Segmented } from '@/components/Segmented';
 import { CountUp } from '@/components/CountUp';
 import { PageHead } from '@/components/PageHead';
@@ -22,6 +24,41 @@ import { IconCheck, IconChevron, IconClock, IconWarning } from '@/components/Ico
 export const metadata = { title: 'Overview' };
 
 const i = (n: number) => ({ '--i': n }) as CSSProperties;
+
+/** Whether everything World Guide depends on is working, one line per kind of service. */
+async function Services({ session }: { session: Session }) {
+  const { groups, found } = await session.cached('connections', connections);
+  const failing = [...groups.flatMap((g) => g.items), ...found].filter((c) => c.health.state === 'failing');
+  const seen = groups.flatMap((g) => {
+    const working = g.items.filter((c) => c.health.state === 'ok').length;
+    return working && !g.items.some((c) => c.health.state === 'failing') ? [{ title: g.title, working }] : [];
+  });
+  return (
+    <>
+      {failing.map((c) => (
+        <FastLink key={c.id} href={`/connections#${c.id}`} className="mini-row">
+          <span className="list-main"><strong>{c.name}</strong><span className="footnote">{c.usedFor}</span></span>
+          <span className="badge bad"><IconWarning /> Failing</span>
+        </FastLink>
+      ))}
+      {seen.map((g) => (
+        <p key={g.title} className="row" style={{ padding: '6px 0', fontSize: '0.875rem' }}><i className="status-dot" aria-hidden /> <span className="list-main">{g.title}</span><span className="muted num">{g.working} working</span></p>
+      ))}
+    </>
+  );
+}
+
+const Loading = ({ children }: { children: ReactNode }) => <p className="footnote" aria-busy>{children}</p>;
+
+const JOB_BADGE: Record<JobStatus['state'], { tone: string; word: string; icon: typeof IconCheck }> = {
+  ok: { tone: 'good', word: 'OK', icon: IconCheck },
+  waiting: { tone: 'warn', word: 'Waiting', icon: IconClock },
+  failed: { tone: 'bad', word: 'Failed', icon: IconWarning },
+};
+function JobBadge({ job: j }: { job: JobStatus }) {
+  const { tone, word, icon: Icon } = JOB_BADGE[j.state];
+  return <span className={`badge ${tone}`} title={j.state === 'waiting' ? 'Today’s budget for searches is used up. It goes on tomorrow.' : j.last_error ?? undefined}><Icon /> {word}</span>;
+}
 
 export default async function Overview({ searchParams }: { searchParams: Promise<{ range?: string }> }) {
   const session = await requirePagePermission('spend:read', '/');
@@ -40,11 +77,12 @@ export default async function Overview({ searchParams }: { searchParams: Promise
     cached('hot', () => hotPlaces()),
     cached('jobs', () => jobStatus()),
   ]);
-  // Scheduled jobs (uid "system") cost money but aren't anyone's usage, so they stay out of the per-user figure.
+  // Background jobs (uid "system") cost money but aren't anyone's usage, so they stay out of the per-user figure.
   const perUser = summary.activeUsers ? (summary.cost - summary.systemCost) / summary.activeUsers : 0;
   const prevPerUser = summary.prevActiveUsers ? (summary.prevCost - summary.prevSystemCost) / summary.prevActiveUsers : 0;
-  const perGuide = summary.guides ? summary.cost / summary.guides : 0;
-  const prevPerGuide = summary.prevGuides ? summary.prevCost / summary.prevGuides : 0;
+  const perGuide = summary.guides ? summary.guideCost / summary.guides : 0;
+  const prevPerGuide = summary.prevGuides ? summary.prevGuideCost / summary.prevGuides : 0;
+  const trending = places.filter((p) => heatOf(p.score, p.level)).slice(0, 5);
 
   return (
     <>
@@ -76,7 +114,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       </section>
 
       <section className="grid grid-main section">
-        <div className="card enter" style={i(5)}>
+        <div className="card fill enter" style={i(5)}>
           <div className="card-head">
             <h2 className="title-3">Daily spend</h2>
             <span className="footnote num">{num(summary.guides)} guides · {numCompact(summary.inputTokens + summary.outputTokens)} tokens · {numCompact(summary.characters)} characters spoken</span>
@@ -85,23 +123,38 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         </div>
         <div className="card enter" style={i(6)}>
           <div className="card-head"><h2 className="title-3">By model</h2><span className="footnote">last {days} days</span></div>
-          <ModelBars models={models} empty="No usage in this period." />
+          <ModelBars models={models} empty="No usage in this period." limit={6} />
         </div>
       </section>
 
+      {/* These two wait for the backend or count every trace, so the rest of the page doesn't wait for them. */}
       <section className="grid grid-3 section">
+        <div className="card enter" style={i(6)}>
+          <div className="card-head"><h2 className="title-3">Spending limits</h2><span className="footnote">this month</span></div>
+          <Suspense fallback={<Loading>Asking the backend</Loading>}><LimitsBody session={session} /></Suspense>
+        </div>
         <CreditCard use={credits.use} resetDay={credits.resetDay} canEdit={session.can('appusers:write')} />
+        <div className="card enter" style={i(6)}>
+          <div className="card-head">
+            <h2 className="title-3">Connections</h2>
+            <FastLink href="/connections" className="btn plain small">See all <IconChevron width={11} height={11} /></FastLink>
+          </div>
+          <Suspense fallback={<Loading>Checking</Loading>}><Services session={session} /></Suspense>
+        </div>
+      </section>
+
+      <section className="grid grid-2 section">
         <div className="card enter" style={i(6)}>
           <div className="card-head">
             <h2 className="title-3">Trending now</h2>
             <FastLink href="/discover" className="btn plain small">See all <IconChevron width={11} height={11} /></FastLink>
           </div>
-          {places.length ? places.slice(0, 5).map((p) => (
+          {trending.length ? trending.map((p) => (
             <FastLink key={p.id} href={`/discover#place-${encodeURIComponent(p.id)}`} className="mini-row">
-              <span className="list-main"><strong>{p.name}</strong><span className="footnote">{p.city ?? 'City unknown'}</span></span>
+              <span className="list-main"><strong>{p.name}</strong><span className="footnote">{[p.city, p.reasons[0]].filter(Boolean).join(' · ') || 'City unknown'}</span></span>
               <HeatBadge heat={heatOf(p.score, p.level)} />
             </FastLink>
-          )) : <p className="footnote">No place is trending yet. The hot meter fills this in after its first run.</p>}
+          )) : <p className="footnote">No place is trending yet. World Guide looks an area up when someone opens it in the app.</p>}
         </div>
         <div className="card enter" style={i(6)}>
           <div className="card-head"><h2 className="title-3">Background jobs</h2><span className="footnote">last 30 days</span></div>
@@ -109,13 +162,11 @@ export default async function Overview({ searchParams }: { searchParams: Promise
             <div key={j.job} className="mini-row">
               <span className="list-main">
                 <strong>{jobLabel(j.job)}</strong>
-                <span className="footnote">{ago(j.last_at)}, took {duration(j.last_ms)} · {num(j.runs)} runs{j.cost ? ` · ${usd(j.cost)}` : ''}</span>
+                <span className="footnote">{[ago(j.last_at), `${num(j.runs)} runs`, j.failed ? `${num(j.failed)} failed` : null, j.cost ? usd(j.cost) : null].filter(Boolean).join(' · ')}</span>
               </span>
-              {j.last_ok
-                ? <span className="badge good"><IconCheck /> OK</span>
-                : <span className="badge bad" title={j.last_error ?? undefined}><IconWarning /> Failed</span>}
+              <JobBadge job={j} />
             </div>
-          )) : <p className="footnote row"><IconClock width={16} height={16} /> No job has run yet.</p>}
+          )) : <p className="footnote">Nothing has run yet. Looking for events and trends starts when someone opens an area in the app.</p>}
         </div>
       </section>
 

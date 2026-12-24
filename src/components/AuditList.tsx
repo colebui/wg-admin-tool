@@ -1,26 +1,25 @@
 'use client';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { IconChevron, IconCompass, IconEyeSlash, IconGear, IconKey, IconList, IconLock, IconPerson, IconRefresh, IconShield, IconUsers, IconWarning } from './Icons';
 
 /** One entry, already masked and put into words on the server. */
 export interface AuditItem {
-  id: number;
+  id: string;
   action: string;
   target: string | null;
   by: string;
   ago: string;
   outcome: 'success' | 'denied' | 'failure';
-  time: string;
-  ip: string;
-  agent: string;
-  details: string;
-  hash: string;
-  prev: string;
+  /** Shown at the end of the row, such as "#1042". */
+  number?: string;
+  /** What opens under the row. */
+  facts: [label: string, value: string][];
 }
 
 const ICON: [string, typeof IconList][] = [
   ['scim.group', IconUsers], ['group.', IconUsers], ['scim.', IconShield], ['admin.', IconShield], ['token.', IconKey], ['auth.', IconPerson], ['appuser.', IconPerson],
   ['access.', IconLock], ['sync.', IconRefresh], ['privacy.', IconEyeSlash], ['event.', IconCompass], ['settings.', IconGear],
+  ['budget.', IconWarning], ['account.', IconPerson], ['trial.', IconPerson], ['subscription.', IconPerson],
 ];
 
 function Entry({ e }: { e: AuditItem }) {
@@ -35,19 +34,14 @@ function Entry({ e }: { e: AuditItem }) {
           <strong><span className="mono">{e.action}</span>{e.target ? <span className="muted"> · {e.target}</span> : null}</strong>
           <span className="footnote">{e.by} · {e.ago}</span>
         </div>
-        {e.outcome !== 'success' ? <span className={`badge ${e.outcome === 'denied' ? 'bad' : 'warn'}`}>{e.outcome === 'denied' ? 'Denied' : 'Failed'}</span> : null}
-        <span className="caption mono">#{e.id}</span>
+        {e.outcome !== 'success' ? <span className={`badge ${e.outcome === 'denied' ? 'bad' : 'warn'}`}>{e.action.startsWith('budget.') ? 'Reached' : e.outcome === 'denied' ? 'Denied' : 'Failed'}</span> : null}
+        {e.number ? <span className="caption mono">{e.number}</span> : null}
         <IconChevron className="chev disclosure" />
       </summary>
       <div style={{ padding: '0 16px 16px 62px' }}>
         {seen ? (
           <dl className="kv">
-            <dt>Time</dt><dd>{e.time}</dd>
-            <dt>IP</dt><dd>{e.ip}</dd>
-            <dt>User agent</dt><dd>{e.agent}</dd>
-            <dt>Details</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{e.details}</dd>
-            <dt>Hash</dt><dd>{e.hash}</dd>
-            <dt>Previous</dt><dd>{e.prev}</dd>
+            {e.facts.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{value}</dd></Fragment>)}
           </dl>
         ) : null}
       </div>

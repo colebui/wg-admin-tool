@@ -305,9 +305,12 @@ describe('when the reader got each part of a guide', () => {
 
   it('uses the milestones the backend reports', () => {
     expect(milestonesOf({ ...base, spans, milestones: { firstWordsMs: 900, photosMs: 1200, firstAudioMs: null, guideMs: 5000 } })).toEqual({ firstWords: 900, photos: 1200, firstAudio: null, complete: 5000 });
+    const planner = { ...base, route: '/itineraryChat', cache: null, spans: [], milestones: { firstWordsMs: 800, photosMs: null, firstAudioMs: null, guideMs: 4000 } };
+    expect(milestonesOf(planner)).toEqual({ firstWords: 800, photos: null, firstAudio: null, complete: 4000 });
   });
   it('works them out from the spans of older traces', () => {
-    expect(milestonesOf({ ...base, spans })).toEqual({ firstWords: 1500, photos: 5300, firstAudio: null, complete: 9000 }); // narration failed
+    // The old backend sent photos with its last message, however soon it had found them. Its narration failed here.
+    expect(milestonesOf({ ...base, spans })).toEqual({ firstWords: 1500, photos: 9000, firstAudio: null, complete: 9000 });
     expect(milestonesOf({ ...base, route: '/getPlaceContent', spans: spans.map((s) => ({ ...s, events: s.depth ? s.events : [] })) }).firstWords).toBe(9000); // not streamed: all at once
     expect(milestonesOf({ ...base, cache: 'hit', durationMs: 400, spans: spans.slice(0, 1) })).toEqual({ firstWords: 180, photos: null, firstAudio: null, complete: 180 });
   });

@@ -1,123 +1,128 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import { requirePagePermission } from '@/lib/session';
-import { spendSummary, dailySpend, byModel, topUsers, parseRange, RANGES } from '@/lib/spend';
-import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
-import { usd, num, numCompact, pctChange, ago } from '@/lib/format';
+import { spendSummary, dailySpend, byModel, topUsers, parseRange, rangeOptions, RANGES } from '@/lib/spend';
+import { elevenLabsCredits } from '@/lib/credits';
+import { getSetting } from '@/lib/settings';
+import { heatOf, hotPlaces, jobStatus } from '@/lib/discover';
+import { jobLabel } from '@/lib/providers';
+import { usd, num, numCompact, ago, duration } from '@/lib/format';
 import { SpendChart } from '@/components/SpendChart';
+import { ModelBars } from '@/components/ModelBars';
+import { CreditCard } from '@/components/CreditCard';
 import { Segmented } from '@/components/Segmented';
 import { CountUp } from '@/components/CountUp';
-import { Sensitive } from '@/components/Sensitive';
-import { Avatar } from '@/components/Avatar';
-import { IconArrowDown, IconArrowUp, IconChevron } from '@/components/Icons';
+import { PageHead } from '@/components/PageHead';
+import { Person } from '@/components/Person';
+import { Delta } from '@/components/Delta';
+import { FastLink } from '@/components/FastLink';
+import { HeatBadge } from '@/components/Heat';
+import { IconCheck, IconChevron, IconClock, IconWarning } from '@/components/Icons';
 
 export const metadata = { title: 'Overview' };
 
-function Delta({ current, previous, upIsGood = false }: { current: number; previous: number; upIsGood?: boolean }) {
-  const p = pctChange(current, previous);
-  if (p === null || Math.abs(p) < 0.005) return <span className="stat-delta flat">No change</span>;
-  const up = p > 0;
-  const cls = up ? (upIsGood ? 'up-good' : 'up-bad') : upIsGood ? 'down-bad' : 'down-good';
-  return (
-    <span className={`stat-delta ${cls}`}>
-      {up ? <IconArrowUp width={12} height={12} /> : <IconArrowDown width={12} height={12} />}
-      {Math.abs(p * 100).toFixed(1)}% <span className="muted" style={{ fontWeight: 500 }}>vs prior</span>
-    </span>
-  );
-}
+const i = (n: number) => ({ '--i': n }) as CSSProperties;
 
 export default async function Overview({ searchParams }: { searchParams: Promise<{ range?: string }> }) {
   const session = await requirePagePermission('spend:read', '/');
   const range = parseRange((await searchParams).range);
   const days = RANGES[range];
-  const [summary, daily, models, top] = await Promise.all([spendSummary(days), dailySpend(days), byModel(days), topUsers(days, { limit: 8 })]);
+  const { cached } = session;
+  const [summary, daily, models, top, credits, places, jobs] = await Promise.all([
+    cached(`spend:${days}`, () => spendSummary(days)),
+    cached(`daily:${days}`, () => dailySpend(days)),
+    cached(`models:${days}`, () => byModel(days)),
+    cached(`top:${days}`, () => topUsers(days, { limit: 8 })),
+    cached('credits', async () => {
+      const plan = await getSetting('elevenlabs_credits');
+      return { use: await elevenLabsCredits(plan), resetDay: plan?.resetDay ?? 1 };
+    }),
+    cached('hot', () => hotPlaces()),
+    cached('jobs', () => jobStatus()),
+  ]);
   // Scheduled jobs (uid "system") cost money but aren't anyone's usage, so they stay out of the per-user figure.
   const perUser = summary.activeUsers ? (summary.cost - summary.systemCost) / summary.activeUsers : 0;
   const prevPerUser = summary.prevActiveUsers ? (summary.prevCost - summary.prevSystemCost) / summary.prevActiveUsers : 0;
   const perGuide = summary.guides ? summary.cost / summary.guides : 0;
   const prevPerGuide = summary.prevGuides ? summary.prevCost / summary.prevGuides : 0;
-  const maxModel = Math.max(...models.map((m) => m.cost), 0.0001);
 
   return (
     <>
-      <div className="page-head enter">
-        <div>
-          <h1 className="large-title">Overview</h1>
-          <p className="subhead">What World Guide spends on AI and Maps calls, per provider and per user.</p>
-        </div>
-        <Segmented
-          label="Date range"
-          value={range}
-          options={Object.keys(RANGES).map((k) => ({ value: k, label: k.replace('d', ' days'), href: `/?range=${k}` }))}
-        />
-      </div>
+      <PageHead title="Overview" about="What World Guide spends on AI and Maps calls, per provider and per user.">
+        <Segmented label="Date range" value={range} options={rangeOptions((k) => `/?range=${k}`)} />
+      </PageHead>
 
       <section className="grid grid-4" aria-label="Key figures">
-        <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}>
+        <div className="card stat enter" style={i(1)}>
           <span className="stat-label">Total spend</span>
           <span className="stat-value"><CountUp value={summary.cost} format="usd" /></span>
           <Delta current={summary.cost} previous={summary.prevCost} />
         </div>
-        <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}>
+        <div className="card stat enter" style={i(2)}>
           <span className="stat-label">Active users</span>
           <span className="stat-value"><CountUp value={summary.activeUsers} /></span>
           <Delta current={summary.activeUsers} previous={summary.prevActiveUsers} upIsGood />
         </div>
-        <div className="card stat enter" style={{ '--i': 3 } as CSSProperties}>
+        <div className="card stat enter" style={i(3)}>
           <span className="stat-label">Cost per active user</span>
-          <span className="stat-value">{usd(perUser)}</span>
+          <span className="stat-value"><CountUp value={perUser} format="usd" /></span>
           <Delta current={perUser} previous={prevPerUser} />
         </div>
-        <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}>
+        <div className="card stat enter" style={i(4)}>
           <span className="stat-label">Cost per guide</span>
           <span className="stat-value">{usd(perGuide, true)}</span>
           <Delta current={perGuide} previous={prevPerGuide} />
         </div>
       </section>
 
-      <section className="grid grid-main" style={{ marginTop: 16 }}>
-        <div className="card enter" style={{ '--i': 5 } as CSSProperties}>
+      <section className="grid grid-main section">
+        <div className="card enter" style={i(5)}>
           <div className="card-head">
             <h2 className="title-3">Daily spend</h2>
-            <span className="footnote num">{num(summary.guides)} guides · {numCompact(summary.inputTokens + summary.outputTokens)} tokens · {numCompact(summary.characters)} TTS chars</span>
+            <span className="footnote num">{num(summary.guides)} guides · {numCompact(summary.inputTokens + summary.outputTokens)} tokens · {numCompact(summary.characters)} characters spoken</span>
           </div>
           <SpendChart data={daily} />
         </div>
-        <div className="card enter" style={{ '--i': 6 } as CSSProperties}>
-          <div className="card-head">
-            <h2 className="title-3">By model</h2>
-            <span className="footnote">last {days} days</span>
-          </div>
-          <div className="hbars">
-            {models.map((m, i) => (
-              <div key={`${m.model}-${m.operation}`}>
-                <div className="hbar-top">
-                  <span className="row" style={{ gap: 8, minWidth: 0 }}>
-                    <i className="swatch" style={{ background: providerColor(m.provider) }} />
-                    <span style={{ minWidth: 0 }}>
-                      <strong style={{ fontWeight: 600 }}>{m.model}</strong>{' '}
-                      <span className="footnote">{operationLabel(m.operation)}</span>
-                    </span>
-                  </span>
-                  <span className="num" style={{ fontWeight: 600 }}>{usd(m.cost)}</span>
-                </div>
-                <div className="hbar-track">
-                  <div className="hbar-fill" style={{ width: `${(m.cost / maxModel) * 100}%`, background: providerColor(m.provider), '--i': i } as CSSProperties} />
-                </div>
-                <div className="caption num" style={{ marginTop: 4 }}>
-                  {num(m.calls)} calls · {billedBy(m, numCompact)} · {providerLabel(m.provider)}
-                </div>
-              </div>
-            ))}
-            {models.length === 0 ? <p className="footnote">No usage in this period.</p> : null}
-          </div>
+        <div className="card enter" style={i(6)}>
+          <div className="card-head"><h2 className="title-3">By model</h2><span className="footnote">last {days} days</span></div>
+          <ModelBars models={models} empty="No usage in this period." />
         </div>
       </section>
 
-      <section className="card enter" style={{ marginTop: 16, '--i': 7 } as CSSProperties}>
+      <section className="grid grid-3 section">
+        <CreditCard use={credits.use} resetDay={credits.resetDay} canEdit={session.can('appusers:write')} />
+        <div className="card enter" style={i(6)}>
+          <div className="card-head">
+            <h2 className="title-3">Trending now</h2>
+            <FastLink href="/discover" className="btn plain small">See all <IconChevron width={11} height={11} /></FastLink>
+          </div>
+          {places.length ? places.slice(0, 5).map((p) => (
+            <FastLink key={p.id} href={`/discover#place-${encodeURIComponent(p.id)}`} className="mini-row">
+              <span className="list-main"><strong>{p.name}</strong><span className="footnote">{p.city ?? 'City unknown'}</span></span>
+              <HeatBadge heat={heatOf(p.score, p.level)} />
+            </FastLink>
+          )) : <p className="footnote">No place is trending yet. The hot meter fills this in after its first run.</p>}
+        </div>
+        <div className="card enter" style={i(6)}>
+          <div className="card-head"><h2 className="title-3">Background jobs</h2><span className="footnote">last 30 days</span></div>
+          {jobs.length ? jobs.map((j) => (
+            <div key={j.job} className="mini-row">
+              <span className="list-main">
+                <strong>{jobLabel(j.job)}</strong>
+                <span className="footnote">{ago(j.last_at)}, took {duration(j.last_ms)} · {num(j.runs)} runs{j.cost ? ` · ${usd(j.cost)}` : ''}</span>
+              </span>
+              {j.last_ok
+                ? <span className="badge good"><IconCheck /> OK</span>
+                : <span className="badge bad" title={j.last_error ?? undefined}><IconWarning /> Failed</span>}
+            </div>
+          )) : <p className="footnote row"><IconClock width={16} height={16} /> No job has run yet.</p>}
+        </div>
+      </section>
+
+      <section className="card section enter" style={i(6)}>
         <div className="card-head">
           <h2 className="title-3">Top spenders</h2>
-          <Link href={`/users?range=${range}`} className="btn plain">See all <IconChevron width={12} height={12} /></Link>
+          <FastLink href={`/users?range=${range}`} className="btn plain small">See all <IconChevron width={11} height={11} /></FastLink>
         </div>
         <div className="table-wrap">
           <table className="table">
@@ -127,18 +132,11 @@ export default async function Overview({ searchParams }: { searchParams: Promise
             <tbody>
               {top.map((u) => (
                 <tr key={u.uid}>
-                  <td>
-                    <Link className="cell-link" href={`/users/${encodeURIComponent(u.uid)}`}>
-                      <Avatar id={u.uid} name={session.privacy ? session.mask(u.display_name, 'name') : u.display_name} anonymous={u.is_anonymous} />
-                      <span style={{ minWidth: 0 }}>
-                        <span style={{ display: 'block' }}>{u.is_anonymous ? 'Guest user' : <Sensitive value={u.display_name} kind="name" privacy={session.privacy} />}</span>
-                        <span className="caption"><Sensitive value={u.email ?? u.uid} kind={u.email ? 'email' : 'id'} privacy={session.privacy} /></span>
-                      </span>
-                    </Link>
-                  </td>
+                  {/* Not prefetched: opening a user is recorded in the audit log. */}
+                  <td><Link className="cell-link" href={`/users/${encodeURIComponent(u.uid)}`} prefetch={false}><Person user={u} session={session} /></Link></td>
                   <td>{u.plan === 'subscriber' ? <span className="badge sub">Plus</span> : <span className="badge">Free</span>}</td>
                   <td className="r">{num(u.guides)}</td>
-                  <td className="r" style={{ fontWeight: 600 }}>{usd(u.cost)}</td>
+                  <td className="r strong">{usd(u.cost)}</td>
                   <td className="r muted">{ago(u.last_at)}</td>
                 </tr>
               ))}

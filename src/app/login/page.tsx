@@ -4,7 +4,7 @@ import { demoSignInOpen } from '@/lib/demo-login';
 import { getSession } from '@/lib/session';
 import { demoSignIn } from '../actions';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
-import { IconGlobe, IconMicrosoft, IconWarning, IconChevron } from '@/components/Icons';
+import { BrandMark, IconMicrosoft, IconWarning, IconChevron } from '@/components/Icons';
 
 export const metadata = { title: 'Sign in' };
 
@@ -28,18 +28,17 @@ const PERSONAS = [
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   if (await getSession()) redirect('/');
   const [{ error }, personas] = await Promise.all([searchParams, demoSignInOpen()]);
+  const message = error && Object.hasOwn(ERRORS, error) ? ERRORS[error] : null;
   return (
-    <main className="auth">
+    <main className="auth" data-intro="">
       <div className="auth-card enter">
-        <div className="auth-icon"><IconGlobe /></div>
+        <div className="auth-icon"><BrandMark /></div>
         <div>
           <h1 className="title-2">World Guide Admin</h1>
           <p className="subhead" style={{ marginTop: 6 }}>Sign in with your work account to manage spend, users and access.</p>
         </div>
         <PublicDemoBanner />
-        {error && ERRORS[error] ? (
-          <div className="notice bad" role="alert" style={{ textAlign: 'left' }}><IconWarning /><span>{ERRORS[error]}</span></div>
-        ) : null}
+        {message ? <div className="notice bad" role="alert" style={{ textAlign: 'left' }}><IconWarning /><span>{message}</span></div> : null}
         <a className={`btn large block ${config.entra.configured ? 'primary' : ''}`} href="/auth/login" aria-disabled={!config.entra.configured}>
           <IconMicrosoft width={18} height={18} /> Sign in with Microsoft
         </a>

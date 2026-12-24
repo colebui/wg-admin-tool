@@ -1,54 +1,55 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import { requirePagePermission } from '@/lib/session';
-import { parseRange, RANGES } from '@/lib/spend';
-import { perfSummary, stepStats, typicalGeneration, dailyLatency, topFailures, slowTraces, hasTraces, spanLabel, STEP_LABEL, MIN_PRIOR_SAMPLE } from '@/lib/traces';
+import { parseRange, rangeOptions, RANGES } from '@/lib/spend';
+import {
+  perfSummary, stepStats, typicalGeneration, dailyLatency, topFailures, slowTraces, hasTraces, releaseDays, routeLabel, spanLabel, STEP_LABEL, MIN_PRIOR_SAMPLE, type Anatomy,
+} from '@/lib/traces';
+import { appSpeed, guideSpeed, pageSpeed } from '@/lib/speed';
 import { syncStatus, NOT_DEPLOYED } from '@/lib/worldguide';
-import { duration, pct, num, usd, ago, pctChange } from '@/lib/format';
+import { duration, pct, num, usd, ago, date } from '@/lib/format';
 import { Segmented } from '@/components/Segmented';
-import { Sensitive } from '@/components/Sensitive';
-import { Avatar } from '@/components/Avatar';
+import { PageHead } from '@/components/PageHead';
+import { Delta } from '@/components/Delta';
+import { Person } from '@/components/Person';
 import { LatencyChart } from '@/components/LatencyChart';
+import { Versus, VersusLegend, verdictLine } from '@/components/Versus';
 import { Waterfall } from '@/components/Waterfall';
 import { TraceStatus } from '@/components/TraceStatus';
-import { IconArrowDown, IconArrowUp, IconPulse, IconWarning } from '@/components/Icons';
+import { IconPulse, IconWarning } from '@/components/Icons';
 
 export const metadata = { title: 'Performance' };
 
-function Delta({ current, previous, upIsGood = false, points = false }: { current: number | null; previous: number | null; upIsGood?: boolean; points?: boolean }) {
-  if (current === null || previous === null) return <span className="stat-delta flat">No prior data</span>;
-  // Rates compare in percentage points; latencies compare relatively.
-  const change = points ? current - previous : pctChange(current, previous);
-  if (change === null || Math.abs(change) < 0.005) return <span className="stat-delta flat">No change</span>;
-  const up = change > 0;
-  const cls = up ? (upIsGood ? 'up-good' : 'up-bad') : upIsGood ? 'down-bad' : 'down-good';
-  return (
-    <span className={`stat-delta ${cls}`}>
-      {up ? <IconArrowUp width={12} height={12} /> : <IconArrowDown width={12} height={12} />}
-      {points ? `${Math.abs(change * 100).toFixed(1)} pts` : `${Math.abs(change * 100).toFixed(1)}%`} <span className="muted" style={{ fontWeight: 500 }}>vs prior</span>
-    </span>
-  );
-}
-
+const i = (n: number) => ({ '--i': n }) as CSSProperties;
 const rate = (n: number, d: number) => (d ? n / d : null);
+
+/** Which steps of a typical guide start before Claude has finished writing. */
+function overlapNote({ rows }: Anatomy): string {
+  const llm = rows.find((r) => r.step === 'llm');
+  const early = llm ? rows.filter((r) => r !== llm && r.start > llm.start && r.start < llm.start + llm.duration * 0.9) : [];
+  if (!early.length) return 'Photos and narration start once the text is written, so the slower of the two sets the end of the request.';
+  const names = [...new Set(early.map((r) => spanLabel(r.name, r.step)))];
+  return `${names.join(' and ')} ${names.length > 1 ? 'start' : 'starts'} while Claude is still writing. Steps overlap, so they don’t add up to the total.`;
+}
 
 export default async function PerformancePage({ searchParams }: { searchParams: Promise<{ range?: string; show?: string }> }) {
   const session = await requirePagePermission('traces:read', '/performance');
+  const { cached } = session;
   const sp = await searchParams;
   const range = parseRange(sp.range);
   const days = RANGES[range];
   const errorsOnly = sp.show === 'errors';
-  const p = session.privacy;
+  const about = 'How long people wait for each part of a guide, where the time goes, and what fails. Straight from the backend’s OpenTelemetry traces.';
 
-  if (!(await hasTraces())) {
-    const sync = (await syncStatus()).find((s) => s.stream === 'traces');
+  if (!(await cached('has-traces', hasTraces))) {
+    const sync = (await cached('sync', syncStatus)).find((s) => s.stream === 'traces');
     return (
       <>
-        <div className="page-head enter"><div><h1 className="large-title">Performance</h1></div></div>
-        <section className="card enter empty" style={{ '--i': 1 } as CSSProperties}>
+        <PageHead title="Performance" about={about} />
+        <section className="card enter empty" style={i(1)}>
           <IconPulse />
-          <h2 className="title-3" style={{ color: 'var(--text)' }}>No traces yet</h2>
-          <p className="footnote" style={{ maxWidth: '34em' }}>
+          <h2 className="title-3">No traces yet</h2>
+          <p>
             {sync?.last_error === NOT_DEPLOYED
               ? 'The World Guide backend is reachable but has no /traces endpoint yet. Deploy the backend with OpenTelemetry tracing, open a place in the app, and run a sync.'
               : 'Traces arrive with the next World Guide sync after the backend serves a guide. Each guide request becomes one trace with a span per step.'}
@@ -58,63 +59,90 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
     );
   }
 
-  const [{ current: s, previous: prev }, steps, typical, daily, failures, slow] = await Promise.all([
-    perfSummary(days), stepStats(days), typicalGeneration(days), dailyLatency(days), topFailures(days), slowTraces(days, { errorsOnly, limit: 12 }),
+  const [{ current: s, previous: prev }, guides, phone, pages, steps, daily, releases, failures, slow] = await Promise.all([
+    cached(`perf:${days}`, () => perfSummary(days)),
+    cached('speed:guides', () => guideSpeed()),
+    cached('speed:phone', () => appSpeed()),
+    pageSpeed(), // this console's own timings don't count as a change to the data, so this one is always asked
+    cached(`steps:${days}`, () => stepStats(days)),
+    cached(`latency:${days}`, () => dailyLatency(days)),
+    cached('releases', releaseDays),
+    cached(`failures:${days}`, () => topFailures(days)),
+    cached(`slow:${days}:${errorsOnly}`, () => slowTraces(days, { errorsOnly, limit: 12 })),
   ]);
+  const typical = await cached(`typical:${days}:${guides.release}`, () => typicalGeneration(days, guides.release));
   const priorOk = prev.generations >= MIN_PRIOR_SAMPLE;
   const errRate = rate(s.errors, s.requests);
-  const prevErrRate = priorOk ? rate(prev.errors, prev.requests) : null;
   const hitRate = rate(s.hits, s.hits + s.generations);
-  const prevHitRate = rate(prev.hits, prev.hits + prev.generations);
   const maxP95 = Math.max(1, ...steps.map((x) => x.p95));
-  const qs = (patch: Record<string, string>) => new URLSearchParams({ range, ...(errorsOnly ? { show: 'errors' } : {}), ...patch }).toString();
 
   return (
     <>
-      <div className="page-head enter">
-        <div>
-          <h1 className="large-title">Performance</h1>
-          <p className="subhead">OpenTelemetry traces from the World Guide backend: how long each step of a guide takes, where it fails, and who waited longest.</p>
-        </div>
-        <Segmented label="Date range" value={range} options={Object.keys(RANGES).map((k) => ({ value: k, label: k.replace('d', ' days'), href: `/performance?${qs({ range: k })}` }))} />
-      </div>
+      <PageHead title="Performance" about={about}>
+        <Segmented label="Date range" value={range} options={rangeOptions((k) => `/performance?${new URLSearchParams({ range: k, ...(errorsOnly ? { show: 'errors' } : {}) })}`)} />
+      </PageHead>
 
       <section className="grid grid-4" aria-label="Key figures">
-        <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}>
+        <div className="card stat enter" style={i(1)}>
+          <span className="stat-label">New guide, median</span>
+          <span className="stat-value">{duration(s.p50Gen)}</span>
+          <span className="caption">{s.firstWords !== null ? `first words after ${duration(s.firstWords)}` : `${num(s.generations)} generated`}</span>
+        </div>
+        <div className="card stat enter" style={i(2)}>
           <span className="stat-label">New guide, p95</span>
           <span className="stat-value">{duration(s.p95Gen)}</span>
           <Delta current={s.p95Gen} previous={priorOk ? prev.p95Gen : null} />
         </div>
-        <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}>
-          <span className="stat-label">New guide, median</span>
-          <span className="stat-value">{duration(s.p50Gen)}</span>
-          <span className="caption">{s.ttfc !== null ? `first words after ${duration(s.ttfc * 1000)}` : `${num(s.generations)} generated`}</span>
+        <div className="card stat enter" style={i(3)}>
+          <span className="stat-label">Saved guides</span>
+          <span className="stat-value">{hitRate === null ? '—' : pct(hitRate, 0)}</span>
+          <span className="caption">ready in {duration(s.p50Hit)} · {num(s.rejected)} hit a limit</span>
         </div>
-        <div className="card stat enter" style={{ '--i': 3 } as CSSProperties}>
+        <div className="card stat enter" style={i(4)}>
           <span className="stat-label">Failed requests</span>
           <span className="stat-value">{errRate === null ? '—' : pct(errRate)}</span>
-          <Delta current={errRate} previous={prevErrRate} points />
-        </div>
-        <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}>
-          <span className="stat-label">Served from cache</span>
-          <span className="stat-value">{hitRate === null ? '—' : pct(hitRate, 0)}</span>
-          <span className="caption">median {duration(s.p50Hit)} · {num(s.rejected)} hit a limit</span>
+          <Delta current={errRate} previous={priorOk ? rate(prev.errors, prev.requests) : null} points />
         </div>
       </section>
 
-      <section className="grid grid-main" style={{ marginTop: 16, alignItems: 'start' }}>
+      <section className="grid grid-2 section" style={{ alignItems: 'start' }}>
+        <div className="card enter" style={i(5)}>
+          <div className="card-head">
+            <h2 className="title-3">Before and now: the backend</h2>
+            <span className="footnote">{guides.release ? `${guides.release}, live since ${date(guides.since)}` : 'no new release yet'}</span>
+          </div>
+          <p className="subhead" style={{ marginBottom: 12 }}>{verdictLine(guides.rows)}</p>
+          <VersusLegend />
+          <Versus rows={guides.rows} />
+        </div>
+        <div className="card enter" style={i(6)}>
+          <div className="card-head">
+            <h2 className="title-3">Before and now: on the phone</h2>
+            <span className="footnote">{phone.release ? `app ${phone.release}` : null}</span>
+          </div>
+          {phone.rows.length ? (
+            <>
+              <p className="subhead" style={{ marginBottom: 12 }}>Timed by the app, from the tap to the screen. Network and drawing are included.</p>
+              <VersusLegend />
+              <Versus rows={phone.rows} />
+            </>
+          ) : <p className="footnote">The app hasn’t sent any timings yet. They start with the version that measures them.</p>}
+        </div>
+      </section>
+
+      <section className="grid grid-main section" style={{ alignItems: 'start' }}>
         <div className="stack">
-          <div className="card enter" style={{ '--i': 5 } as CSSProperties}>
+          <div className="card enter" style={i(6)}>
             <div className="card-head">
-              <h2 className="title-3">New guide latency</h2>
+              <h2 className="title-3">New guides, day by day</h2>
               <span className="footnote num">{num(s.requests)} requests · {num(s.generations)} generated</span>
             </div>
-            <LatencyChart data={daily} />
+            <LatencyChart data={daily} releases={releases} />
           </div>
-          <div className="card enter" style={{ '--i': 7 } as CSSProperties}>
+          <div className="card enter" style={i(6)}>
             <div className="card-head">
               <h2 className="title-3">Anatomy of a typical new guide</h2>
-              <span className="footnote">median of {num(typical.n)} successful generations</span>
+              <span className="footnote">median of {num(typical.n)}{typical.release ? ` on ${typical.release}` : ''}</span>
             </div>
             {typical.rows.length ? (
               <>
@@ -130,30 +158,26 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                     duration: r.duration,
                   }))}
                 />
-                <p className="caption" style={{ marginTop: 12 }}>
-                  Photos and narration start together once the guide text is written, so the slower of the two sets the end of the request. Total median {duration(typical.total)}.
-                </p>
+                <p className="caption" style={{ marginTop: 12 }}>{overlapNote(typical)} Total median {duration(typical.total)}.</p>
               </>
             ) : <p className="footnote">No successful generations in this period.</p>}
           </div>
         </div>
         <div className="stack">
-          <div className="card enter" style={{ '--i': 6 } as CSSProperties}>
+          <div className="card enter" style={i(6)}>
             <div className="card-head">
               <h2 className="title-3">By step</h2>
               <span className="footnote">p95, last {days} days</span>
             </div>
             <div className="hbars">
-              {steps.map((x, i) => (
+              {steps.map((x) => (
                 <div key={x.step}>
                   <div className="hbar-top">
-                    <strong style={{ fontWeight: 600 }}>{STEP_LABEL[x.step] ?? x.step}</strong>
-                    <span className="num" style={{ fontWeight: 600 }}>{duration(x.p95)}</span>
+                    <strong className="strong">{STEP_LABEL[x.step] ?? x.step}</strong>
+                    <span className="num strong">{duration(x.p95)}</span>
                   </div>
-                  <div className="hbar-track">
-                    <div className="hbar-fill" style={{ width: `${(x.p95 / maxP95) * 100}%`, background: 'var(--accent)', '--i': i } as CSSProperties} />
-                  </div>
-                  <div className="caption num" style={{ marginTop: 4, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(x.p95 / maxP95) * 100}%`, background: 'var(--accent)' }} /></div>
+                  <div className="caption num row wrap" style={{ marginTop: 4, gap: 6 }}>
                     median {duration(x.p50)} · {num(x.calls)} calls
                     {x.errors ? <span className="badge bad" style={{ height: 18 }}><IconWarning /> {pct(x.errors / x.calls)} failed</span> : null}
                   </div>
@@ -161,34 +185,30 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
               ))}
             </div>
           </div>
-          <div className="card enter" style={{ '--i': 8 } as CSSProperties}>
+          <div className="card enter" style={i(6)}>
             <div className="card-head">
               <h2 className="title-3">Top failures</h2>
               <span className="footnote">failed steps</span>
             </div>
-            {failures.length === 0 ? <p className="footnote">Nothing failed in this period.</p> : (
-              <div className="stack" style={{ gap: 14 }}>
-                {failures.map((f) => (
-                  <Link key={`${f.step}-${f.error_type}`} href={`/performance/${f.last_trace}`} className="fail-row" style={{ display: 'block' }}>
-                    <div className="row" style={{ justifyContent: 'space-between' }}>
-                      <strong style={{ fontWeight: 600 }}>{STEP_LABEL[f.step ?? ''] ?? f.name}</strong>
-                      <span className="badge bad"><IconWarning /> {num(f.count)}</span>
-                    </div>
-                    <p className="caption" style={{ overflowWrap: 'anywhere' }}>
-                      <span className="mono">{f.error_type ?? 'error'}</span>{f.message ? ` · ${f.message}` : ''} · last {ago(f.last_at)}
-                    </p>
-                  </Link>
-                ))}
-              </div>
-            )}
+            {failures.length === 0 ? <p className="footnote">Nothing failed in this period.</p> : failures.map((f) => (
+              <Link key={`${f.step}-${f.error_type}`} href={`/performance/${f.last_trace}`} prefetch={false} className="mini-row">
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <strong className="strong">{STEP_LABEL[f.step ?? ''] ?? f.name}</strong>
+                  <span className="caption" style={{ display: 'block', overflowWrap: 'anywhere' }}>
+                    <span className="mono">{f.error_type ?? 'error'}</span>{f.message ? ` · ${f.message}` : ''} · last {ago(f.last_at)}
+                  </span>
+                </span>
+                <span className="badge bad"><IconWarning /> {num(f.count)}</span>
+              </Link>
+            ))}
           </div>
         </div>
       </section>
 
-      <section className="card enter" style={{ marginTop: 16, '--i': 9 } as CSSProperties}>
+      <section className="card section enter" style={i(6)}>
         <div className="card-head">
           <h2 className="title-3">{errorsOnly ? 'Recent failed requests' : 'Slowest requests'}</h2>
-          <Segmented label="Show" value={errorsOnly ? 'errors' : 'slow'} options={[
+          <Segmented label="Requests" value={errorsOnly ? 'errors' : 'slow'} options={[
             { value: 'slow', label: 'Slowest', href: `/performance?${new URLSearchParams({ range })}` },
             { value: 'errors', label: 'Failed', href: `/performance?${new URLSearchParams({ range, show: 'errors' })}` },
           ]} />
@@ -202,25 +222,20 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
               {slow.map((t) => (
                 <tr key={t.trace_id}>
                   <td>
-                    {t.uid && t.uid !== 'deleted' ? (
-                      <span className="row" style={{ gap: 10 }}>
-                        <Avatar id={t.uid} name={p ? session.mask(t.display_name, 'name') : t.display_name} anonymous={t.is_anonymous ?? true} />
-                        <span style={{ minWidth: 0 }}>
-                          <span style={{ display: 'block' }}>{t.is_anonymous || !t.display_name ? 'Guest user' : <Sensitive value={t.display_name} kind="name" privacy={p} />}</span>
-                          <span className="caption"><Sensitive value={t.email ?? t.uid} kind={t.email ? 'email' : 'id'} privacy={p} /></span>
-                        </span>
-                      </span>
-                    ) : <span className="muted">{t.uid === 'deleted' ? 'Deleted account' : 'Not signed in'}</span>}
+                    {t.uid && t.uid !== 'deleted'
+                      ? <Person user={{ ...t, uid: t.uid, is_anonymous: t.is_anonymous ?? true }} session={session} />
+                      : <span className="muted">{t.uid === 'deleted' ? 'Deleted account' : 'Not signed in'}</span>}
                   </td>
                   <td>
-                    <Link className="cell-link" href={`/performance/${t.trace_id}`} style={{ display: 'block' }}>
-                      {t.route === '/itineraryChat' ? 'Trip planner' : t.route === '/streamPlaceContent' ? 'Streamed guide' : 'Guide'}{' '}
-                      {t.cache === 'hit' ? <span className="badge">Cached</span> : t.cache === 'miss' ? <span className="badge sub">New</span> : null}
+                    {/* Not prefetched: opening a trace is recorded in the audit log. */}
+                    <Link className="cell-link" href={`/performance/${t.trace_id}`} prefetch={false} style={{ display: 'block' }}>
+                      {routeLabel(t.route)}{' '}
+                      {t.cache === 'hit' ? <span className="badge">Saved</span> : t.cache === 'miss' ? <span className="badge sub">New</span> : null}
                       {t.tier === 'premium' ? <> <span className="badge sub">Premium</span></> : null}
                       <span className="caption mono" style={{ display: 'block' }}>{t.trace_id.slice(0, 12)}… · {t.span_count} spans</span>
                     </Link>
                   </td>
-                  <td className="r" style={{ fontWeight: 600 }}>{duration(t.duration_ms)}</td>
+                  <td className="r strong">{duration(t.duration_ms)}</td>
                   <td className="r">{t.cost ? usd(t.cost, true) : '—'}</td>
                   <td><TraceStatus status={t.status} code={t.status_code} /></td>
                   <td className="r muted">{ago(t.occurred_at)}</td>
@@ -230,6 +245,32 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           </table>
         </div>
         {slow.length === 0 ? <div className="empty">No {errorsOnly ? 'failed requests' : 'requests'} in this period.</div> : null}
+      </section>
+
+      <section className="card section enter" style={i(6)}>
+        <div className="card-head">
+          <h2 className="title-3">This dashboard</h2>
+          <span className="footnote">last 30 days, timed in the browser</span>
+        </div>
+        {pages.length ? (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Page</th><th className="r">Clicks</th><th className="r">Click to page, median</th><th className="r">p95</th><th className="r">First opened</th><th className="r">Until drawn, median</th></tr></thead>
+              <tbody>
+                {pages.map((p) => (
+                  <tr key={p.page}>
+                    <td className="mono">{p.page}</td>
+                    <td className="r">{num(p.opens)}</td>
+                    <td className="r strong">{duration(p.p50)}</td>
+                    <td className="r">{duration(p.p95)}</td>
+                    <td className="r">{num(p.loads)}</td>
+                    <td className="r">{duration(p.load_p50)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="footnote">Nothing measured yet. Every page opened here is timed from the click until it is drawn.</p>}
       </section>
     </>
   );

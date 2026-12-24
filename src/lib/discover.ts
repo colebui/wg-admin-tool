@@ -7,9 +7,9 @@ import type { Recurrence } from './worldguide';
 
 /** Same words, thresholds and colors as the badge in the app (docs/UI-GUIDE.md §2). */
 export const HEAT = [
-  { level: 'on_fire', label: 'On fire', from: 80 },
-  { level: 'hot', label: 'Hot', from: 60 },
-  { level: 'warming_up', label: 'Warming up', from: 40 },
+  { level: 'on_fire', label: 'On fire', from: 80, color: 'var(--fire)' },
+  { level: 'hot', label: 'Hot', from: 60, color: 'var(--hot)' },
+  { level: 'warming_up', label: 'Warming up', from: 40, color: 'var(--warming)' },
 ] as const;
 export type HeatLevel = (typeof HEAT)[number]['level'];
 
@@ -129,8 +129,8 @@ export const sureness = (confidence: number | null): { label: string; tone: 'goo
 /** What an alert can be about, in series order. The last two start once the app has something to send. */
 export const ALERT_KINDS = [
   { key: 'favorite', label: 'Favorites', color: 'var(--series-1)' },
-  { key: 'popular', label: 'Popular places', color: 'var(--series-3)' },
-  { key: 'hot', label: 'Trending', color: 'var(--series-2)' },
+  { key: 'popular', label: 'Popular places', color: 'var(--series-2)' },
+  { key: 'hot', label: 'Trending', color: 'var(--series-3)' },
   { key: 'event', label: 'Events', color: 'var(--series-4)' },
 ] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number]['key'];

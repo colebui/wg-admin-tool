@@ -3,14 +3,16 @@ import { notFound } from 'next/navigation';
 import { ViewTransition, type CSSProperties } from 'react';
 import { requirePagePermission, auditAs } from '@/lib/session';
 import { getAppUser, userTotals, dailySpend, byModel, recentEvents, appAuditFor } from '@/lib/spend';
-import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
+import { operationLabel, providerColor } from '@/lib/providers';
 import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
-import { userPerf, slowTraces } from '@/lib/traces';
+import { routeLabel, userPerf, slowTraces } from '@/lib/traces';
 import { TraceStatus } from '@/components/TraceStatus';
 import { maskJson } from '@/lib/mask';
 import { SpendChart } from '@/components/SpendChart';
+import { ModelBars } from '@/components/ModelBars';
 import { Sensitive } from '@/components/Sensitive';
-import { Avatar } from '@/components/Avatar';
+import { PersonAvatar } from '@/components/Person';
+import { FastLink } from '@/components/FastLink';
 import { BudgetForm, ResetTrialButton, Locked } from '@/components/ActionForms';
 import { IconBack } from '@/components/Icons';
 
@@ -27,24 +29,23 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
   await auditAs(session, { action: 'appuser.view', targetType: 'app_user', targetId: uid, details: { masked: session.privacy } });
 
   const canTraces = session.can('traces:read');
-  const [totals, daily, models, events, appAudit, perf, slow] = await Promise.all([
-    userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, 40), appAuditFor(uid),
-    canTraces ? userPerf(uid, 30) : Promise.resolve(null), canTraces ? slowTraces(30, { uid, limit: 4 }) : Promise.resolve([]),
-  ]);
+  const [totals, daily, models, events, appAudit, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
+    Promise.all([
+      userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, 40), appAuditFor(uid),
+      canTraces ? userPerf(uid, 30) : null, canTraces ? slowTraces(30, { uid, limit: 4 }) : [],
+    ]),
+  );
   const p = session.privacy;
   const shownName = user.auth_deleted && !user.display_name ? 'Deleted account' : user.is_anonymous ? 'Guest user' : null;
   const budgetPct = user.monthly_budget_usd ? totals.month / user.monthly_budget_usd : null;
-  const maxModel = Math.max(...models.map((m) => m.cost), 0.0001);
   const canWrite = session.can('appusers:write');
 
   return (
     <>
-      <Link href="/users" className="btn plain enter" style={{ marginLeft: -8, marginBottom: 8 }}><IconBack width={14} height={14} /> App users</Link>
+      <FastLink href="/users" className="btn plain enter" style={{ marginLeft: -8, marginBottom: 8 }}><IconBack width={14} height={14} /> App users</FastLink>
 
       <section className="card enter" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-        <ViewTransition name={`avatar-${uid}`}>
-          <Avatar id={uid} name={p ? session.mask(user.display_name, 'name') : user.display_name} size="lg" anonymous={user.is_anonymous || !user.display_name} />
-        </ViewTransition>
+        <ViewTransition name={`avatar-${uid}`}><PersonAvatar user={user} session={session} size="lg" /></ViewTransition>
         <div style={{ flex: 1, minWidth: 220 }}>
           <h1 className="title-2">{shownName ?? <Sensitive value={user.display_name} kind="name" privacy={p} />}</h1>
           <p className="subhead"><Sensitive value={user.email} kind="email" privacy={p} fallback="No email (anonymous sign-in)" /></p>
@@ -59,7 +60,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
         </div>
       </section>
 
-      <section className="grid grid-4" style={{ marginTop: 16 }}>
+      <section className="grid grid-4 section">
         <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}><span className="stat-label">This month</span><span className="stat-value">{usd(totals.month)}</span>
           {budgetPct !== null ? <span className="caption">of {usd(user.monthly_budget_usd!)} budget</span> : <span className="caption">No budget set</span>}</div>
         <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}><span className="stat-label">Lifetime</span><span className="stat-value">{usd(totals.lifetime)}</span><span className="caption">since {date(totals.first_at)}</span></div>
@@ -67,7 +68,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
         <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}><span className="stat-label">Avg per guide</span><span className="stat-value">{usd(totals.guides ? totals.lifetime / totals.guides : 0, true)}</span><span className="caption">all providers</span></div>
       </section>
 
-      <section className="grid grid-main" style={{ marginTop: 16 }}>
+      <section className="grid grid-main section">
         <div className="stack">
           <div className="card enter" style={{ '--i': 5 } as CSSProperties}>
             <div className="card-head"><h2 className="title-3">Daily spend</h2><span className="footnote">last 30 days</span></div>
@@ -75,21 +76,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
           </div>
           <div className="card enter" style={{ '--i': 6 } as CSSProperties}>
             <div className="card-head"><h2 className="title-3">Where it goes</h2><span className="footnote">last 90 days, per model</span></div>
-            <div className="hbars">
-              {models.map((m, i) => (
-                <div key={`${m.model}-${m.operation}`}>
-                  <div className="hbar-top">
-                    <span className="row" style={{ gap: 8 }}><i className="swatch" style={{ background: providerColor(m.provider) }} /><strong style={{ fontWeight: 600 }}>{m.model}</strong><span className="footnote">{operationLabel(m.operation)}</span></span>
-                    <span className="num" style={{ fontWeight: 600 }}>{usd(m.cost)}</span>
-                  </div>
-                  <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(m.cost / maxModel) * 100}%`, background: providerColor(m.provider), '--i': i } as CSSProperties} /></div>
-                  <div className="caption num" style={{ marginTop: 4 }}>
-                    {num(m.calls)} calls · {billedBy(m, num)} · {providerLabel(m.provider)}
-                  </div>
-                </div>
-              ))}
-              {models.length === 0 ? <p className="footnote">No usage yet.</p> : null}
-            </div>
+            <ModelBars models={models} empty="No usage yet." />
           </div>
         </div>
 
@@ -122,17 +109,15 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
               <p className="caption" style={{ marginBottom: 12 }}>
                 New guides: median {duration(perf.p50)}, p95 {duration(perf.p95)} · {num(perf.requests)} requests{perf.errors ? `, ${num(perf.errors)} failed` : ''}
               </p>
-              <div className="stack" style={{ gap: 10 }}>
-                {slow.map((t) => (
-                  <Link key={t.trace_id} href={`/performance/${t.trace_id}`} className="row" style={{ justifyContent: 'space-between' }}>
-                    <span style={{ minWidth: 0 }}>
-                      <strong style={{ fontWeight: 600 }}>{duration(t.duration_ms)}</strong>{' '}
-                      <span className="caption">{t.cache === 'hit' ? 'cached' : 'new guide'} · {ago(t.occurred_at)}</span>
-                    </span>
-                    <TraceStatus status={t.status} code={t.status_code} />
-                  </Link>
-                ))}
-              </div>
+              {slow.map((t) => (
+                <Link key={t.trace_id} href={`/performance/${t.trace_id}`} prefetch={false} className="mini-row">
+                  <span className="list-main">
+                    <strong>{duration(t.duration_ms)}</strong>
+                    <span className="footnote">{routeLabel(t.route)}{t.cache === 'hit' ? ', saved' : t.cache === 'miss' ? ', new' : ''} · {ago(t.occurred_at)}</span>
+                  </span>
+                  <TraceStatus status={t.status} code={t.status_code} />
+                </Link>
+              ))}
             </div>
           ) : null}
           <div className="card enter" style={{ '--i': 7 } as CSSProperties}>
@@ -141,7 +126,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
               <div className="stack" style={{ gap: 12 }}>
                 {appAudit.map((e) => (
                   <div key={e.id}>
-                    <div className="row" style={{ justifyContent: 'space-between' }}><strong style={{ fontWeight: 600 }}>{e.action}</strong><span className="caption">{ago(e.occurred_at)}</span></div>
+                    <div className="row" style={{ justifyContent: 'space-between' }}><strong className="strong">{e.action}</strong><span className="caption">{ago(e.occurred_at)}</span></div>
                     <p className="caption">by {e.actor_type}{e.actor_email ? <> (<Sensitive value={e.actor_email} kind="email" privacy={p} />)</> : null} via {e.source} · <span className="mono" style={{ overflowWrap: 'anywhere' }}>{JSON.stringify(maskJson(e.details, p))}</span></p>
                   </div>
                 ))}
@@ -151,7 +136,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
         </div>
       </section>
 
-      <section className="card enter" style={{ marginTop: 16, '--i': 8 } as CSSProperties}>
+      <section className="card section enter" style={{ '--i': 6 } as CSSProperties}>
         <div className="card-head"><h2 className="title-3">Recent calls</h2><span className="footnote">every paid API call, newest first</span></div>
         <div className="table-wrap">
           <table className="table">

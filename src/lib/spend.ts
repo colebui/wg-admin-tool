@@ -3,7 +3,9 @@ import { NOT_PEOPLE, PROVIDERS } from './providers';
 
 export const RANGES = { '7d': 7, '30d': 30, '90d': 90 } as const;
 export type RangeKey = keyof typeof RANGES;
-export const parseRange = (v: string | undefined): RangeKey => (v && v in RANGES ? (v as RangeKey) : '30d');
+export const parseRange = (v: string | undefined): RangeKey => (v && Object.hasOwn(RANGES, v) ? (v as RangeKey) : '30d');
+/** The date range control's options, each leading to the same page with another range. */
+export const rangeOptions = (href: (k: RangeKey) => string) => (Object.keys(RANGES) as RangeKey[]).map((k) => ({ value: k, label: `${RANGES[k]} days`, href: href(k) }));
 
 /** Window [start, end) ending at the end of today (UTC), and the window before it. */
 function windows(days: number) {
@@ -53,7 +55,7 @@ export async function spendSummary(days: number): Promise<SpendSummary> {
   return row!;
 }
 
-export interface DailyPoint {
+export type DailyPoint = {
   day: string; // YYYY-MM-DD
   openai: number;
   elevenlabs: number;
@@ -62,7 +64,7 @@ export interface DailyPoint {
   /** Every provider without its own chart color. */
   other: number;
   total: number;
-}
+};
 
 export async function dailySpend(days: number, uid?: string): Promise<DailyPoint[]> {
   const { start, end } = windows(days);

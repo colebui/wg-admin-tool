@@ -2,12 +2,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { CSSProperties, ReactNode } from 'react';
 import { requirePagePermission, auditAs } from '@/lib/session';
-import { getTrace, traceSpans, traceCost, spanLabel, type SpanRow } from '@/lib/traces';
+import { getTrace, traceSpans, traceCost, routeLabel, spanLabel, type SpanRow } from '@/lib/traces';
 import { duration, dateTime, num, numCompact, usd } from '@/lib/format';
 import { operationLabel } from '@/lib/providers';
 import { maskJson, maskPlacePath } from '@/lib/mask';
 import { Sensitive } from '@/components/Sensitive';
-import { Avatar } from '@/components/Avatar';
+import { Person } from '@/components/Person';
+import { FastLink } from '@/components/FastLink';
 import { Waterfall } from '@/components/Waterfall';
 import { TraceStatus } from '@/components/TraceStatus';
 import { IconBack } from '@/components/Icons';
@@ -72,35 +73,36 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
 
   const [spans, cost] = await Promise.all([traceSpans(id), trace.request_id ? traceCost(trace.request_id) : Promise.resolve([])]);
   const p = session.privacy;
-  const llm = spans.find((s) => s.step === 'llm' && s.status !== 'error');
-  const ttfc = llm?.attributes['gen_ai.response.time_to_first_chunk'];
+  const reader = [['First words', trace.first_words_ms], ['Photos', trace.photos_ms], ['Narration', trace.first_audio_ms], ['Whole guide', trace.complete_ms]] as const;
+  const milestones = trace.cache === 'miss' ? reader.filter(([, ms]) => ms !== null) : [];
   const failed = spans.filter((s) => s.status === 'error' && s.depth > 0);
   const totalCost = cost.reduce((a, c) => a + c.cost_usd, 0);
 
   return (
     <>
-      <Link href="/performance" className="btn plain enter" style={{ marginLeft: -8, marginBottom: 8 }}><IconBack width={14} height={14} /> Performance</Link>
+      <FastLink href="/performance" className="btn plain enter" style={{ marginLeft: -8, marginBottom: 8 }}><IconBack width={14} height={14} /> Performance</FastLink>
 
       <section className="card enter" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 240 }}>
           <h1 className="title-2">
-            {trace.route === '/itineraryChat' ? 'Trip planner reply' : trace.route === '/streamPlaceContent' ? 'Streamed guide' : 'Guide request'}{' '}
-            {trace.cache === 'hit' ? <span className="badge">Cached</span> : trace.cache === 'miss' ? <span className="badge sub">New guide</span> : null}
+            {routeLabel(trace.route)}{' '}
+            {trace.cache === 'hit' ? <span className="badge">Saved</span> : trace.cache === 'miss' ? <span className="badge sub">New</span> : null}
           </h1>
           <p className="caption" style={{ marginTop: 4 }}>
             <span className="mono">{trace.name}</span> · {dateTime(trace.occurred_at)} · trace <span className="mono">{trace.trace_id}</span>
             {trace.place_id ? <> · place <span className="mono"><Sensitive value={trace.place_id} kind="id" privacy={p} /></span></> : null}
+            {trace.service_release ? <> · release <span className="mono">{trace.service_release}</span></> : null}
             {trace.service_revision ? <> · revision <span className="mono">{trace.service_revision}</span></> : null}
           </p>
         </div>
         <TraceStatus status={trace.status} code={trace.status_code} />
       </section>
 
-      <section className="grid grid-4" style={{ marginTop: 16 }}>
+      <section className="grid grid-4 section">
         <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}>
           <span className="stat-label">Duration</span>
           <span className="stat-value">{duration(trace.duration_ms)}</span>
-          <span className="caption">{typeof ttfc === 'number' ? `first words after ${duration(ttfc * 1000)}` : `${num(trace.span_count)} spans`}</span>
+          <span className="caption">{trace.cache === 'hit' && trace.complete_ms !== null ? `the reader had it after ${duration(trace.complete_ms)}` : `${num(trace.span_count)} spans`}</span>
         </div>
         <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}>
           <span className="stat-label">Cost</span>
@@ -115,22 +117,24 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
         <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}>
           <span className="stat-label">User</span>
           {trace.uid && trace.uid !== 'deleted' ? (
-            <Link href={`/users/${encodeURIComponent(trace.uid)}`} className="row" style={{ gap: 10, marginTop: 4 }}>
-              <Avatar id={trace.uid} name={p ? session.mask(trace.display_name, 'name') : trace.display_name} anonymous={trace.is_anonymous ?? true} />
-              <span style={{ minWidth: 0 }}>
-                <span style={{ display: 'block', fontWeight: 600 }}>{trace.is_anonymous || !trace.display_name ? 'Guest user' : <Sensitive value={trace.display_name} kind="name" privacy={p} />}</span>
-                <span className="caption"><Sensitive value={trace.email ?? trace.uid} kind={trace.email ? 'email' : 'id'} privacy={p} /></span>
-              </span>
+            <Link href={`/users/${encodeURIComponent(trace.uid)}`} prefetch={false} style={{ marginTop: 4 }}>
+              <Person user={{ ...trace, uid: trace.uid, is_anonymous: trace.is_anonymous ?? true }} session={session} />
             </Link>
           ) : <span className="stat-value" style={{ fontSize: '1.25rem' }}>{trace.uid === 'deleted' ? 'Deleted' : 'Not signed in'}</span>}
         </div>
       </section>
 
-      <section className="card enter" style={{ marginTop: 16, '--i': 5 } as CSSProperties}>
+      <section className="card section enter" style={{ '--i': 5 } as CSSProperties}>
         <div className="card-head">
           <h2 className="title-3">Timeline</h2>
           <span className="footnote">{num(trace.span_count)} spans{failed.length ? ` · ${failed.length} failed` : ''} · open a row for its attributes</span>
         </div>
+        {milestones.length ? (
+          <div className="moments">
+            <span className="caption">The reader got</span>
+            {milestones.map(([label, ms]) => <span key={label}>{label} <strong className="strong num">{duration(ms)}</strong></span>)}
+          </div>
+        ) : null}
         <Waterfall
           total={trace.duration_ms}
           rows={spans.map((s) => ({
@@ -152,7 +156,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
       </section>
 
       {cost.length ? (
-        <section className="card enter" style={{ marginTop: 16, '--i': 6 } as CSSProperties}>
+        <section className="card section enter" style={{ '--i': 6 } as CSSProperties}>
           <div className="card-head"><h2 className="title-3">What this guide cost</h2><span className="footnote">usage_events with the same request id</span></div>
           <div className="table-wrap">
             <table className="table">

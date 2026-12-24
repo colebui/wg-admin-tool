@@ -1,0 +1,86 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { EventVisibility } from './ActionForms';
+import { Chips, cityOptions } from './Chips';
+import { IconExternal, IconEyeSlash } from './Icons';
+
+export interface EventRow {
+  id: string;
+  title: string;
+  place: string;
+  city: string | null;
+  from: string | null;
+  to: string | null;
+  /** "Every Thursday" or "Dec 31". */
+  repeats: string;
+  category: string | null;
+  sure: { label: string; tone: 'good' | 'warn' | '' };
+  source: { label: string; href: string | null } | null;
+  checked: string | null;
+  hidden: boolean;
+}
+export interface EventDayRows {
+  key: string;
+  title: string;
+  note: string;
+  rows: EventRow[];
+}
+
+const HIDDEN = ' hidden';
+
+/** What's on at places, grouped by the day it's next on. Editors can take an event out of the app. */
+export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: boolean }) {
+  const [pick, setPick] = useState('');
+  const [target, setTarget] = useState<string | null>(null);
+
+  // A link such as /discover?show=events#event-abc (from search) shows and marks that event.
+  useEffect(() => {
+    const show = () => {
+      if (!window.location.hash.startsWith('#event-')) return;
+      const id = decodeURIComponent(window.location.hash.slice('#event-'.length));
+      setPick('');
+      setTarget(id);
+      requestAnimationFrame(() => document.getElementById(`event-${id}`)?.scrollIntoView({ block: 'center' }));
+    };
+    show();
+    window.addEventListener('hashchange', show);
+    return () => window.removeEventListener('hashchange', show);
+  }, []);
+
+  const every = days.flatMap((d) => d.rows);
+  const hidden = every.filter((r) => r.hidden).length;
+  const cities = cityOptions(every);
+  const chips = [...(cities.length ? cities : [{ value: '', label: 'All', n: every.length }]), ...(hidden ? [{ value: HIDDEN, label: 'Hidden', n: hidden }] : [])];
+  const wanted = (r: EventRow) => (pick === HIDDEN ? r.hidden : !pick || r.city === pick);
+
+  return (
+    <>
+      {chips.length > 1 ? <div style={{ marginBottom: 20 }}><Chips label="Filter events" options={chips} value={pick} onPick={setPick} /></div> : null}
+      {days.map((d) => ({ ...d, rows: d.rows.filter(wanted) })).filter((d) => d.rows.length).map((d) => (
+        <section key={d.key}>
+          <h2 className="day-head">{d.title} <span>{d.note}</span></h2>
+          <div className="list">
+            {d.rows.map((r) => (
+              <div key={r.id} id={`event-${r.id}`} className="event-row" data-hidden={r.hidden} data-target={target === r.id || undefined}>
+                <span className="event-time"><strong>{r.from ?? 'All day'}</strong>{r.to ? <span className="caption">to {r.to}</span> : null}</span>
+                <span className="event-bar" />
+                <div className="event-main list-main">
+                  <strong>{r.title}</strong>
+                  <span className="footnote">{[r.place, r.city, r.repeats].filter(Boolean).join(' · ')}</span>
+                </div>
+                <div className="event-side">
+                  {r.category ? <span className="badge">{r.category}</span> : null}
+                  {r.hidden ? <span className="badge warn"><IconEyeSlash /> Hidden</span> : <span className={`badge ${r.sure.tone}`} title={r.checked ? `Last checked ${r.checked}` : undefined}>{r.sure.label}</span>}
+                  {r.source?.href ? (
+                    <a className="btn small" href={r.source.href} target="_blank" rel="noreferrer noopener" aria-label={`Where this was found: ${r.source.label}`}><IconExternal /> Source</a>
+                  ) : null}
+                  {canHide ? <EventVisibility id={r.id} title={r.title} hidden={r.hidden} /> : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}

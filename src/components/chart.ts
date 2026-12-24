@@ -1,0 +1,62 @@
+// What the charts share: measuring, round axis steps, day labels, and moving through days by pointer or keyboard.
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+
+/** A round tick step (1, 2, 2.5 or 5 x 10^n) giving about four gridlines. */
+export function niceStep(max: number, fallback = 1) {
+  const raw = max > 0 ? max / 4 : fallback / 4;
+  const exp = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / exp;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * exp;
+}
+
+/** The axis top and its ticks for a peak value. */
+export function axis(peak: number, fallback = 1, whole = false) {
+  const step = whole ? Math.max(1, Math.ceil(niceStep(peak, fallback))) : niceStep(peak, fallback);
+  const max = Math.max(step, Math.ceil(peak / step) * step);
+  return { step, max, ticks: Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step) };
+}
+
+export const dayLabel = (day: string, long = false) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(long ? { weekday: 'short' } : {}), timeZone: 'UTC' });
+
+/** Draws at the container's real width, so labels stay 11px on a phone instead of shrinking with the picture. */
+export function useWidth(initial: number) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(initial);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry!.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [box, width] as const;
+}
+
+/** The day being read, from the pointer (by position, so nobody has to hit a thin mark) or the arrow keys. */
+export function useDay(count: number, dayAt: (x: number) => number, width: number) {
+  const [day, setDay] = useState<number | null>(null);
+  const clamp = (i: number) => Math.max(0, Math.min(count - 1, i));
+  const point = (e: PointerEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setDay(clamp(dayAt(((e.clientX - rect.left) / rect.width) * width)));
+  };
+  return {
+    day: day === null || day >= count ? null : day,
+    on: {
+      tabIndex: 0,
+      onPointerMove: point,
+      onPointerDown: point,
+      onPointerLeave: () => setDay(null),
+      onFocus: (e: { currentTarget: SVGSVGElement }) => e.currentTarget.matches(':focus-visible') && setDay(count - 1),
+      onBlur: () => setDay(null),
+      onKeyDown: (e: KeyboardEvent<SVGSVGElement>) => {
+        const next = { ArrowLeft: (day ?? count) - 1, ArrowRight: (day ?? -1) + 1, Home: 0, End: count - 1 }[e.key];
+        if (e.key === 'Escape') setDay(null);
+        if (next === undefined) return;
+        e.preventDefault();
+        setDay(clamp(next));
+      },
+    },
+  };
+}

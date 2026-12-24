@@ -1,17 +1,17 @@
 'use client';
 import { useActionState, useEffect, useState } from 'react';
 import {
-  setBudget, resetTrial, setAdminRole, setGroupRole, revokeAdminSessions, createScimToken, revokeScimToken,
+  setBudget, setCreditLimit, setEventHidden, resetTrial, setAdminRole, setGroupRole, revokeAdminSessions, createScimToken, revokeScimToken,
   runSync, verifyChain, type ActionState,
 } from '@/app/actions';
 import { SubmitButton } from './SubmitButton';
 import { Sheet } from './Sheet';
-import { IconCheck, IconCheckSeal, IconKey, IconLock, IconRefresh, IconWarning } from './Icons';
+import { IconCheck, IconCheckSeal, IconEye, IconEyeSlash, IconKey, IconLock, IconPencil, IconRefresh, IconWarning } from './Icons';
 import { ROLES, ROLE_LABEL, type Role } from '@/lib/rbac';
 
 export function Status({ state }: { state: ActionState }) {
-  if (state.error) return <div className="notice bad enter" role="alert"><IconWarning /><span>{state.error}</span></div>;
-  if (state.ok) return <div className="notice good enter" role="status"><IconCheck /><span>{state.ok}</span></div>;
+  if (state.error) return <div className="notice bad pop" role="alert"><IconWarning /><span>{state.error}</span></div>;
+  if (state.ok) return <div className="notice good pop" role="status"><IconCheck /><span>{state.ok}</span></div>;
   return null;
 }
 
@@ -55,6 +55,73 @@ export function ResetTrialButton({ uid, usedDays }: { uid: string; usedDays: num
           <div className="sheet-actions">
             <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
             <SubmitButton className="btn primary">Reset trial</SubmitButton>
+          </div>
+        </form>
+      </Sheet>
+    </>
+  );
+}
+
+/** Sets what the ElevenLabs plan allows per month, for the credit meter. */
+export function CreditLimitButton({ monthly, resetDay }: { monthly: number | null; resetDay: number }) {
+  const [open, setOpen] = useState(false);
+  const [state, action] = useActionState(setCreditLimit, {});
+  useEffect(() => {
+    if (state.ok) setOpen(false);
+  }, [state]);
+  return (
+    <>
+      <button type="button" className="btn plain small" onClick={() => setOpen(true)}><IconPencil /> {monthly ? 'Edit limit' : 'Set limit'}</button>
+      <Sheet open={open} onClose={() => setOpen(false)} label="ElevenLabs credit limit">
+        <h2 className="title-3">ElevenLabs credits</h2>
+        <p className="subhead">What your plan allows per month, and the day it starts over. Both are on the subscription page at ElevenLabs. This only sets the meter here and doesn’t change the plan.</p>
+        <form action={action} className="stack" style={{ gap: 12 }}>
+          <label className="footnote" htmlFor="monthly">Credits per month</label>
+          <input id="monthly" name="monthly" className="input num" inputMode="numeric" placeholder="No limit" defaultValue={monthly ?? ''} autoFocus />
+          <label className="footnote" htmlFor="resetDay">Starts over on day of the month</label>
+          <input id="resetDay" name="resetDay" className="input num" type="number" min={1} max={31} defaultValue={resetDay} style={{ width: 110 }} />
+          {state.error ? <Status state={state} /> : null}
+          <div className="sheet-actions">
+            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <SubmitButton className="btn primary">Save</SubmitButton>
+          </div>
+        </form>
+      </Sheet>
+    </>
+  );
+}
+
+/** Takes an event out of the app, after asking why, or puts it back. */
+export function EventVisibility({ id, title, hidden }: { id: string; title: string; hidden: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [state, action] = useActionState(setEventHidden, {});
+  useEffect(() => {
+    if (state.ok) setOpen(false);
+  }, [state]);
+  if (hidden) {
+    return (
+      <form action={action}>
+        <input type="hidden" name="id" value={id} />
+        <input type="hidden" name="hidden" value="false" />
+        <SubmitButton className="btn small"><IconEye /> Bring back</SubmitButton>
+        {state.error ? <Status state={state} /> : null}
+      </form>
+    );
+  }
+  return (
+    <>
+      <button type="button" className="btn small" onClick={() => setOpen(true)} aria-label={`Hide ${title}`}><IconEyeSlash /> Hide</button>
+      <Sheet open={open} onClose={() => setOpen(false)} label="Hide event">
+        <h2 className="title-3">Hide “{title}”?</h2>
+        <p className="subhead">It disappears from the app for everyone, and stays away when the job that looks for events finds it again. You can bring it back here.</p>
+        <form action={action} className="stack" style={{ gap: 12 }}>
+          <input type="hidden" name="id" value={id} />
+          <input type="hidden" name="hidden" value="true" />
+          <input name="reason" className="input" placeholder="Reason (e.g. the bar stopped doing this)" aria-label="Reason" maxLength={200} autoFocus />
+          {state.error ? <Status state={state} /> : null}
+          <div className="sheet-actions">
+            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <SubmitButton className="btn danger">Hide event</SubmitButton>
           </div>
         </form>
       </Sheet>

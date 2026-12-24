@@ -28,6 +28,7 @@ with `PUBLIC_DEMO=true`:
 |---|---|---|
 | `signIn` | 10 / minute | Demo persona buttons and **Sign in with Microsoft** |
 | `write` | 30 / minute | Every server action (budgets, trial resets, role changes, hiding an event, audit verify…) |
+| `search` | 120 / minute | The search panel (`/api/search`) |
 | `timing` | 20 / minute | What open pages report about their own speed (`/api/timings`) |
 
 Limits live in `src/lib/rate-limit.ts`. Vercel's Firewall can add an edge rate limit on top if the

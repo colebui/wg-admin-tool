@@ -4,7 +4,7 @@
 //   2. validates input, 3. makes the change, 4. writes an audit entry (in the same transaction where possible).
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { query, one, tx } from '@/lib/db';
+import { query, one, tx, type Queryable } from '@/lib/db';
 import { config } from '@/lib/config';
 import { ROLES, type Role } from '@/lib/rbac';
 import { listAdmins, getAdmin, adminLabel } from '@/lib/admins';
@@ -16,7 +16,7 @@ import { getSetting, setSetting } from '@/lib/settings';
 import { requestMeta } from '@/lib/request';
 import { allowRequest } from '@/lib/rate-limit';
 import {
-  auditAs, createSession, destroySession, getSession, requirePermission, ForbiddenError,
+  auditAs, createSession, destroySession, getSession, requirePermission, ForbiddenError, type Session,
 } from '@/lib/session';
 
 export interface ActionState {
@@ -89,6 +89,14 @@ export async function demoSignIn(formData: FormData) {
   redirect('/');
 }
 
+/** What World Guide's backend would write in its own log. Only for the demo, which has no backend. */
+const demoAppLog = (session: Session, action: string, targetUid: string | null, details: object, db: Queryable) =>
+  db.query(
+    `insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, target_uid, source, details)
+     values (gen_random_uuid()::text, now(), $1, 'admin', $2, $3, $4, 'admin_api', $5)`,
+    [action, session.admin.id, session.admin.email, targetUid, details],
+  );
+
 // ---------- App users ----------
 
 export async function setBudget(_: ActionState, formData: FormData): Promise<ActionState> {
@@ -133,13 +141,7 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
     }
     await tx(async (db) => {
       await db.query(`update app_users set used_days = '{}' where uid = $1`, [uid]);
-      if (simulated) {
-        await db.query(
-          `insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, target_uid, source, details)
-           values (gen_random_uuid()::text, now(), 'trial.reset', 'admin', $1, $2, $3, 'demo', $4)`,
-          [session.admin.id, session.admin.email, uid, { previousUsedDays, reason: reason ?? null }],
-        );
-      }
+      if (simulated) await demoAppLog(session, 'trial.reset', uid, { previousUsedDays, reason: reason ?? null }, db);
       await auditAs(session, { action: 'appuser.trial.reset', targetType: 'app_user', targetId: uid, details: { previousUsedDays: previousUsedDays.length, reason: reason ?? null, simulated } }, db);
     });
     revalidatePath(`/users/${uid}`);
@@ -175,7 +177,7 @@ export async function setEventHidden(_: ActionState, formData: FormData): Promis
     const session = await requirePermission('events:write', action);
     const id = String(formData.get('id') ?? '');
     const reason = String(formData.get('reason') ?? '').trim().slice(0, 200) || undefined;
-    const event = await one<{ title: string; place_name: string }>('select title, place_name from local_events where id = $1', [id]);
+    const event = await one<{ title: string; place_id: string | null; place_name: string }>('select title, place_id, place_name from local_events where id = $1', [id]);
     if (!event) return fail('That event is gone. It may have been replaced by the last sync.');
     const target = { action, targetType: 'event', targetId: id, targetName: `${event.title}, ${event.place_name}` };
     const api = WorldGuideApi.fromEnv();
@@ -191,6 +193,7 @@ export async function setEventHidden(_: ActionState, formData: FormData): Promis
     }
     await tx(async (db) => {
       await db.query('update local_events set hidden = $2 where id = $1', [id, hidden]);
+      if (!api) await demoAppLog(session, action, null, { eventId: id, placeId: event.place_id, title: event.title, reason: reason ?? null }, db);
       await auditAs(session, { ...target, details: { reason: reason ?? null, simulated: !api } }, db);
     });
     revalidatePath('/discover');

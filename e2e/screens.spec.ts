@@ -35,6 +35,11 @@ test('an editor takes an event out of the app and brings it back, both on the re
   await expect(hidden).toContainText('event.hide');
   await hidden.locator('summary').click();
   await expect(hidden).toContainText('The bar stopped doing this');
+
+  // World Guide's own log has it too, with the event's name.
+  await page.goto('/audit?log=app&action=event.');
+  await expect(page.locator('details.admin-row').nth(0)).toContainText(`event.unhide · ${title}`);
+  await expect(page.locator('details.admin-row').nth(1)).toContainText(`event.hide · ${title}`);
 });
 
 test('search finds a place from the keyboard and opens it', async ({ page }) => {

@@ -3,7 +3,7 @@ import { requireSession } from '@/lib/session';
 import { config } from '@/lib/config';
 import { listTokens } from '@/lib/tokens';
 import Link from 'next/link';
-import { syncStatus, TRACES_NOT_DEPLOYED } from '@/lib/worldguide';
+import { syncStatus, NOT_DEPLOYED } from '@/lib/worldguide';
 import { permissionsFor, PERMISSIONS, ROLE_LABEL } from '@/lib/rbac';
 import { adminLabel } from '@/lib/admins';
 import { ago } from '@/lib/format';
@@ -121,7 +121,7 @@ export default async function SettingsPage() {
                 const label = { users: 'Users', usage: 'Usage events', audit: 'App audit events', traces: 'Traces (OpenTelemetry)' }[stream];
                 return (
                   <Row key={stream} label={label}>
-                    {s?.last_error === TRACES_NOT_DEPLOYED
+                    {s?.last_error === NOT_DEPLOYED
                       ? <span className="badge warn" title={s.last_error}><IconWarning /> Backend not deployed</span>
                       : s?.last_error ? <span className="badge bad" title={s.last_error}>Error</span> : s?.last_ok_at ? `synced ${ago(s.last_ok_at)}` : 'never synced'}
                   </Row>

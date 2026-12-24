@@ -1,9 +1,17 @@
-// Pull sync from the World Guide backend's adminApi (contract: world-tour-guide docs/usage-and-audit.md).
+// Pull sync from the World Guide backend's adminApi (contracts: world-tour-guide docs/usage-and-audit.md
+// and docs/tracing.md).
+//
+// Every kind of data is one entry in STREAMS below: where it is, how it is read, and how it is stored.
+// Adding one means adding an entry and its table. Two rules keep an older console working with a newer
+// backend and the other way round: fields the console doesn't know are ignored, and a stream the backend
+// doesn't have yet (404) is noted as "not deployed" without failing the rest.
 import { one, query, tx, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
 
 type Fetch = typeof fetch;
+
+// ---------- What the backend sends ----------
 
 interface ApiUsageEvent {
   id: string;
@@ -69,7 +77,9 @@ export interface ApiTrace {
   model?: string | null;
   spanCount?: number;
   errorCount?: number;
-  service?: { revision?: string | null };
+  service?: { revision?: string | null; release?: string | null };
+  /** When the reader got each part, in ms from the start of the request. Not on older traces. */
+  milestones?: { firstWordsMs?: number | null; photosMs?: number | null; firstAudioMs?: number | null; guideMs?: number | null } | null;
   anonymizedAt?: string | null;
   spans?: ApiSpan[];
 }
@@ -87,11 +97,86 @@ interface ApiUser {
   lastSignInAt?: string | null;
 }
 
+export interface ApiHotPlace {
+  id: string;
+  placeId?: string | null;
+  name: string;
+  city?: string | null;
+  score: number;
+  level?: string | null;
+  trend?: { weekPct?: number | null; monthPct?: number | null } | null;
+  reasons?: string[];
+  signals?: { source?: string; label?: string; value?: string }[];
+  computedAt?: string | null;
+  firstSeenAt?: string | null;
+}
+
+export interface ApiLocalEvent {
+  id: string;
+  placeId?: string | null;
+  placeName: string;
+  city?: string | null;
+  title: string;
+  category?: string | null;
+  recurrence?: Record<string, unknown>;
+  timeZone?: string | null;
+  source?: string | null;
+  sourceUrl?: string | null;
+  confidence?: number | null;
+  lastVerifiedAt?: string | null;
+  expiresAt?: string | null;
+  hidden?: boolean;
+}
+
+export interface ApiJobRun {
+  id: string;
+  job: string;
+  occurredAt: string;
+  durationMs?: number;
+  ok?: boolean;
+  itemsRead?: number;
+  itemsWritten?: number;
+  costUsd?: number;
+  error?: string | null;
+}
+
+export interface ApiAlertDay {
+  day: string;
+  updatedAt?: string | null;
+  usersOn?: number;
+  sessions?: number;
+  minutesOn?: number;
+  muted?: number;
+  sent?: Record<string, number>;
+  opened?: Record<string, number>;
+  ended?: Record<string, number>;
+  settings?: Record<string, Record<string, number>>;
+}
+
+export interface ApiTiming {
+  id: string;
+  occurredAt: string;
+  action: string;
+  durationMs: number;
+  release?: string | null;
+  cache?: string | null;
+  network?: string | null;
+}
+
+// ---------- The API client ----------
+
 export class WorldGuideApiError extends Error {
+  /** status is 0 when there was no answer at all. */
   constructor(message: string, public status: number) {
     super(message);
   }
 }
+
+export interface ApiActor {
+  id: string;
+  email: string | null;
+}
+const actorBody = (a: ApiActor) => ({ id: a.id, ...(a.email ? { email: a.email } : {}) });
 
 export class WorldGuideApi {
   constructor(
@@ -106,32 +191,116 @@ export class WorldGuideApi {
   }
 
   private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const what = `${init.method ?? 'GET'} ${path.split('?')[0]}`;
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       ...init,
       headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json', ...init.headers },
       signal: AbortSignal.timeout(20_000),
+    }).catch((err: unknown) => {
+      throw new WorldGuideApiError(`World Guide API ${what} got no answer: ${err instanceof Error ? err.message : String(err)}`, 0);
     });
     if (!res.ok) {
       const body = await res.text().catch(() => '');
-      throw new WorldGuideApiError(`World Guide API ${init.method ?? 'GET'} ${path.split('?')[0]} failed: ${res.status} ${body.slice(0, 200)}`, res.status);
+      throw new WorldGuideApiError(`World Guide API ${what} failed: ${res.status} ${body.slice(0, 200)}`, res.status);
     }
     return (await res.json()) as T;
   }
 
-  page<K extends 'events' | 'users'>(path: '/usage' | '/audit' | '/users' | '/traces', key: K, cursor: string | null, limit: number) {
+  async page(path: string, rowsKey: string, cursor: string | null, limit: number): Promise<{ rows: unknown[]; nextCursor: string | null }> {
     const qs = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) });
-    return this.call<Record<K, unknown[]> & { nextCursor: string | null }>(`${path}?${qs}`);
+    const body = await this.call<Record<string, unknown>>(`${path}?${qs}`);
+    const rows = body[rowsKey];
+    // Without this check, an answer in another shape would read as "nothing there", and streams that
+    // replace their table would empty it.
+    if (!Array.isArray(rows)) throw new WorldGuideApiError(`World Guide API GET ${path} sent no "${rowsKey}" list`, 502);
+    return { rows, nextCursor: typeof body.nextCursor === 'string' && body.nextCursor ? body.nextCursor : null };
   }
 
-  resetTrial(uid: string, actor: { id: string; email: string | null }, reason?: string) {
+  resetTrial(uid: string, actor: ApiActor, reason?: string) {
     return this.call<{ ok: true; previousUsedDays: string[] }>(`/users/${encodeURIComponent(uid)}/reset-trial`, {
       method: 'POST',
-      body: JSON.stringify({ actor: { id: actor.id, ...(actor.email ? { email: actor.email } : {}) }, ...(reason ? { reason } : {}) }),
+      body: JSON.stringify({ actor: actorBody(actor), ...(reason ? { reason } : {}) }),
+    });
+  }
+
+  /** Hides an event from everyone using the app, or brings it back. */
+  setEventHidden(id: string, hidden: boolean, actor: ApiActor, reason?: string) {
+    return this.call<{ ok: true }>(`/local-events/${encodeURIComponent(id)}/hide`, {
+      method: 'POST',
+      body: JSON.stringify({ actor: actorBody(actor), hidden, ...(reason ? { reason } : {}) }),
     });
   }
 }
 
-const isoOrNull = (v: string | null | undefined) => (v ? new Date(v) : null);
+// ---------- Reading what it sends ----------
+
+const isoOrNull = (v: string | null | undefined) => {
+  if (!v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+/** For rows that must have a time. Better one clear error than a paid call filed under the wrong day. */
+const when = (v: string, id: string) => {
+  const d = isoOrNull(v);
+  if (!d) throw new Error(`Row ${id} has no valid time`);
+  return d;
+};
+const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const numOrNull = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const count = (v: unknown) => Math.max(0, Math.round(num(v)));
+const text = (v: unknown, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+/** Links to event pages come from the open web, so only http(s) ones are kept: never javascript: or data:. */
+export function webUrl(v: unknown): string | null {
+  const s = text(v, 1000);
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface Milestones {
+  firstWords: number | null;
+  photos: number | null;
+  firstAudio: number | null;
+  complete: number | null;
+}
+
+/**
+ * When the reader got each part of a guide. The backend says so on newer traces. For older ones it is
+ * worked out from the spans (006_discover_and_speed.sql does the same for traces stored before it):
+ * a saved guide arrives with the first byte, a streamed new one shows words from Claude's first chunk,
+ * and anything else arrives when the request ends.
+ */
+export function milestonesOf(t: ApiTrace): Milestones {
+  const none = { firstWords: null, photos: null, firstAudio: null, complete: null };
+  if (t.status === 'error' || (t.cache !== 'hit' && t.cache !== 'miss')) return none;
+  if (t.milestones) {
+    const m = t.milestones;
+    return { firstWords: numOrNull(m.firstWordsMs), photos: numOrNull(m.photosMs), firstAudio: numOrNull(m.firstAudioMs), complete: numOrNull(m.guideMs) };
+  }
+  const spans = t.spans ?? [];
+  const eventAt = (name: string, from: ApiSpan[]) => {
+    const at = from.flatMap((s) => (s.events ?? []) as { name?: string; offsetMs?: number }[]).filter((e) => e?.name === name).map((e) => numOrNull(e.offsetMs)).filter((x) => x !== null);
+    return at.length ? Math.min(...at) : null;
+  };
+  const endOf = (step: string) => {
+    const ends = spans.filter((s) => s.step === step && s.depth === 1 && s.status !== 'error').map((s) => num(s.startOffsetMs) + num(s.durationMs));
+    return ends.length ? Math.max(...ends) : null;
+  };
+  const total = num(t.durationMs);
+  const firstByte = eventAt('wg.first_byte', spans.filter((s) => num(s.depth) === 0));
+  if (t.cache === 'hit') return { ...none, firstWords: firstByte ?? total, complete: firstByte ?? total };
+  const firstChunk = t.route === '/streamPlaceContent' ? eventAt('gen_ai.first_chunk', spans.filter((s) => s.step === 'llm')) : null;
+  return { firstWords: firstChunk ?? firstByte ?? total, photos: endOf('photos'), firstAudio: endOf('tts'), complete: total };
+}
+
+// ---------- Storing it ----------
+// Each writer returns how many rows were new or changed, except where noted.
 
 export async function upsertUsers(db: Queryable, users: ApiUser[]) {
   for (const u of users) {
@@ -161,7 +330,7 @@ export async function insertUsage(db: Queryable, events: ApiUsageEvent[]) {
        on conflict (id) do update set uid = excluded.uid, anonymized_at = excluded.anonymized_at
          where usage_events.uid is distinct from excluded.uid`,
       [
-        e.id, e.uid, new Date(e.occurredAt), e.provider || 'unknown', e.model, e.operation, e.inputTokens ?? 0, e.cachedInputTokens ?? 0,
+        e.id, e.uid, when(e.occurredAt, e.id), e.provider || 'unknown', e.model, e.operation, e.inputTokens ?? 0, e.cachedInputTokens ?? 0,
         e.outputTokens ?? 0, e.characters ?? 0, e.requests ?? 0, e.costUsd ?? 0, e.placeId ?? null, e.requestId ?? null,
         e.tier ?? null, e.priceVersion ?? null, isoOrNull(e.anonymizedAt),
       ],
@@ -177,7 +346,7 @@ export async function insertAppAudit(db: Queryable, events: ApiAuditEvent[]) {
     const res = await db.query(
       `insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, target_uid, source, details)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (id) do nothing`,
-      [e.id, new Date(e.occurredAt), e.action, e.actor?.type ?? null, e.actor?.id ?? null, e.actor?.email ?? null,
+      [e.id, when(e.occurredAt, e.id), e.action, e.actor?.type ?? null, e.actor?.id ?? null, e.actor?.email ?? null,
         e.targetUid ?? null, e.source ?? null, e.details ?? {}],
     );
     if (res.rowCount) {
@@ -190,8 +359,6 @@ export async function insertAppAudit(db: Queryable, events: ApiAuditEvent[]) {
   return inserted;
 }
 
-const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
-
 /**
  * Inserts new traces with their spans. A trace that is already here only has its uid updated
  * (the backend rewrites it to "deleted" on account deletion), like usage rows.
@@ -199,18 +366,21 @@ const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFin
 export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
   let inserted = 0;
   for (const t of traces) {
+    const m = milestonesOf(t);
     const res = await db.query<{ inserted: boolean }>(
       `insert into traces (trace_id, occurred_at, name, route, status, status_code, duration_ms, uid, request_id, place_id,
-         cache, tier, model, span_count, error_count, service_revision, anonymized_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         cache, tier, model, span_count, error_count, service_revision, anonymized_at, service_release, first_words_ms, photos_ms,
+         first_audio_ms, complete_ms)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
        on conflict (trace_id) do update set uid = excluded.uid, anonymized_at = excluded.anonymized_at
          where traces.uid is distinct from excluded.uid
        returning (xmax = 0) as inserted`,
       [
-        t.id, new Date(t.occurredAt), t.name, t.route ?? null, t.status === 'error' ? 'error' : 'ok', t.statusCode ?? null,
+        t.id, when(t.occurredAt, t.id), t.name, t.route ?? null, t.status === 'error' ? 'error' : 'ok', t.statusCode ?? null,
         num(t.durationMs), t.uid ?? null, t.requestId ?? null, t.placeId ?? null,
         t.cache === 'hit' || t.cache === 'miss' ? t.cache : null, t.tier ?? null, t.model ?? null,
         num(t.spanCount, t.spans?.length ?? 0), num(t.errorCount), t.service?.revision ?? null, isoOrNull(t.anonymizedAt),
+        text(t.service?.release, 40), m.firstWords, m.photos, m.firstAudio, m.complete,
       ],
     );
     if (!res.rows[0]?.inserted) continue;
@@ -246,80 +416,249 @@ export async function anonymizeUser(db: Queryable, uid: string) {
   await db.query(`update app_users set email = null, display_name = null, auth_deleted = true where uid = $1`, [uid]);
 }
 
-type Stream = 'users' | 'usage' | 'audit' | 'traces';
-
-const STREAM_PATH = { users: '/users', usage: '/usage', audit: '/audit', traces: '/traces' } as const;
-const PAGE_SIZE = { users: 100, usage: 500, audit: 500, traces: 100 } as const;
-export const TRACES_NOT_DEPLOYED = 'The World Guide backend has no /traces yet (deploy world-tour-guide with OpenTelemetry tracing).';
-
-export interface SyncResult {
-  users: number;
-  usage: number;
-  audit: number;
-  traces: number;
-  error?: string;
+export async function upsertHotPlaces(db: Queryable, places: ApiHotPlace[]) {
+  let stored = 0;
+  for (const h of places) {
+    const id = text(h.id);
+    const name = text(h.name);
+    const score = numOrNull(h.score);
+    if (!id || !name || score === null) continue; // nothing to show without these
+    const computedAt = isoOrNull(h.computedAt) ?? new Date();
+    const signals = (Array.isArray(h.signals) ? h.signals : [])
+      .map((s) => ({ source: text(s?.source, 60), label: text(s?.label, 80), value: text(s?.value, 80) }))
+      .filter((s) => s.label && s.value)
+      .slice(0, 12);
+    await db.query(
+      `insert into hot_places (id, place_id, name, city, score, level, week_pct, month_pct, reasons, signals, first_seen_at, computed_at, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+       on conflict (id) do update set place_id = excluded.place_id, name = excluded.name, city = excluded.city, score = excluded.score,
+         level = excluded.level, week_pct = excluded.week_pct, month_pct = excluded.month_pct, reasons = excluded.reasons,
+         signals = excluded.signals, first_seen_at = excluded.first_seen_at, computed_at = excluded.computed_at, synced_at = now()`,
+      [
+        id, text(h.placeId), name, text(h.city, 120), clamp(score, 0, 100), text(h.level, 40), numOrNull(h.trend?.weekPct), numOrNull(h.trend?.monthPct),
+        (Array.isArray(h.reasons) ? h.reasons : []).map((r) => text(r, 200)).filter(Boolean).slice(0, 6), JSON.stringify(signals), isoOrNull(h.firstSeenAt), computedAt,
+      ],
+    );
+    await db.query(
+      `insert into hot_place_days (id, day, score) values ($1, ($2::timestamptz at time zone 'UTC')::date, $3)
+       on conflict (id, day) do update set score = excluded.score`,
+      [id, computedAt, clamp(score, 0, 100)],
+    );
+    stored += 1;
+  }
+  return stored;
 }
 
-/** Pulls every stream until its cursor is exhausted. Usage and audit resume from the stored cursor. */
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export type Recurrence =
+  | { kind: 'weekly'; weekday: number; startTime: string | null; endTime: string | null }
+  | { kind: 'once'; date: string; startTime: string | null; endTime: string | null };
+
+/** The two kinds of event the console can place on a calendar. Null for anything else. */
+export function parseRecurrence(v: unknown): Recurrence | null {
+  const r = (v ?? {}) as Record<string, unknown>;
+  const time = (x: unknown) => (typeof x === 'string' && HHMM.test(x) ? x : null);
+  const at = { startTime: time(r.startTime), endTime: time(r.endTime) };
+  if (r.kind === 'weekly' && Number.isInteger(r.weekday) && Number(r.weekday) >= 0 && Number(r.weekday) <= 6) return { kind: 'weekly', weekday: Number(r.weekday), ...at };
+  if (r.kind === 'once' && typeof r.date === 'string' && DAY.test(r.date)) return { kind: 'once', date: r.date, ...at };
+  return null;
+}
+
+export async function upsertLocalEvents(db: Queryable, events: ApiLocalEvent[]) {
+  let stored = 0;
+  for (const e of events) {
+    const id = text(e.id);
+    const placeName = text(e.placeName);
+    const title = text(e.title);
+    const recurrence = parseRecurrence(e.recurrence);
+    if (!id || !placeName || !title || !recurrence) continue;
+    const confidence = numOrNull(e.confidence);
+    await db.query(
+      `insert into local_events (id, place_id, place_name, city, title, category, recurrence, time_zone, source, source_url, confidence,
+         last_verified_at, expires_at, hidden, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now())
+       on conflict (id) do update set place_id = excluded.place_id, place_name = excluded.place_name, city = excluded.city, title = excluded.title,
+         category = excluded.category, recurrence = excluded.recurrence, time_zone = excluded.time_zone, source = excluded.source,
+         source_url = excluded.source_url, confidence = excluded.confidence, last_verified_at = excluded.last_verified_at,
+         expires_at = excluded.expires_at, hidden = excluded.hidden, synced_at = now()`,
+      [
+        id, text(e.placeId), placeName, text(e.city, 120), title, text(e.category, 60), recurrence, text(e.timeZone, 60), text(e.source, 60),
+        webUrl(e.sourceUrl), confidence === null ? null : clamp(confidence, 0, 1), isoOrNull(e.lastVerifiedAt), isoOrNull(e.expiresAt), e.hidden === true,
+      ],
+    );
+    stored += 1;
+  }
+  return stored;
+}
+
+export async function insertJobRuns(db: Queryable, runs: ApiJobRun[]) {
+  let inserted = 0;
+  for (const r of runs) {
+    const at = isoOrNull(r.occurredAt);
+    if (!r.id || !r.job || !at) continue;
+    const res = await db.query(
+      `insert into job_runs (id, job, occurred_at, duration_ms, ok, items_read, items_written, cost_usd, error)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (id) do nothing`,
+      [r.id, r.job, at, num(r.durationMs), r.ok ?? !r.error, count(r.itemsRead), count(r.itemsWritten), Math.max(0, num(r.costUsd)), text(r.error, 500)],
+    );
+    inserted += res.rowCount ?? 0;
+  }
+  return inserted;
+}
+
+/** Keeps { key: count } pairs, dropping anything that isn't a number. */
+const counts = (v: unknown): Record<string, number> =>
+  Object.fromEntries(Object.entries((v ?? {}) as Record<string, unknown>).filter(([, n]) => typeof n === 'number' && Number.isFinite(n)).map(([k, n]) => [k, count(n)]));
+
+/** Today's totals keep growing, so a day that is already here is replaced. */
+export async function upsertAlertDays(db: Queryable, days: ApiAlertDay[]) {
+  let stored = 0;
+  for (const d of days) {
+    if (typeof d.day !== 'string' || !DAY.test(d.day)) continue;
+    const settings = Object.fromEntries(Object.entries(d.settings ?? {}).map(([k, v]) => [k, counts(v)]));
+    await db.query(
+      `insert into alert_days (day, updated_at, users_on, sessions, minutes_on, muted, sent, opened, ended, settings, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
+       on conflict (day) do update set updated_at = excluded.updated_at, users_on = excluded.users_on, sessions = excluded.sessions,
+         minutes_on = excluded.minutes_on, muted = excluded.muted, sent = excluded.sent, opened = excluded.opened, ended = excluded.ended,
+         settings = excluded.settings, synced_at = now()`,
+      [d.day, isoOrNull(d.updatedAt), count(d.usersOn), count(d.sessions), count(d.minutesOn), count(d.muted), counts(d.sent), counts(d.opened), counts(d.ended), settings],
+    );
+    stored += 1;
+  }
+  return stored;
+}
+
+export async function insertTimings(db: Queryable, rows: ApiTiming[]) {
+  const ok = rows.filter((r) => r.id && r.action && isoOrNull(r.occurredAt) && num(r.durationMs, -1) >= 0);
+  if (!ok.length) return 0;
+  const res = await db.query(
+    `insert into app_timings (id, occurred_at, action, duration_ms, release, cache, network)
+     select * from unnest($1::text[], $2::timestamptz[], $3::text[], $4::float8[], $5::text[], $6::text[], $7::text[])
+     on conflict (id) do nothing`,
+    [ok.map((r) => r.id), ok.map((r) => new Date(r.occurredAt)), ok.map((r) => r.action.slice(0, 60)), ok.map((r) => r.durationMs),
+      ok.map((r) => text(r.release, 40)), ok.map((r) => text(r.cache, 20)), ok.map((r) => text(r.network, 20))],
+  );
+  return res.rowCount ?? 0;
+}
+
+// ---------- The streams ----------
+
+interface StreamDef {
+  label: string;
+  path: string;
+  /** Name of the list in the answer. */
+  rows: string;
+  pageSize: number;
+  /**
+   * cursor:  only new rows, from where the last sync stopped.
+   * all:     everything, every time, because rows change in place.
+   * replace: everything, and rows that are gone from the backend are deleted here too.
+   * days:    one row per day, from two days back, because the latest days are still filling up.
+   */
+  mode: 'cursor' | 'all' | 'replace' | 'days';
+  /** Table and key column, for `replace`. */
+  table?: 'hot_places' | 'local_events';
+  write: (db: Queryable, rows: never[]) => Promise<number>;
+  /** Added after the first backend release: 404 means "not deployed yet". */
+  optional?: boolean;
+}
+
+export const STREAMS = {
+  users: { label: 'Users', path: '/users', rows: 'users', pageSize: 100, mode: 'all', write: upsertUsers },
+  usage: { label: 'Paid calls', path: '/usage', rows: 'events', pageSize: 500, mode: 'cursor', write: insertUsage },
+  audit: { label: 'Account events', path: '/audit', rows: 'events', pageSize: 500, mode: 'cursor', write: insertAppAudit },
+  traces: { label: 'Traces', path: '/traces', rows: 'events', pageSize: 100, mode: 'cursor', write: insertTraces, optional: true },
+  jobs: { label: 'Background jobs', path: '/jobs', rows: 'events', pageSize: 200, mode: 'cursor', write: insertJobRuns, optional: true },
+  hot: { label: 'Trending places', path: '/hot', rows: 'places', pageSize: 200, mode: 'replace', table: 'hot_places', write: upsertHotPlaces, optional: true },
+  events: { label: 'Local events', path: '/local-events', rows: 'events', pageSize: 200, mode: 'replace', table: 'local_events', write: upsertLocalEvents, optional: true },
+  alerts: { label: 'Walking alerts', path: '/alert-stats', rows: 'days', pageSize: 100, mode: 'days', write: upsertAlertDays, optional: true },
+  timings: { label: 'App speed', path: '/timings', rows: 'events', pageSize: 500, mode: 'cursor', write: insertTimings, optional: true },
+} as const satisfies Record<string, StreamDef>;
+
+export type Stream = keyof typeof STREAMS;
+export const STREAM_NAMES = Object.keys(STREAMS) as Stream[];
+
+/** Stored as a stream's last_error when the backend answers 404 for it. A state to show, not a failure. */
+export const NOT_DEPLOYED = 'Not in the deployed World Guide backend yet.';
+
+/** Rows stored per stream. Streams the backend doesn't have yet are left out. */
+export type SyncResult = Partial<Record<Stream, number>> & { error?: string };
+
+const daysBefore = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+
+async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number): Promise<number> {
+  const def: StreamDef = STREAMS[stream];
+  const resumes = def.mode === 'cursor' || def.mode === 'days';
+  const saved = resumes ? (await one<{ cursor: string | null }>('select cursor from sync_state where stream = $1', [stream]))?.cursor ?? null : null;
+  let cursor = saved && def.mode === 'days' ? daysBefore(saved, 2) : saved;
+  let lastGood = saved;
+  let stored = 0;
+  let complete = false;
+  const seen: string[] = [];
+  for (let i = 0; i < maxPages; i++) {
+    const page = await api.page(def.path, def.rows, cursor, def.pageSize);
+    stored += await tx((db) => def.write(db, page.rows as never[]));
+    if (def.mode === 'replace') seen.push(...(page.rows as { id?: unknown }[]).map((r) => String(r?.id ?? '')));
+    if (def.mode === 'days') {
+      const last = (page.rows as ApiAlertDay[]).map((d) => d.day).filter((d) => DAY.test(d)).sort().at(-1);
+      if (last && (!lastGood || last > lastGood)) lastGood = last;
+    } else if (page.nextCursor) {
+      lastGood = page.nextCursor;
+    }
+    if (!page.nextCursor || page.rows.length === 0) {
+      complete = true;
+      break;
+    }
+    cursor = page.nextCursor;
+  }
+  // Only after reading the whole list: a cut-off read must not look like places having gone.
+  if (def.table && complete) await query(`delete from ${def.table} where not (id = any($1::text[]))`, [seen]);
+  if (stream === 'hot' && complete) await query(`delete from hot_place_days where day < (now() at time zone 'UTC')::date - 90`);
+  await query(
+    `insert into sync_state (stream, cursor, last_run_at, last_ok_at, last_error, rows_total)
+     values ($1, $2, now(), now(), null, $3)
+     on conflict (stream) do update set cursor = excluded.cursor, last_run_at = now(), last_ok_at = now(), last_error = null,
+       rows_total = case when $4 then sync_state.rows_total + excluded.rows_total else excluded.rows_total end`,
+    [stream, resumes ? lastGood : null, stored, def.mode === 'cursor'],
+  );
+  return stored;
+}
+
+const noteError = (stream: Stream, message: string) =>
+  query(
+    `insert into sync_state (stream, last_run_at, last_error) values ($1, now(), $2)
+     on conflict (stream) do update set last_run_at = now(), last_error = excluded.last_error`,
+    [stream, message],
+  );
+
+/** Pulls every stream until its cursor is exhausted. One failing stream doesn't keep the others from updating. */
 export async function syncWorldGuide(
   api: WorldGuideApi,
   actor: Pick<AuditEntry, 'actorType' | 'actorId' | 'actorName'>,
   opts: { maxPages?: number } = {},
 ): Promise<SyncResult> {
-  const maxPages = opts.maxPages ?? 200;
-  const result: SyncResult = { users: 0, usage: 0, audit: 0, traces: 0 };
-
-  const run = async (stream: Stream) => {
-    const state = await one<{ cursor: string | null }>('select cursor from sync_state where stream = $1', [stream]);
-    // Users are paged by uid, so new users can land before the stored cursor: always re-read them all.
-    let cursor = stream === 'users' ? null : state?.cursor ?? null;
-    let lastGood = cursor;
-    for (let i = 0; i < maxPages; i++) {
-      const page = await api.page(STREAM_PATH[stream], stream === 'users' ? 'users' : 'events', cursor, PAGE_SIZE[stream]);
-      const rows = (stream === 'users' ? (page as { users: unknown[] }).users : (page as { events: unknown[] }).events) ?? [];
-      const n = await tx(async (db) => {
-        if (stream === 'users') return upsertUsers(db, rows as ApiUser[]);
-        if (stream === 'usage') return insertUsage(db, rows as ApiUsageEvent[]);
-        if (stream === 'traces') return insertTraces(db, rows as ApiTrace[]);
-        return insertAppAudit(db, rows as ApiAuditEvent[]);
-      });
-      result[stream] += n;
-      if (page.nextCursor) lastGood = page.nextCursor;
-      if (!page.nextCursor || rows.length === 0) break;
-      cursor = page.nextCursor;
-    }
-    await query(
-      `insert into sync_state (stream, cursor, last_run_at, last_ok_at, last_error, rows_total)
-       values ($1, $2, now(), now(), null, $3)
-       on conflict (stream) do update set cursor = excluded.cursor, last_run_at = now(), last_ok_at = now(),
-         last_error = null, rows_total = sync_state.rows_total + $3`,
-      [stream, stream === 'users' ? null : lastGood, result[stream]],
-    );
-  };
-
-  try {
-    await run('users');
-    await run('usage');
-    await run('audit');
+  const result: SyncResult = {};
+  const errors: string[] = [];
+  for (const stream of STREAM_NAMES) {
     try {
-      await run('traces');
+      result[stream] = await pullStream(api, stream, opts.maxPages ?? 200);
     } catch (err) {
-      // An older backend without tracing answers 404: note it, but don't fail the whole sync.
-      if (!(err instanceof WorldGuideApiError && err.status === 404)) throw err;
-      await query(
-        `insert into sync_state (stream, last_run_at, last_error) values ('traces', now(), $1)
-         on conflict (stream) do update set last_run_at = now(), last_error = $1`,
-        [TRACES_NOT_DEPLOYED],
-      );
+      const status = err instanceof WorldGuideApiError ? err.status : null;
+      if (status === 404 && (STREAMS[stream] as StreamDef).optional) {
+        await noteError(stream, NOT_DEPLOYED);
+        continue;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      errors.push(message);
+      await noteError(stream, message);
+      // A refused key or an unreachable backend is the same for every stream: stop asking.
+      if (status === 0 || status === 401 || status === 403) break;
     }
-  } catch (err) {
-    result.error = err instanceof Error ? err.message : String(err);
-    await query(
-      `insert into sync_state (stream, last_run_at, last_error) values ('usage', now(), $1)
-       on conflict (stream) do update set last_run_at = now(), last_error = $1`,
-      [result.error],
-    );
   }
+  if (errors.length) result.error = errors.join(' · ');
   await recordAudit({
     ...actor,
     action: 'sync.run',
@@ -331,7 +670,18 @@ export async function syncWorldGuide(
   return result;
 }
 
-export const syncStatus = () =>
-  query<{ stream: Stream; last_run_at: Date | null; last_ok_at: Date | null; last_error: string | null; rows_total: number }>(
-    'select stream, last_run_at, last_ok_at, last_error, rows_total from sync_state order by stream',
-  );
+/** "Synced 3 users, 12 paid calls", for people. */
+export function describeSync(r: SyncResult): string {
+  const parts = STREAM_NAMES.filter((s) => r[s]).map((s) => `${r[s]!.toLocaleString('en-US')} ${STREAMS[s].label.toLowerCase()}`);
+  return parts.length ? `Synced ${parts.join(', ')}` : 'Nothing new since the last sync';
+}
+
+export interface StreamStatus {
+  stream: Stream;
+  last_run_at: Date | null;
+  last_ok_at: Date | null;
+  last_error: string | null;
+  rows_total: number;
+}
+
+export const syncStatus = () => query<StreamStatus>('select stream, last_run_at, last_ok_at, last_error, rows_total from sync_state order by stream');

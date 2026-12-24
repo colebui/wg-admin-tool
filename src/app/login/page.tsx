@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { config } from '@/lib/config';
+import { demoSignInOpen } from '@/lib/demo-login';
 import { getSession } from '@/lib/session';
 import { demoSignIn } from '../actions';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
@@ -13,7 +14,7 @@ const ERRORS: Record<string, string> = {
   no_role: 'You’re signed in, but none of your groups grant a console role yet.',
   sso_failed: 'Sign-in with Microsoft didn’t complete. Please try again.',
   sso_not_configured: 'Entra ID isn’t configured on this server yet. See docs/ENTRA-SETUP.md.',
-  demo_disabled: 'Demo sign-in is turned off.',
+  demo_disabled: 'Demo sign-in only works on a database filled with demo data. Sign in with Microsoft instead.',
   rate_limited: 'Too many sign-ins from your network. Wait a minute and try again.',
   no_demo_data: 'No demo admins found. Run `npm run db:seed` first.',
 };
@@ -26,7 +27,7 @@ const PERSONAS = [
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   if (await getSession()) redirect('/');
-  const { error } = await searchParams;
+  const [{ error }, personas] = await Promise.all([searchParams, demoSignInOpen()]);
   return (
     <main className="auth">
       <div className="auth-card enter">
@@ -47,7 +48,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         ) : config.publicDemo ? (
           <p className="footnote">Microsoft sign-in is for the console’s own Entra tenant. Visitors: use a demo role below.</p>
         ) : null}
-        {config.demoLogin ? (
+        {personas ? (
           <>
             <div className="divider">or explore the demo as</div>
             <form action={demoSignIn} className="stack" style={{ gap: 8 }}>

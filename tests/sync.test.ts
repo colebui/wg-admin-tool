@@ -1,7 +1,8 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
-import { closePool, query, one } from '@/lib/db';
-import { WorldGuideApi, syncWorldGuide, TRACES_NOT_DEPLOYED } from '@/lib/worldguide';
+import { readFile } from 'node:fs/promises';
+import { closePool, pool, query, one } from '@/lib/db';
+import { WorldGuideApi, syncWorldGuide, insertTraces, describeSync, parseRecurrence, webUrl, milestonesOf, NOT_DEPLOYED, STREAMS, type ApiTrace, type Stream } from '@/lib/worldguide';
 import { dailySpend, spendSummary } from '@/lib/spend';
 import fixture from './fixtures/traces.json';
 
@@ -14,22 +15,31 @@ const ev = (id: string, uid: string, cost: number, at = '2026-12-01T10:00:00.000
   requestId: `r-${id}`, placeId: 'ChIJx', tier: 'standard',
 });
 
-/** A fake adminApi that pages through fixed data, two rows per page. */
-function fakeApi(data: { users: unknown[]; usage: unknown[]; audit: unknown[]; traces?: unknown[] }) {
+/** A fake adminApi that pages through fixed data, two rows per page. Streams it isn't given answer 404. */
+function fakeApi(data: { users: unknown[]; usage: unknown[]; audit: unknown[] } & Partial<Record<Stream, unknown[]>>) {
   const calls: string[] = [];
+  const bodies: Record<string, unknown>[] = [];
   const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     calls.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
     expect((init?.headers as Record<string, string>).authorization).toBe('Bearer k');
-    if (init?.method === 'POST') return Response.json({ ok: true, previousUsedDays: ['2026-11-30'] });
-    const stream = url.pathname.split('/').at(-1) as 'users' | 'usage' | 'audit' | 'traces';
-    if (!data[stream]) return new Response('{"error":"not_found"}', { status: 404 });
-    const start = Number(url.searchParams.get('cursor') ?? 0);
-    const rows = data[stream]!.slice(start, start + 2);
-    const next = start + 2 < data[stream]!.length ? String(start + 2) : null;
-    return Response.json({ [stream === 'users' ? 'users' : 'events']: rows, nextCursor: next });
+    if (init?.method === 'POST') {
+      bodies.push(JSON.parse(String(init.body)));
+      return Response.json({ ok: true, previousUsedDays: ['2026-11-30'] });
+    }
+    const [stream, def] = Object.entries(STREAMS).find(([, d]) => url.pathname === `/adminApi${d.path}`)! as [Stream, (typeof STREAMS)[Stream]];
+    const all = data[stream];
+    if (!all) return new Response('{"error":"not_found"}', { status: 404 });
+    // Days are paged by date, like the real one: the cursor is the last day already read.
+    const cursor = url.searchParams.get('cursor');
+    const from = stream === 'alerts' ? all.findIndex((d) => (d as { day: string }).day > (cursor ?? '')) : Number(cursor ?? 0);
+    const start = from < 0 ? all.length : from;
+    const rows = all.slice(start, start + 2);
+    const more = start + 2 < all.length;
+    const next = !more ? null : stream === 'alerts' ? (rows.at(-1) as { day: string }).day : String(start + 2);
+    return Response.json({ [def.rows]: rows, nextCursor: next });
   }) as typeof fetch;
-  return { api: new WorldGuideApi('https://fn.example/adminApi', 'k', fetchImpl), calls, data };
+  return { api: new WorldGuideApi('https://fn.example/adminApi', 'k', fetchImpl), calls, bodies, data };
 }
 
 describe('World Guide sync', () => {
@@ -151,7 +161,7 @@ describe('World Guide sync', () => {
     const f = fakeApi({ users: [], usage: [], audit: [] }); // no traces stream: 404
     const r = await syncWorldGuide(f.api, { actorType: 'system', actorName: 'test' });
     expect(r.error).toBeUndefined();
-    expect(await one(`select last_error from sync_state where stream = 'traces'`)).toEqual({ last_error: TRACES_NOT_DEPLOYED });
+    expect(await one(`select last_error from sync_state where stream = 'traces'`)).toEqual({ last_error: NOT_DEPLOYED });
   });
 
   it('sends reset-trial with the acting admin', async () => {
@@ -159,5 +169,165 @@ describe('World Guide sync', () => {
     const res = await f.api.resetTrial('u 1', { id: 'admin-1', email: null }, 'ticket 42');
     expect(res.previousUsedDays).toEqual(['2026-11-30']);
     expect(f.calls.at(-1)).toBe('POST /adminApi/users/u%201/reset-trial');
+  });
+
+  it('hides an event with the acting admin and the reason', async () => {
+    const f = fakeApi({ users: [], usage: [], audit: [] });
+    await f.api.setEventHidden('ev/1', true, { id: 'admin-1', email: 'a@x.example' }, 'closed down');
+    expect(f.calls.at(-1)).toBe('POST /adminApi/local-events/ev%2F1/hide');
+    expect(f.bodies.at(-1)).toEqual({ actor: { id: 'admin-1', email: 'a@x.example' }, hidden: true, reason: 'closed down' });
+  });
+});
+
+const hot = (id: string, score: number, patch: Record<string, unknown> = {}) => ({
+  id, placeId: `ChIJ${id}`, name: `Place ${id}`, city: 'Austin', score, level: 'hot', trend: { weekPct: 40, monthPct: null },
+  reasons: ['More people are reading about it'], signals: [{ source: 'wikipedia', label: 'Article views', value: '2,100 a day' }],
+  computedAt: '2026-12-20T06:00:00.000Z', firstSeenAt: '2026-12-01T06:00:00.000Z', ...patch,
+});
+const localEvent = (id: string, patch: Record<string, unknown> = {}) => ({
+  id, placeId: null, placeName: 'The Copper Heron', city: 'Austin', title: 'Karaoke night', category: 'karaoke',
+  recurrence: { kind: 'weekly', weekday: 4, startTime: '21:00', endTime: null }, timeZone: 'America/Chicago', source: 'web',
+  sourceUrl: 'https://copper-heron.example/events', confidence: 0.8, lastVerifiedAt: '2026-12-20T06:00:00.000Z', expiresAt: null, hidden: false, ...patch,
+});
+const alertDay = (day: string, usersOn: number, patch: Record<string, unknown> = {}) => ({
+  day, updatedAt: `${day}T20:00:00.000Z`, usersOn, sessions: usersOn, minutesOn: usersOn * 30, muted: 0,
+  sent: { favorite: 2, popular: 1, hot: 0, event: 0 }, opened: { favorite: 1, popular: 0, hot: 0, event: 0 }, ended: { user: 1, timer: 0 },
+  settings: { distance: { near: 1, medium: 0, far: 0 }, frequency: { few: 0, balanced: 1, many: 0 }, quietHours: { on: 1, off: 0 }, autoOff: { h1: 0, h2: 1, h4: 0, h8: 0, never: 0 }, sources: { favorite: 1, popular: 1, hot: 0, event: 0 } }, ...patch,
+});
+const system = { actorType: 'system', actorName: 'test' } as const;
+const none = { users: [], usage: [], audit: [], traces: [] };
+
+describe('Discover and speed streams', () => {
+  beforeAll(resetDb);
+
+  it('replaces trending places on every sync, and keeps one score per day', async () => {
+    const first = await syncWorldGuide(fakeApi({ ...none, hot: [hot('a', 82), hot('b', 61), hot('c', 44)] }).api, system);
+    expect(first).toEqual({ users: 0, usage: 0, audit: 0, traces: 0, hot: 3 });
+    const next = [hot('a', 70, { computedAt: '2026-12-21T06:00:00.000Z' }), hot('c', 50)];
+    await syncWorldGuide(fakeApi({ ...none, hot: next }).api, system);
+    expect(await query('select id, score from hot_places order by score desc')).toEqual([{ id: 'a', score: 70 }, { id: 'c', score: 50 }]);
+    expect(await query(`select day::text, score from hot_place_days where id = 'a' order by day`)).toEqual([{ day: '2026-12-20', score: 82 }, { day: '2026-12-21', score: 70 }]);
+    expect(await one(`select rows_total from sync_state where stream = 'hot'`)).toEqual({ rows_total: 2 });
+  });
+
+  it('never empties a list because of a cut-off read or an answer in another shape', async () => {
+    const many = [hot('a', 70), hot('c', 50), hot('d', 48), hot('e', 47)];
+    await syncWorldGuide(fakeApi({ ...none, hot: many }).api, system, { maxPages: 1 }); // reads a and c only
+    await syncWorldGuide(fakeApi({ ...none, hot: many }).api, system);
+    await syncWorldGuide(fakeApi({ ...none, hot: many }).api, system, { maxPages: 1 });
+    expect(await one('select count(*)::int as n from hot_places')).toEqual({ n: 4 });
+    const odd = new WorldGuideApi('https://fn.example/adminApi', 'k', (async () => Response.json({ results: [] })) as unknown as typeof fetch);
+    expect((await syncWorldGuide(odd, system)).error).toMatch(/sent no "places" list/);
+    expect(await one('select count(*)::int as n from hot_places')).toEqual({ n: 4 });
+  });
+
+  it('skips rows it cannot show, and clamps what it can', async () => {
+    const r = await syncWorldGuide(fakeApi({ ...none, hot: [hot('x', 400, { level: 'a_new_level', signals: [{ label: 'No value' }] }), hot('y', 60, { name: ' ' })] }).api, system);
+    expect(r).toMatchObject({ hot: 1 });
+    expect(await query('select id, score, level, signals from hot_places')).toEqual([{ id: 'x', score: 100, level: 'a_new_level', signals: [] }]);
+  });
+
+  it('mirrors local events, and only keeps web links', async () => {
+    await syncWorldGuide(fakeApi({ ...none, events: [
+      localEvent('e1'),
+      localEvent('e2', { sourceUrl: 'javascript:alert(1)', recurrence: { kind: 'once', date: '2026-12-31', startTime: '25:00' } }),
+      localEvent('e3', { recurrence: { kind: 'monthly' } }),
+    ] }).api, system);
+    expect(await query('select id, source_url, recurrence from local_events order by id')).toEqual([
+      { id: 'e1', source_url: 'https://copper-heron.example/events', recurrence: { kind: 'weekly', weekday: 4, startTime: '21:00', endTime: null } },
+      { id: 'e2', source_url: null, recurrence: { kind: 'once', date: '2026-12-31', startTime: null, endTime: null } },
+    ]);
+    expect(webUrl('data:text/html,x')).toBeNull();
+    expect(webUrl('https://user:pw@x.example')).toBeNull();
+    expect(parseRecurrence({ kind: 'weekly', weekday: 7 })).toBeNull();
+  });
+
+  it('re-reads the last days of alert totals, which keep growing', async () => {
+    const f = fakeApi({ ...none, alerts: [alertDay('2026-12-18', 1), alertDay('2026-12-19', 2), alertDay('2026-12-20', 3)] });
+    await syncWorldGuide(f.api, system);
+    f.data.alerts = [alertDay('2026-12-18', 100), alertDay('2026-12-19', 2), alertDay('2026-12-20', 9), alertDay('2026-12-21', 4)];
+    await syncWorldGuide(f.api, system);
+    expect(f.calls.filter((c) => c.includes('/alert-stats')).at(-2)).toContain('cursor=2026-12-18'); // two days before the 20th
+    // The 18th is settled, so it isn't read again. The 20th grew.
+    expect(await query('select day::text, users_on from alert_days order by day')).toEqual([
+      { day: '2026-12-18', users_on: 1 }, { day: '2026-12-19', users_on: 2 }, { day: '2026-12-20', users_on: 9 }, { day: '2026-12-21', users_on: 4 },
+    ]);
+  });
+
+  it('stores job runs and app timings once', async () => {
+    const jobs = [
+      { id: 'run-1', job: 'hot_scores', occurredAt: '2026-12-20T06:00:00.000Z', durationMs: 4000, ok: true, itemsRead: 100, itemsWritten: 12, costUsd: 0, error: null },
+      { id: 'run-2', job: 'event_discovery', occurredAt: '2026-12-20T07:00:00.000Z', durationMs: 9000, ok: false, error: 'timed out' },
+    ];
+    const timings = [{ id: 't1', occurredAt: '2026-12-20T06:00:00.000Z', action: 'tap_to_first_words', durationMs: 800, release: '2.0.0', cache: 'hit', network: 'wifi' }, { id: 't2', action: 'x' }];
+    const f = fakeApi({ ...none, jobs, timings });
+    const r = await syncWorldGuide(f.api, system);
+    expect(r).toMatchObject({ jobs: 2, timings: 1 });
+    expect(describeSync(r)).toBe('Synced 2 background jobs, 1 app speed');
+    const again = await syncWorldGuide(f.api, system);
+    expect(again).toMatchObject({ jobs: 0, timings: 0 });
+    expect(describeSync(again)).toBe('Nothing new since the last sync');
+    expect(await query('select id, ok, error from job_runs order by id')).toEqual([{ id: 'run-1', ok: true, error: null }, { id: 'run-2', ok: false, error: 'timed out' }]);
+  });
+
+  it('keeps updating the other streams when one fails, and stops when nothing answers', async () => {
+    const f = fakeApi({ ...none, usage: [{ ...ev('bad', 'u1', 1), occurredAt: 'not a date' }], hot: [hot('z', 90)] });
+    const r = await syncWorldGuide(f.api, system);
+    expect(r.error).toBe('Row bad has no valid time');
+    expect(r).toMatchObject({ hot: 1 });
+    expect((await one<{ last_error: string | null }>(`select last_error from sync_state where stream = 'usage'`))!.last_error).toBeTruthy();
+    expect((await one<{ last_error: string | null }>(`select last_error from sync_state where stream = 'hot'`))!.last_error).toBeNull();
+
+    let calls = 0;
+    const down = new WorldGuideApi('https://fn.example/adminApi', 'k', (async () => { calls += 1; throw new TypeError('fetch failed'); }) as unknown as typeof fetch);
+    expect((await syncWorldGuide(down, system)).error).toMatch(/got no answer/);
+    expect(calls).toBe(1);
+  });
+
+  it('changes the data version only when data changes', async () => {
+    const version = async () => (await one<{ version: number }>('select version from data_version'))!.version;
+    const before = await version();
+    await query(`insert into rate_limits (key, window_start, hits) values ('x', now(), 1)`);
+    expect(await version()).toBe(before);
+    await query(`update hot_places set score = 91 where id = 'z'`);
+    expect(await version()).toBeGreaterThan(before);
+  });
+});
+
+describe('when the reader got each part of a guide', () => {
+  const base: ApiTrace = { id: 't', occurredAt: '2026-12-20T06:00:00.000Z', name: 'POST /streamPlaceContent', route: '/streamPlaceContent', status: 'ok', durationMs: 9000, cache: 'miss' };
+  const spans = [
+    { spanId: 'r', name: 'root', depth: 0, step: 'request', startOffsetMs: 0, durationMs: 9000, events: [{ name: 'wg.first_byte', offsetMs: 180 }] },
+    { spanId: 'l', name: 'chat', depth: 1, step: 'llm', startOffsetMs: 700, durationMs: 4000, events: [{ name: 'gen_ai.first_chunk', offsetMs: 1500 }] },
+    { spanId: 'p', name: 'photos', depth: 1, step: 'photos', startOffsetMs: 4700, durationMs: 600, events: [] },
+    { spanId: 'a', name: 'tts', depth: 1, step: 'tts', startOffsetMs: 4700, durationMs: 4000, status: 'error' as const, events: [] },
+  ];
+
+  it('uses the milestones the backend reports', () => {
+    expect(milestonesOf({ ...base, spans, milestones: { firstWordsMs: 900, photosMs: 1200, firstAudioMs: null, guideMs: 5000 } })).toEqual({ firstWords: 900, photos: 1200, firstAudio: null, complete: 5000 });
+  });
+  it('works them out from the spans of older traces', () => {
+    expect(milestonesOf({ ...base, spans })).toEqual({ firstWords: 1500, photos: 5300, firstAudio: null, complete: 9000 }); // narration failed
+    expect(milestonesOf({ ...base, route: '/getPlaceContent', spans: spans.map((s) => ({ ...s, events: s.depth ? s.events : [] })) }).firstWords).toBe(9000); // not streamed: all at once
+    expect(milestonesOf({ ...base, cache: 'hit', durationMs: 400, spans: spans.slice(0, 1) })).toEqual({ firstWords: 180, photos: null, firstAudio: null, complete: 180 });
+  });
+  it('gives the same answer as the migration that fills in older traces', async () => {
+    const at = (id: string, patch: Partial<ApiTrace>) => ({ ...base, id, spans, ...patch }) as ApiTrace;
+    await insertTraces(pool(), [
+      at('m1', {}), at('m2', { route: '/getPlaceContent' }), at('m3', { cache: 'hit', durationMs: 400, spans: spans.slice(0, 1) }),
+      at('m4', { cache: 'hit', durationMs: 300, spans: [{ ...spans[0]!, events: [] }] }), at('m5', { status: 'error' }), at('m6', { cache: null }),
+      at('m7', { spans: spans.map((s) => ({ ...s, status: undefined, events: s.depth ? s.events : [] })) }),
+    ]);
+    const read = () => query(`select trace_id, first_words_ms, photos_ms, first_audio_ms, complete_ms from traces where trace_id like 'm_' order by trace_id`);
+    const synced = await read();
+    expect(synced).toHaveLength(7);
+    await query('update traces set first_words_ms = null, photos_ms = null, first_audio_ms = null, complete_ms = null');
+    const sql = await readFile('db/migrations/006_discover_and_speed.sql', 'utf8');
+    await query(sql.match(/with marks as[\s\S]+?;/)![0]);
+    expect(await read()).toEqual(synced);
+  });
+  it('has nothing to say about failures and requests that are not guides', () => {
+    expect(milestonesOf({ ...base, status: 'error', spans }).complete).toBeNull();
+    expect(milestonesOf({ ...base, route: '/walkHighlights', cache: null, spans: [] }).firstWords).toBeNull();
   });
 });

@@ -10,6 +10,8 @@ export const LIMITS = {
   signIn: { limit: 10, windowSec: 60 },
   /** Server actions (budgets, trial resets, role changes...) per visitor. */
   write: { limit: 30, windowSec: 60 },
+  /** Page timings an open console reports, in batches. */
+  timing: { limit: 20, windowSec: 60 },
 } as const;
 
 export type LimitName = keyof typeof LIMITS;

@@ -3,8 +3,9 @@ import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { one, query } from './db';
+import { cachedFor, type Cached } from './cache';
 import { randomToken, sha256 } from './crypto';
-import { getAdmin, adminLabel, type AdminWithRole } from './admins';
+import { adminLabel, withEffectiveRole, type AdminWithRole, type RawWithRole } from './admins';
 import { can, type Permission, type Role } from './rbac';
 import { recordAudit } from './audit';
 import { requestMeta } from './request';
@@ -25,6 +26,8 @@ export interface Session {
   privacyLocked: boolean;
   mask: Masker;
   can: (p: Permission) => boolean;
+  /** Runs a dashboard query, or reuses its result while the data hasn't changed (cache.ts). */
+  cached: Cached;
 }
 
 export async function createSession(adminId: string): Promise<void> {
@@ -44,33 +47,54 @@ export async function createSession(adminId: string): Promise<void> {
   });
 }
 
+interface SessionRow extends RawWithRole {
+  privacy_mode: boolean;
+  expires_at: Date;
+  last_seen_at: Date;
+  data_version: number;
+  demo_data: boolean;
+}
+
+/**
+ * Everything a request needs to know before it does anything else, in one round trip: the session, the
+ * admin and their roles, how new the data is (cache.ts), and whether this is a demo database.
+ */
+const SESSION_SQL = `
+  select a.*, s.privacy_mode, s.expires_at, s.last_seen_at,
+         coalesce(array_agg(g.display_name order by g.display_name) filter (where g.id is not null), '{}') as group_names,
+         array_remove(array_agg(g.role::text), null) as group_roles,
+         (select version from data_version) as data_version,
+         exists (select 1 from console_settings where key = 'demo_data') as demo_data
+    from sessions s
+    join admins a on a.id = s.admin_id
+    left join admin_group_members m on m.admin_id = a.id
+    left join admin_groups g on g.id = m.group_id
+   where s.id_hash = $1
+   group by s.id_hash, a.id`;
+
 /** Resolves the current admin. Cached per request. Returns null for any invalid or expired session. */
 export const getSession = cache(async (): Promise<Session | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const idHash = sha256(token);
-  const row = await one<{ admin_id: string; privacy_mode: boolean; expires_at: Date; last_seen_at: Date }>(
-    'select admin_id, privacy_mode, expires_at, last_seen_at from sessions where id_hash = $1',
-    [idHash],
-  );
+  const row = await one<SessionRow>(SESSION_SQL, [idHash]);
   if (!row) return null;
+  const { privacy_mode, expires_at, last_seen_at, data_version, demo_data, ...rest } = row;
+  const admin = withEffectiveRole(rest);
   const now = Date.now();
-  if (row.expires_at.getTime() < now || row.last_seen_at.getTime() + IDLE_TTL_MS < now) {
-    await query('delete from sessions where id_hash = $1', [idHash]);
-    return null;
-  }
-  const admin = await getAdmin(row.admin_id);
+  const expired = expires_at.getTime() < now || last_seen_at.getTime() + IDLE_TTL_MS < now;
   // Deprovisioned in Entra (SCIM active=false) or lost every role: the session dies immediately.
-  if (!admin || !admin.active || !admin.effective_role) {
+  // A demo persona only ever gets to see demo data (see demoSignInOpen).
+  if (expired || !admin.active || !admin.effective_role || (admin.source === 'demo' && !demo_data)) {
     await query('delete from sessions where id_hash = $1', [idHash]);
     return null;
   }
-  if (now - row.last_seen_at.getTime() > TOUCH_EVERY_MS) {
+  if (now - last_seen_at.getTime() > TOUCH_EVERY_MS) {
     await query('update sessions set last_seen_at = now() where id_hash = $1', [idHash]);
   }
   const role = admin.effective_role;
   const privacyLocked = config.forcePrivacyMode || !can(role, 'pii:reveal');
-  const privacy = privacyLocked || row.privacy_mode;
+  const privacy = privacyLocked || privacy_mode;
   return {
     idHash,
     admin,
@@ -79,6 +103,7 @@ export const getSession = cache(async (): Promise<Session | null> => {
     privacyLocked,
     mask: masker(privacy),
     can: (p) => can(role, p),
+    cached: cachedFor(data_version, now),
   };
 });
 

@@ -1,0 +1,222 @@
+// Queries behind the Discover screen: trending places, local events, walking alerts and the background
+// jobs that find them (adminApi /hot, /local-events, /alert-stats, /jobs).
+import { query } from './db';
+import type { Recurrence } from './worldguide';
+
+// ---------- Trending places ----------
+
+/** Same words, thresholds and colors as the badge in the app (docs/UI-GUIDE.md §2). */
+export const HEAT = [
+  { level: 'on_fire', label: 'On fire', from: 80 },
+  { level: 'hot', label: 'Hot', from: 60 },
+  { level: 'warming_up', label: 'Warming up', from: 40 },
+] as const;
+export type HeatLevel = (typeof HEAT)[number]['level'];
+
+/** The level the backend gave a place, or the one its score means if that is a name we don't know. */
+export function heatOf(score: number, level?: string | null): (typeof HEAT)[number] | null {
+  return HEAT.find((h) => h.level === level) ?? HEAT.find((h) => score >= h.from) ?? null;
+}
+
+export interface HotPlace {
+  id: string;
+  place_id: string | null;
+  name: string;
+  city: string | null;
+  score: number;
+  level: string | null;
+  week_pct: number | null;
+  month_pct: number | null;
+  reasons: string[];
+  signals: { source: string | null; label: string; value: string }[];
+  first_seen_at: Date | null;
+  computed_at: Date;
+  /** One score per day the console has seen, oldest first, up to 30 days. */
+  history: { day: string; score: number }[];
+}
+
+export const hotPlaces = (limit = 200) =>
+  query<HotPlace>(
+    `select h.id, h.place_id, h.name, h.city, h.score, h.level, h.week_pct, h.month_pct, h.reasons, h.signals, h.first_seen_at, h.computed_at,
+            coalesce((select jsonb_agg(jsonb_build_object('day', d.day, 'score', d.score) order by d.day)
+                        from hot_place_days d where d.id = h.id and d.day > (now() at time zone 'UTC')::date - 30), '[]') as history
+       from hot_places h order by h.score desc, h.name limit $1`,
+    [limit],
+  );
+
+/** Every city in a list with how many rows it has, most first. */
+export function citiesOf(rows: { city: string | null }[]): { city: string; n: number }[] {
+  const n = new Map<string, number>();
+  for (const r of rows) if (r.city) n.set(r.city, (n.get(r.city) ?? 0) + 1);
+  return [...n].map(([city, count]) => ({ city, n: count })).sort((a, b) => b.n - a.n || a.city.localeCompare(b.city));
+}
+
+// ---------- Local events ----------
+
+export interface LocalEvent {
+  id: string;
+  place_id: string | null;
+  place_name: string;
+  city: string | null;
+  title: string;
+  category: string | null;
+  recurrence: Recurrence;
+  time_zone: string | null;
+  source: string | null;
+  source_url: string | null;
+  confidence: number | null;
+  last_verified_at: Date | null;
+  expires_at: Date | null;
+  hidden: boolean;
+}
+
+export const localEvents = () => query<LocalEvent>('select * from local_events order by place_name, title');
+
+/** Today's date where the event is, or in UTC if its time zone is missing or unknown. */
+export function dayIn(timeZone: string | null, now = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: timeZone ?? 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+/** The next date (YYYY-MM-DD, local to the event) it happens on, today included. Null when it's over. */
+export function nextDate(e: Pick<LocalEvent, 'recurrence' | 'time_zone'>, now = new Date()): string | null {
+  const today = dayIn(e.time_zone, now);
+  if (e.recurrence.kind === 'once') return e.recurrence.date >= today ? e.recurrence.date : null;
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  return addDays(today, (e.recurrence.weekday - weekday + 7) % 7);
+}
+
+export interface EventDay {
+  /** YYYY-MM-DD, or "later" for one-off events more than a week away. */
+  day: string;
+  events: (LocalEvent & { date: string })[];
+}
+
+/** Events grouped by the day they are next on, for the coming week, then everything after it. */
+export function upcoming(events: LocalEvent[], now = new Date()): EventDay[] {
+  const weekEnd = addDays(dayIn(null, now), 7);
+  const groups = new Map<string, EventDay['events']>();
+  for (const e of events) {
+    const date = nextDate(e, now);
+    if (!date) continue;
+    const key = date < weekEnd ? date : 'later';
+    groups.set(key, [...(groups.get(key) ?? []), { ...e, date }]);
+  }
+  const start = (e: LocalEvent) => e.recurrence.startTime ?? '99';
+  return [...groups]
+    .map(([day, list]) => ({ day, events: list.sort((a, b) => a.date.localeCompare(b.date) || start(a).localeCompare(start(b)) || a.place_name.localeCompare(b.place_name)) }))
+    .sort((a, b) => (a.day === 'later' ? 1 : b.day === 'later' ? -1 : a.day.localeCompare(b.day)));
+}
+
+/** "21:00" -> "9:00 PM" */
+export function clock(hhmm: string | null): string | null {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(':').map(Number) as [number, number];
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** How sure the backend is about an event, in words. */
+export const sureness = (confidence: number | null): { label: string; tone: 'good' | 'warn' | '' } =>
+  confidence === null ? { label: 'Not rated', tone: '' } : confidence >= 0.8 ? { label: 'Confirmed', tone: 'good' } : confidence >= 0.5 ? { label: 'Likely', tone: '' } : { label: 'Unsure', tone: 'warn' };
+
+// ---------- Walking alerts ----------
+
+/** What an alert can be about, in series order. The last two start once the app has something to send. */
+export const ALERT_KINDS = [
+  { key: 'favorite', label: 'Favorites', color: 'var(--series-1)' },
+  { key: 'popular', label: 'Popular places', color: 'var(--series-3)' },
+  { key: 'hot', label: 'Trending', color: 'var(--series-2)' },
+  { key: 'event', label: 'Events', color: 'var(--series-4)' },
+] as const;
+export type AlertKind = (typeof ALERT_KINDS)[number]['key'];
+
+/** The choices in the app's Walk mode settings, in the app's words and order. */
+export const ALERT_SETTINGS = [
+  { key: 'distance', label: 'How close', options: [['near', 'Near, 100 m'], ['medium', 'Medium, 200 m'], ['far', 'Far, 400 m']] },
+  { key: 'frequency', label: 'How often', options: [['few', 'At most every 30 min'], ['balanced', 'At most every 10 min'], ['many', 'At most every 3 min']] },
+  { key: 'sources', label: 'About what', options: ALERT_KINDS.map((k) => [k.key, k.label]) },
+  { key: 'autoOff', label: 'Turns itself off', options: [['h1', 'After 1 hour'], ['h2', 'After 2 hours'], ['h4', 'After 4 hours'], ['h8', 'After 8 hours'], ['never', 'Never']] },
+  { key: 'quietHours', label: 'Quiet hours', options: [['on', 'On'], ['off', 'Off']] },
+] as const;
+
+export interface AlertDayRow {
+  day: string;
+  users_on: number;
+  sessions: number;
+  minutes_on: number;
+  muted: number;
+  sent: Record<string, number>;
+  opened: Record<string, number>;
+  ended: Record<string, number>;
+  settings: Record<string, Record<string, number>>;
+}
+
+/** One row per day of the window, with empty days filled in. */
+export const alertDays = (days: number) =>
+  query<AlertDayRow>(
+    `with d as (select generate_series((now() at time zone 'UTC')::date - ($1::int - 1), (now() at time zone 'UTC')::date, interval '1 day')::date as day)
+     select d.day::text as day, coalesce(a.users_on, 0) as users_on, coalesce(a.sessions, 0) as sessions, coalesce(a.minutes_on, 0) as minutes_on,
+            coalesce(a.muted, 0) as muted, coalesce(a.sent, '{}') as sent, coalesce(a.opened, '{}') as opened, coalesce(a.ended, '{}') as ended,
+            coalesce(a.settings, '{}') as settings
+       from d left join alert_days a using (day) order by d.day`,
+    [days],
+  );
+
+const add = (into: Record<string, number>, from: Record<string, number>) => {
+  for (const [k, n] of Object.entries(from)) into[k] = (into[k] ?? 0) + n;
+};
+const total = (r: Record<string, number>) => Object.values(r).reduce((a, n) => a + n, 0);
+
+/** Adds the days up. `phonesPerDay` is an average over days with anyone on, since phones can't be told apart between days. */
+export function alertTotals(rows: AlertDayRow[]) {
+  const sum = { sessions: 0, minutes: 0, muted: 0, sent: {} as Record<string, number>, opened: {} as Record<string, number>, ended: {} as Record<string, number>, settings: {} as Record<string, Record<string, number>> };
+  for (const r of rows) {
+    sum.sessions += r.sessions;
+    sum.minutes += r.minutes_on;
+    sum.muted += r.muted;
+    add(sum.sent, r.sent);
+    add(sum.opened, r.opened);
+    add(sum.ended, r.ended);
+    for (const [k, v] of Object.entries(r.settings)) add((sum.settings[k] ??= {}), v);
+  }
+  const active = rows.filter((r) => r.users_on > 0);
+  return {
+    ...sum,
+    sentTotal: total(sum.sent),
+    openedTotal: total(sum.opened),
+    daysOn: active.length,
+    phonesPerDay: active.length ? active.reduce((a, r) => a + r.users_on, 0) / active.length : 0,
+  };
+}
+
+// ---------- Background jobs ----------
+
+export interface JobStatus {
+  job: string;
+  runs: number;
+  failed: number;
+  cost: number;
+  last_at: Date;
+  last_ok: boolean;
+  last_error: string | null;
+  last_written: number;
+  last_ms: number;
+}
+
+/** One row per scheduled job over the last `days` days, with how its latest run went. */
+export const jobStatus = (days = 30) =>
+  query<JobStatus>(
+    `select j.job, count(*)::int as runs, count(*) filter (where not j.ok)::int as failed, sum(j.cost_usd)::float8 as cost,
+            max(j.occurred_at) as last_at, (array_agg(j.ok order by j.occurred_at desc))[1] as last_ok,
+            (array_agg(j.error order by j.occurred_at desc))[1] as last_error,
+            (array_agg(j.items_written order by j.occurred_at desc))[1] as last_written,
+            (array_agg(j.duration_ms order by j.occurred_at desc))[1] as last_ms
+       from job_runs j where j.occurred_at >= now() - make_interval(days => $1)
+      group by j.job order by j.job`,
+    [days],
+  );

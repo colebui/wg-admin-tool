@@ -10,7 +10,9 @@ import { ROLES, type Role } from '@/lib/rbac';
 import { listAdmins, getAdmin, adminLabel } from '@/lib/admins';
 import { createToken, revokeToken } from '@/lib/tokens';
 import { verifyAuditChain, recordAudit, type ChainReport } from '@/lib/audit';
-import { WorldGuideApi, syncWorldGuide } from '@/lib/worldguide';
+import { WorldGuideApi, describeSync, syncWorldGuide } from '@/lib/worldguide';
+import { demoSignInOpen } from '@/lib/demo-login';
+import { getSetting, setSetting } from '@/lib/settings';
 import { requestMeta } from '@/lib/request';
 import { allowRequest } from '@/lib/rate-limit';
 import {
@@ -69,7 +71,7 @@ export async function signOut() {
 }
 
 export async function demoSignIn(formData: FormData) {
-  if (!config.demoLogin) redirect('/login?error=demo_disabled');
+  if (!(await demoSignInOpen())) redirect('/login?error=demo_disabled');
   if (!(await allowRequest('signIn'))) redirect('/login?error=rate_limited');
   const role = parseRole(formData.get('role'));
   if (!role || role === 'invalid') redirect('/login');
@@ -124,7 +126,7 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
         await auditAs(session, { action: 'appuser.trial.reset', outcome: 'failure', targetType: 'app_user', targetId: uid, details: { error: (err as Error).message } });
         return fail('World Guide backend refused the reset. See the audit log for details.');
       }
-    } else if (config.demoLogin) {
+    } else if (await getSetting('demo_data')) {
       simulated = true; // demo dataset without a backend: apply locally so the flow can be shown
     } else {
       return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
@@ -142,6 +144,57 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
     });
     revalidatePath(`/users/${uid}`);
     return { ok: `Free trial reset (${previousUsedDays.length} of 5 days were used)` };
+  });
+}
+
+/** What an ElevenLabs plan allows per month, for the credit meter on Overview. Empty removes it. */
+export async function setCreditLimit(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('appusers:write', 'settings.credits');
+    const raw = String(formData.get('monthly') ?? '').replace(/[,\s]/g, '');
+    const resetDay = Number(formData.get('resetDay') || 1);
+    if (raw !== '' && !/^\d{1,9}$/.test(raw)) return fail('Enter a whole number of credits, or leave it empty.');
+    if (!Number.isInteger(resetDay) || resetDay < 1 || resetDay > 31) return fail('Pick a day of the month from 1 to 31.');
+    const next = raw === '' || Number(raw) === 0 ? null : { monthly: Number(raw), resetDay };
+    await tx(async (db) => {
+      await setSetting('elevenlabs_credits', next, db);
+      await auditAs(session, { action: 'settings.credits.update', targetType: 'setting', targetId: 'elevenlabs_credits', details: next ?? { removed: true } }, db);
+    });
+    revalidatePath('/');
+    return { ok: next ? `Limit set to ${next.monthly.toLocaleString('en-US')} credits a month` : 'Limit removed' };
+  });
+}
+
+// ---------- Local events ----------
+
+/** Hides an event from everyone using the app, or brings it back. */
+export async function setEventHidden(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const hidden = formData.get('hidden') === 'true';
+    const action = hidden ? 'event.hide' : 'event.unhide';
+    const session = await requirePermission('events:write', action);
+    const id = String(formData.get('id') ?? '');
+    const reason = String(formData.get('reason') ?? '').trim().slice(0, 200) || undefined;
+    const event = await one<{ title: string; place_name: string }>('select title, place_name from local_events where id = $1', [id]);
+    if (!event) return fail('That event is gone. It may have been replaced by the last sync.');
+    const target = { action, targetType: 'event', targetId: id, targetName: `${event.title}, ${event.place_name}` };
+    const api = WorldGuideApi.fromEnv();
+    if (api) {
+      try {
+        await api.setEventHidden(id, hidden, { id: session.admin.id, email: session.admin.email }, reason);
+      } catch (err) {
+        await auditAs(session, { ...target, outcome: 'failure', details: { reason: reason ?? null, error: (err as Error).message } });
+        return fail('World Guide’s backend didn’t accept that. The audit log has the details.');
+      }
+    } else if (!(await getSetting('demo_data'))) {
+      return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
+    }
+    await tx(async (db) => {
+      await db.query('update local_events set hidden = $2 where id = $1', [id, hidden]);
+      await auditAs(session, { ...target, details: { reason: reason ?? null, simulated: !api } }, db);
+    });
+    revalidatePath('/discover');
+    return { ok: hidden ? `“${event.title}” is hidden from the app` : `“${event.title}” is back in the app` };
   });
 }
 
@@ -258,7 +311,7 @@ export async function runSync(): Promise<ActionState> {
     if (!api) return fail('Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to connect the World Guide backend.');
     const r = await syncWorldGuide(api, { actorType: 'admin', actorId: session.admin.id, actorName: adminLabel(session.admin) });
     revalidatePath('/', 'layout');
-    return r.error ? fail(`Sync failed: ${r.error}`) : { ok: `Synced ${r.users} users, ${r.usage} usage events, ${r.audit} audit events` };
+    return r.error ? fail(`Sync failed: ${r.error}`) : { ok: describeSync(r) };
   });
 }
 

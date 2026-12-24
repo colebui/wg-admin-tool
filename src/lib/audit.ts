@@ -1,5 +1,6 @@
 import { query, tx, type Queryable } from './db';
 import { sha256 } from './crypto';
+import { mask } from './mask';
 
 export type AuditActorType = 'admin' | 'scim' | 'system';
 export type AuditOutcome = 'success' | 'denied' | 'failure';
@@ -172,4 +173,20 @@ export async function listAudit(f: AuditFilter = {}) {
      order by id desc limit $${params.length}`,
     params,
   );
+}
+
+/** Targets that are not a person: their names and ids stay readable in privacy mode. */
+const IMPERSONAL = new Set(['group', 'token', 'world_guide', 'permission', 'event', 'setting']);
+
+/** What an entry was about, masked when it is a person and privacy mode is on. */
+export function auditTarget(r: Pick<AuditRow, 'target_type' | 'target_name' | 'target_id'>, privacy: boolean): string | null {
+  if (!privacy || IMPERSONAL.has(r.target_type ?? '')) return r.target_name ?? r.target_id;
+  if (r.target_name) return mask(r.target_name, r.target_name.includes('@') ? 'email' : 'name');
+  return r.target_id ? mask(r.target_id, 'id') : null;
+}
+
+/** Who did it, masked when it is a person and privacy mode is on. */
+export function auditActor(r: Pick<AuditRow, 'actor_type' | 'actor_name'>, privacy: boolean): string {
+  if (!r.actor_name) return r.actor_type;
+  return privacy && r.actor_type === 'admin' ? mask(r.actor_name, r.actor_name.includes('@') ? 'email' : 'name') : r.actor_name;
 }

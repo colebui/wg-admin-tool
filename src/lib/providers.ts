@@ -16,7 +16,7 @@ export const SPEND_SERIES = [
 export type SpendSeriesKey = (typeof SPEND_SERIES)[number]['key'];
 
 /** "event_discovery" -> "Event discovery", for names we have no label for yet. */
-const readable = (s: string) => {
+export const readable = (s: string) => {
   const words = s.replace(/[_-]+/g, ' ').trim();
   return words ? words[0]!.toUpperCase() + words.slice(1) : s;
 };
@@ -33,6 +33,12 @@ const OPERATION_LABEL: Record<string, string> = {
   event_discovery: 'Finding events',
 };
 export const operationLabel = (operation: string) => OPERATION_LABEL[operation] ?? readable(operation);
+
+const JOB_LABEL: Record<string, string> = {
+  hot_scores: 'Score trending places',
+  event_discovery: 'Find local events',
+};
+export const jobLabel = (job: string) => JOB_LABEL[job] ?? readable(job);
 
 /** What a call is billed by, in words: "2.1K in / 900 out tokens", "2,400 characters" or "1 request". */
 export function billedBy(

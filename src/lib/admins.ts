@@ -34,9 +34,9 @@ const WITH_ROLE_SQL = `
     left join admin_groups g on g.id = m.group_id
 `;
 
-type RawWithRole = AdminRow & { group_names: string[]; group_roles: Role[] };
+export type RawWithRole = AdminRow & { group_names: string[]; group_roles: Role[] };
 
-function withEffectiveRole(row: RawWithRole): AdminWithRole {
+export function withEffectiveRole(row: RawWithRole): AdminWithRole {
   const { group_roles, ...rest } = row;
   return { ...rest, effective_role: row.active ? highestRole([row.role, ...group_roles]) : null };
 }

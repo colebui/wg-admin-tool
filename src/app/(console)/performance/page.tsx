@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { requirePagePermission } from '@/lib/session';
 import { parseRange, RANGES } from '@/lib/spend';
 import { perfSummary, stepStats, typicalGeneration, dailyLatency, topFailures, slowTraces, hasTraces, spanLabel, STEP_LABEL, MIN_PRIOR_SAMPLE } from '@/lib/traces';
-import { syncStatus, TRACES_NOT_DEPLOYED } from '@/lib/worldguide';
+import { syncStatus, NOT_DEPLOYED } from '@/lib/worldguide';
 import { duration, pct, num, usd, ago, pctChange } from '@/lib/format';
 import { Segmented } from '@/components/Segmented';
 import { Sensitive } from '@/components/Sensitive';
@@ -49,7 +49,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <IconPulse />
           <h2 className="title-3" style={{ color: 'var(--text)' }}>No traces yet</h2>
           <p className="footnote" style={{ maxWidth: '34em' }}>
-            {sync?.last_error === TRACES_NOT_DEPLOYED
+            {sync?.last_error === NOT_DEPLOYED
               ? 'The World Guide backend is reachable but has no /traces endpoint yet. Deploy the backend with OpenTelemetry tracing, open a place in the app, and run a sync.'
               : 'Traces arrive with the next World Guide sync after the backend serves a guide. Each guide request becomes one trace with a span per step.'}
           </p>

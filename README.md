@@ -67,7 +67,7 @@ flowchart LR
 The World Guide backend logs one row per paid API call (model, tokens, characters, cost) and one
 OpenTelemetry trace per request. The console pulls both on a schedule, together with trending places,
 events and Walk mode's daily totals, stores them in Postgres, and joins them to users and to each other.
-More in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
+More in World Guide's [design doc](https://github.com/colebui/world-tour-guide/blob/main/docs/DESIGN.md#15-admin-console).
 
 ## Roles
 
@@ -103,7 +103,7 @@ against real Postgres) · Playwright · GitHub Actions.
 | [SETUP.md](docs/SETUP.md) | Local setup, environment variables, scripts, deploying |
 | [ENTRA-SETUP.md](docs/ENTRA-SETUP.md) | App registration, enterprise app, SCIM provisioning, group → role mapping |
 | [SCIM.md](docs/SCIM.md) | Endpoints, filters, PATCH behavior, curl examples |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data model, request lifecycle, audit chain, sync |
+| [DESIGN.md](https://github.com/colebui/world-tour-guide/blob/main/docs/DESIGN.md) | In World Guide's repository: how the app, its backend and this console work together, and why. [Section 15](https://github.com/colebui/world-tour-guide/blob/main/docs/DESIGN.md#15-admin-console) is about the console |
 | [PERFORMANCE.md](docs/PERFORMANCE.md) | OpenTelemetry traces: data flow, what the Performance screen shows, definitions, privacy. How fast the console itself is, before and after |
 | [PUBLIC-DEMO.md](docs/PUBLIC-DEMO.md) | The free public showcase on Vercel + Neon: what it locks down, rate limits, nightly reset, deploy steps |
 | [SECURITY.md](docs/SECURITY.md) | Controls, privacy mode, what to do before production |

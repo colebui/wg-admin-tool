@@ -97,8 +97,14 @@ which is what to look at before making that a requirement.
 
 ## Audit integrity
 
-Append-only (triggers block UPDATE/DELETE/TRUNCATE) and hash-chained (see ARCHITECTURE.md).
-Verification is one click and is itself audited.
+- Append-only: Postgres triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_log`.
+- Hash-chained: `hash = sha256(prev_hash | canonical_json(row))`, so every row commits to all the rows before it.
+  The row that is hashed includes the random part described under [Privacy mode](#privacy-mode). Writers take a
+  lock for the length of their transaction, so rows written at the same moment still form one chain.
+- **Verify integrity** on the Audit page recomputes the whole chain and names the first bad row. It is itself
+  audited. The tests prove that it catches an edit made with the triggers switched off.
+- Someone with superuser access to the database could rewrite the whole chain. That is what the write-once copy
+  under [Before production](#before-production) is for.
 
 ## This repository is public
 

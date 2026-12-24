@@ -97,7 +97,8 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
 - Permission **`traces:read`** (viewer and up). Viewers see everything masked.
 - Users, emails and uids are masked like everywhere else. A place id next to a person says where
   they were, so **place ids are masked too**: in the trace header, in `wg.place_id`, and inside
-  `url.path` (`/v1/places/***p3I0`). `user.id` in span attributes is masked as an id.
+  `url.path` (`/v1/places/***p3I0`). So is the title of a Wikipedia article in there, which the backend
+  kept before release 2.1.0. `user.id` in span attributes is masked as an id.
 - Requests that say where someone is (map pins, Walk mode, what's nearby) arrive without who it was.
 - **Forgotten after 30 days.** World Guide's privacy policy promises that the record of a request is
   gone by then, and the backend deletes its copy. So every sync takes the user, the place and the request

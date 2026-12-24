@@ -153,5 +153,9 @@ describe('trace formatting and masking', () => {
     expect(maskJson(attrs, false)).toEqual(attrs);
     expect(maskPlacePath('/v1/places/ChIJLU7jZClu5kcR4PcOOO6p3I0', true)).toBe('/v1/places/***p3I0');
     expect(maskPlacePath('/w/api.php', true)).toBe('/w/api.php');
+    // The title of an article names the place as well. Newer backends leave it out themselves.
+    expect(maskPlacePath('/api/rest_v1/page/media-list/Eiffel_Tower', true)).toBe('/api/rest_v1/page/media-list/***');
+    expect(maskPlacePath('/api/rest_v1/page/media-list/{title}', true)).toBe('/api/rest_v1/page/media-list/{title}');
+    expect(maskPlacePath('/api/rest_v1/page/media-list/Eiffel_Tower', false)).toBe('/api/rest_v1/page/media-list/Eiffel_Tower');
   });
 });

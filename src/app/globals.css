@@ -341,6 +341,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
   outline: none; transition: border-color var(--t-fast), background var(--t-fast), box-shadow var(--t-fast); min-width: 0;
 }
 .input::placeholder { color: var(--muted); }
+.select:disabled { color: inherit; opacity: 1; cursor: not-allowed; } /* for a moment, while its answer is on the way */
 .input:focus, .select:focus { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 .search { position: relative; }
 .search svg { position: absolute; left: 13px; top: 50%; translate: 0 -50%; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }

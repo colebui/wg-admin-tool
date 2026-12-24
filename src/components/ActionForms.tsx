@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useFormStatus } from 'react-dom';
 import {
   setBudget, setCreditLimit, setEventHidden, resetTrial, setAdminRole, setGroupRole, revokeAdminSessions, createScimToken, revokeScimToken,
   runSync, verifyChain, type ActionState,
@@ -131,10 +132,14 @@ export function EventVisibility({ id, title, hidden }: { id: string; title: stri
   );
 }
 
-/** The key draws it anew for a new role. React puts a menu back to what it was first drawn with after every action, and pressing Apply again would undo the change. */
+/**
+ * React puts a menu back to what it was first drawn with after every action. So the key draws it anew for a
+ * new role, or pressing Apply again would undo the change, and nothing can be picked until the answer is in.
+ */
 function RoleSelect({ value }: { value: Role | null }) {
+  const { pending } = useFormStatus();
   return (
-    <select key={value ?? 'none'} name="role" className="select" defaultValue={value ?? 'none'} aria-label="Role">
+    <select key={value ?? 'none'} name="role" className="select" defaultValue={value ?? 'none'} disabled={pending} aria-label="Role">
       <option value="none">None</option>
       {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
     </select>

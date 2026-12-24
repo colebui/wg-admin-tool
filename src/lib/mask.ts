@@ -115,7 +115,11 @@ export function maskJson(value: unknown, privacy: boolean): unknown {
   return value;
 }
 
-/** Masks a Google place id inside a URL path (/v1/places/ChIJ...) when privacy mode is on. */
+/**
+ * Masks what a URL path says about the place when privacy mode is on: Google's id (/v1/places/ChIJ...),
+ * and the title of a Wikipedia article, which the backend kept until release 2.1.0.
+ */
 export function maskPlacePath(path: string, privacy: boolean): string {
-  return privacy ? path.replace(/(\/places\/)([^/?]+)/, (_, pre: string, id: string) => `${pre}${maskId(id)}`) : path;
+  if (!privacy) return path;
+  return path.replace(/(\/places\/)([^/?]+)/, (_, pre: string, id: string) => `${pre}${maskId(id)}`).replace(/(\/media-list\/)(?!\{title\}).+/, `$1${MASK}`);
 }

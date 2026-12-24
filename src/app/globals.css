@@ -33,6 +33,7 @@
   --series-2: #f47230; /* ElevenLabs */
   --series-3: #00b894; /* Google */
   --series-4: #f2a600; /* Anthropic */
+  --series-other: #8e8e93; /* any other provider */
   --grid: #e7e7e7;
   --axis: #c2c2c2;
 
@@ -81,6 +82,7 @@
     --series-2: #e76624;
     --series-3: #00a888;
     --series-4: #d28e05;
+    --series-other: #8b8896;
     --grid: #2a2833;
     --axis: #474550;
   }

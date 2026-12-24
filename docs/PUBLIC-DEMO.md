@@ -39,6 +39,12 @@ some time within that hour). Vercel sends `Authorization: Bearer $CRON_SECRET`. 
 recreates the schema, then seeds the fictional dataset. It returns 404 unless `PUBLIC_DEMO=true`,
 so it can never wipe a database with real data.
 
+The same reset runs at deploy time when a new version brings migrations the demo database hasn't had
+(`scripts/vercel-build.ts`, the build command in `vercel.json`). Without it, new screens would be
+missing their tables until the next morning. It only runs for a **production** build with
+`PUBLIC_DEMO=true`; preview builds share the database and leave it alone. If it fails, the build
+stops and the version that is live stays up.
+
 Because the reset wipes the `admins` table, your Microsoft-signed-in owner row is recreated on your
 next sign-in through `BOOTSTRAP_OWNER_EMAILS`.
 
@@ -62,6 +68,9 @@ next sign-in through `BOOTSTRAP_OWNER_EMAILS`.
 | `CRON_SECRET` | `openssl rand -hex 24` |
 | `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | From the **World Guide Admin** app registration (same values as your local `.env`) |
 | `BOOTSTRAP_OWNER_EMAILS` | The Entra account(s) you sign in with, comma-separated |
+
+`PUBLIC_DEMO` and `DATABASE_URL` must be available to builds as well as at runtime, which is Vercel's
+default for every variable.
 
 Do **not** set `WORLD_GUIDE_ADMIN_API_URL`, `WORLD_GUIDE_ADMIN_API_KEY`, `DEMO_LOGIN`,
 `FORCE_PRIVACY_MODE` or `ALLOW_JIT_SIGNIN` (the first two are ignored anyway; the rest are implied

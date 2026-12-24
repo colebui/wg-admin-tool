@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import { requirePagePermission } from '@/lib/session';
-import { spendSummary, dailySpend, byModel, topUsers, parseRange, RANGES, PROVIDER_LABEL, type Provider } from '@/lib/spend';
+import { spendSummary, dailySpend, byModel, topUsers, parseRange, RANGES } from '@/lib/spend';
+import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
 import { usd, num, numCompact, pctChange, ago } from '@/lib/format';
 import { SpendChart } from '@/components/SpendChart';
 import { Segmented } from '@/components/Segmented';
@@ -11,9 +12,6 @@ import { Avatar } from '@/components/Avatar';
 import { IconArrowDown, IconArrowUp, IconChevron } from '@/components/Icons';
 
 export const metadata = { title: 'Overview' };
-
-const SERIES_COLOR: Record<Provider, string> = { openai: 'var(--series-1)', elevenlabs: 'var(--series-2)', google: 'var(--series-3)', anthropic: 'var(--series-4)' };
-const OP_LABEL: Record<string, string> = { place_content: 'Guide text', tts: 'Narration', place_details: 'Place lookup', itinerary_chat: 'Trip planner' };
 
 function Delta({ current, previous, upIsGood = false }: { current: number; previous: number; upIsGood?: boolean }) {
   const p = pctChange(current, previous);
@@ -33,8 +31,9 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const range = parseRange((await searchParams).range);
   const days = RANGES[range];
   const [summary, daily, models, top] = await Promise.all([spendSummary(days), dailySpend(days), byModel(days), topUsers(days, { limit: 8 })]);
-  const perUser = summary.activeUsers ? summary.cost / summary.activeUsers : 0;
-  const prevPerUser = summary.prevActiveUsers ? summary.prevCost / summary.prevActiveUsers : 0;
+  // Scheduled jobs (uid "system") cost money but aren't anyone's usage, so they stay out of the per-user figure.
+  const perUser = summary.activeUsers ? (summary.cost - summary.systemCost) / summary.activeUsers : 0;
+  const prevPerUser = summary.prevActiveUsers ? (summary.prevCost - summary.prevSystemCost) / summary.prevActiveUsers : 0;
   const perGuide = summary.guides ? summary.cost / summary.guides : 0;
   const prevPerGuide = summary.prevGuides ? summary.prevCost / summary.prevGuides : 0;
   const maxModel = Math.max(...models.map((m) => m.cost), 0.0001);
@@ -94,25 +93,19 @@ export default async function Overview({ searchParams }: { searchParams: Promise
               <div key={`${m.model}-${m.operation}`}>
                 <div className="hbar-top">
                   <span className="row" style={{ gap: 8, minWidth: 0 }}>
-                    <i className="swatch" style={{ background: SERIES_COLOR[m.provider] }} />
+                    <i className="swatch" style={{ background: providerColor(m.provider) }} />
                     <span style={{ minWidth: 0 }}>
                       <strong style={{ fontWeight: 600 }}>{m.model}</strong>{' '}
-                      <span className="footnote">{OP_LABEL[m.operation] ?? m.operation}</span>
+                      <span className="footnote">{operationLabel(m.operation)}</span>
                     </span>
                   </span>
                   <span className="num" style={{ fontWeight: 600 }}>{usd(m.cost)}</span>
                 </div>
                 <div className="hbar-track">
-                  <div className="hbar-fill" style={{ width: `${(m.cost / maxModel) * 100}%`, background: SERIES_COLOR[m.provider], '--i': i } as CSSProperties} />
+                  <div className="hbar-fill" style={{ width: `${(m.cost / maxModel) * 100}%`, background: providerColor(m.provider), '--i': i } as CSSProperties} />
                 </div>
                 <div className="caption num" style={{ marginTop: 4 }}>
-                  {num(m.calls)} calls ·{' '}
-                  {m.operation === 'place_content' || m.operation === 'itinerary_chat'
-                    ? `${numCompact(m.input_tokens)} in / ${numCompact(m.output_tokens)} out tokens`
-                    : m.operation === 'tts'
-                      ? `${numCompact(m.characters)} characters`
-                      : `${num(m.requests)} requests`}{' '}
-                  · {PROVIDER_LABEL[m.provider]}
+                  {num(m.calls)} calls · {billedBy(m, numCompact)} · {providerLabel(m.provider)}
                 </div>
               </div>
             ))}

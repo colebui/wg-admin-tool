@@ -9,7 +9,8 @@ interface ApiUsageEvent {
   id: string;
   uid: string;
   occurredAt: string;
-  provider: 'anthropic' | 'openai' | 'elevenlabs' | 'google';
+  /** Open-ended: the backend adds providers when it adds data sources. */
+  provider: string;
   model: string;
   operation: string;
   inputTokens?: number;
@@ -160,7 +161,7 @@ export async function insertUsage(db: Queryable, events: ApiUsageEvent[]) {
        on conflict (id) do update set uid = excluded.uid, anonymized_at = excluded.anonymized_at
          where usage_events.uid is distinct from excluded.uid`,
       [
-        e.id, e.uid, new Date(e.occurredAt), e.provider, e.model, e.operation, e.inputTokens ?? 0, e.cachedInputTokens ?? 0,
+        e.id, e.uid, new Date(e.occurredAt), e.provider || 'unknown', e.model, e.operation, e.inputTokens ?? 0, e.cachedInputTokens ?? 0,
         e.outputTokens ?? 0, e.characters ?? 0, e.requests ?? 0, e.costUsd ?? 0, e.placeId ?? null, e.requestId ?? null,
         e.tier ?? null, e.priceVersion ?? null, isoOrNull(e.anonymizedAt),
       ],

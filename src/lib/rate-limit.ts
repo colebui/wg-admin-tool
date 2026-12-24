@@ -28,7 +28,8 @@ export async function hit(bucket: LimitName, who: string, now = new Date()): Pro
      returning hits`,
     [key, windowStart],
   );
-  if (Math.random() < 0.02) await query(`delete from rate_limits where window_start < now() - interval '1 hour'`);
+  // Prune against the same clock as the hits. Using the database's clock here deleted the test's own windows now and then.
+  if (Math.random() < 0.02) await query('delete from rate_limits where window_start < $1', [new Date(now.getTime() - 3600_000)]);
   return (row?.hits ?? 1) <= limit;
 }
 

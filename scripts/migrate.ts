@@ -4,6 +4,19 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pool, closePool } from '../src/lib/db';
 
+// Relative to the project root (npm scripts, tests and the deployed server all run from there).
+const DIR = path.resolve(process.cwd(), 'db/migrations');
+
+/** Migrations this database hasn't had yet, in order. All of them on an empty database. */
+export async function pendingMigrations(): Promise<string[]> {
+  const db = pool();
+  const files = (await readdir(DIR)).filter((f) => f.endsWith('.sql')).sort();
+  const known = await db.query<{ t: string | null }>(`select to_regclass('public.schema_migrations') as t`);
+  if (!known.rows[0]!.t) return files;
+  const done = new Set((await db.query<{ name: string }>('select name from schema_migrations')).rows.map((r) => r.name));
+  return files.filter((f) => !done.has(f));
+}
+
 export async function migrate({ reset = false, log = console.log, allowProductionReset = false } = {}) {
   const db = pool();
   if (reset) {
@@ -12,13 +25,8 @@ export async function migrate({ reset = false, log = console.log, allowProductio
     log('reset: dropped schema public');
   }
   await db.query(`create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())`);
-  // Relative to the project root (npm scripts, tests and the deployed server all run from there).
-  const dir = path.resolve(process.cwd(), 'db/migrations');
-  const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
-  const done = new Set((await db.query<{ name: string }>('select name from schema_migrations')).rows.map((r) => r.name));
-  for (const file of files) {
-    if (done.has(file)) continue;
-    const sql = await readFile(path.join(dir, file), 'utf8');
+  for (const file of await pendingMigrations()) {
+    const sql = await readFile(path.join(DIR, file), 'utf8');
     const client = await db.connect();
     try {
       await client.query('begin');

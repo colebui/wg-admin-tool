@@ -1,4 +1,4 @@
-import { Suspense, ViewTransition } from 'react';
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { requireSession } from '@/lib/session';
 import { config } from '@/lib/config';
@@ -74,12 +74,10 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
           <PrivacyToggle on={session.privacy} locked={session.privacyLocked} reason={lockReason} />
           <Link href="/settings" className="avatar-link" aria-label="Settings and account"><Avatar id={session.admin.id} name={shownName} /></Link>
         </TopBar>
-        <ViewTransition default="page">
-          <main className="content">
-            <PublicDemoBanner />
-            {children}
-          </main>
-        </ViewTransition>
+        <main className="content">
+          <PublicDemoBanner />
+          {children}
+        </main>
       </div>
       <TabBar items={main} search={<SearchTab />} />
       <SearchHost pages={pages} />

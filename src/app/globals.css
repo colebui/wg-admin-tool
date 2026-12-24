@@ -570,13 +570,11 @@ dialog.finder[open] { animation: finder-in 180ms var(--ease-ios) both; }
 @keyframes grow-y { from { transform: scaleY(0); } }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 
-/* Route crossfade (React <ViewTransition>) */
+/* Pages switch at once, like tabs in an iOS app. Only a user's avatar moves, from the list into their page
+   and back (React <ViewTransition>): animating whole pages doubled the time from a click to the next page. */
 ::view-transition-group(*) { animation-duration: var(--t-med); animation-timing-function: var(--ease-ios); }
-::view-transition-old(root), ::view-transition-new(root) { animation: none; }
-::view-transition-old(.page) { animation: vt-out 90ms var(--ease-out) both; }
-::view-transition-new(.page) { animation: vt-in 180ms var(--ease-out) both; }
-@keyframes vt-out { to { opacity: 0; } }
-@keyframes vt-in { from { opacity: 0; } }
+::view-transition-old(root) { display: none; }
+::view-transition-new(root) { animation: none; }
 
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

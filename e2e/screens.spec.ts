@@ -50,8 +50,8 @@ test('search finds a place from the keyboard and opens it', async ({ page }) => 
 
   // A viewer always sees masked data, so searching for a person by email finds nobody.
   await page.keyboard.press('/');
-  await box.fill('gmail');
-  await expect(page.getByText('Nothing matches “gmail”.')).toBeVisible();
+  await box.fill('mail.example');
+  await expect(page.getByText('Nothing matches “mail.example”.')).toBeVisible();
 });
 
 test('every chart is also a table, and can be read with the keyboard', async ({ page }) => {

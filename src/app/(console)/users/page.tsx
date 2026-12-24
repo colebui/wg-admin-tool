@@ -46,7 +46,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
           return (
             // Not prefetched: opening a user is recorded in the audit log.
             <Link key={u.uid} href={`/users/${encodeURIComponent(u.uid)}`} prefetch={false} className="list-row indent">
-              <ViewTransition name={`avatar-${u.uid}`}><PersonAvatar user={u} session={session} /></ViewTransition>
+              <ViewTransition name={`avatar-${u.uid}`} share="auto" default="none"><PersonAvatar user={u} session={session} /></ViewTransition>
               <div className="list-main">
                 <strong><PersonName user={u} session={session} /></strong>
                 <span className="footnote"><PersonContact user={u} session={session} /> · {num(u.guides)} guides · {u.last_at ? `active ${ago(u.last_at)}` : 'not active yet'}</span>

@@ -27,7 +27,8 @@ with `PUBLIC_DEMO=true`:
 | Bucket | Limit | Covers |
 |---|---|---|
 | `signIn` | 10 / minute | Demo persona buttons and **Sign in with Microsoft** |
-| `write` | 30 / minute | Every server action (budgets, trial resets, role changes, audit verify…) |
+| `write` | 30 / minute | Every server action (budgets, trial resets, role changes, hiding an event, audit verify…) |
+| `timing` | 20 / minute | What open pages report about their own speed (`/api/timings`) |
 
 Limits live in `src/lib/rate-limit.ts`. Vercel's Firewall can add an edge rate limit on top if the
 site ever gets real traffic.

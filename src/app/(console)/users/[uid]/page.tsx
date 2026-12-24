@@ -45,7 +45,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
       <FastLink href="/users" className="btn plain enter" style={{ marginLeft: -8, marginBottom: 8 }}><IconBack width={14} height={14} /> App users</FastLink>
 
       <section className="card enter" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-        <ViewTransition name={`avatar-${uid}`}><PersonAvatar user={user} session={session} size="lg" /></ViewTransition>
+        <ViewTransition name={`avatar-${uid}`} share="auto" default="none"><PersonAvatar user={user} session={session} size="lg" /></ViewTransition>
         <div style={{ flex: 1, minWidth: 220 }}>
           <h1 className="title-2">{shownName ?? <Sensitive value={user.display_name} kind="name" privacy={p} />}</h1>
           <p className="subhead"><Sensitive value={user.email} kind="email" privacy={p} fallback="No email (anonymous sign-in)" /></p>

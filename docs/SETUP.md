@@ -16,8 +16,9 @@ npm run db:reset                # create tables + seed the fictional demo datase
 npm run dev                     # http://localhost:3000
 ```
 
-Pick **Owner**, **Editor** or **Viewer** on the sign-in page. Demo sign-in is controlled by
-`DEMO_LOGIN` and should be `false` anywhere with real data.
+Pick **Owner**, **Editor** or **Viewer** on the sign-in page. These buttons need `DEMO_LOGIN=true`
+and a database the demo seed filled. A database with real World Guide data never offers them, whatever
+`DEMO_LOGIN` says.
 
 `npm run db:seed` prints a SCIM token for local testing; try the examples in [SCIM.md](SCIM.md).
 
@@ -31,7 +32,7 @@ Pick **Owner**, **Editor** or **Viewer** on the sign-in page. Demo sign-in is co
 | `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | for SSO | From the Entra app registration ([ENTRA-SETUP.md](ENTRA-SETUP.md)) |
 | `BOOTSTRAP_OWNER_EMAILS` | for SSO | Comma-separated UPNs that become owners on first sign-in |
 | `ALLOW_JIT_SIGNIN` | no | `true` lets any tenant user sign in (role still comes from groups). Default `false` |
-| `DEMO_LOGIN` | no | Shows the demo persona buttons. Default `false` |
+| `DEMO_LOGIN` | no | Shows the demo persona buttons, on a database with demo data only. Default `false` |
 | `FORCE_PRIVACY_MODE` | no | Locks privacy mode on for everyone. Use while recording |
 | `PUBLIC_DEMO` | no | Public showcase mode. See [PUBLIC-DEMO.md](PUBLIC-DEMO.md). Only on a database you can wipe |
 | `WORLD_GUIDE_ADMIN_API_URL`, `WORLD_GUIDE_ADMIN_API_KEY` | for real data | World Guide `adminApi` URL and its `ADMIN_API_KEY` secret |
@@ -51,6 +52,7 @@ Pick **Owner**, **Editor** or **Viewer** on the sign-in page. Demo sign-in is co
 | `npm test` | Unit + integration tests (needs Postgres; uses `TEST_DATABASE_URL` or `wga_test`) |
 | `npm run test:e2e` | Playwright against a running, seeded server |
 | `npm run screenshots -- --scheme dark` | Regenerates `docs/screenshots` |
+| `npm run measure` | Times every page of a running console with demo sign-in: server, first visit and click. See [PERFORMANCE.md](PERFORMANCE.md#how-fast-the-console-is) |
 
 For tests, create the test database once: `createdb -h localhost -U wga wga_test`
 (or `docker compose exec postgres createdb -U wga wga_test`).
@@ -61,15 +63,16 @@ The World Guide backend exposes `adminApi` (see the backend's `docs/usage-and-au
 Once it's deployed with an `ADMIN_API_KEY`:
 
 1. Set `WORLD_GUIDE_ADMIN_API_URL` and `WORLD_GUIDE_ADMIN_API_KEY`.
-2. `npm run db:migrate` on an empty database, then `npm run sync`. Don't run the full seed here:
-   it would mix fictional users into the real numbers.
-3. Until Entra ID is connected, `npm run db:seed -- --personas-only` adds just the three demo
-   sign-in personas so `DEMO_LOGIN=true` works against the real data.
+2. `npm run db:migrate` on an empty database, then `npm run sync`. Don't run the seed here: it would
+   mix fictional users into the real numbers.
+3. Sign in with Microsoft: connect Entra ID ([ENTRA-SETUP.md](ENTRA-SETUP.md)) and put yourself in
+   `BOOTSTRAP_OWNER_EMAILS`. There is no way in without a password: the demo personas only work on demo data.
 4. Optional: if your real users haven't made many paid calls yet, `npm run sample:usage` adds 90 days
    of fictional usage for them. Every sample row's id starts with `sample-`, and
    `npm run sample:usage -- --clear` removes exactly those rows. Until you clear them, totals include made-up spend.
-5. Performance traces arrive with the same sync once the backend version with tracing is
-   deployed. Until then Settings shows the traces stream as "Backend not deployed".
+5. Every stream arrives with the same sync: users, spend, World Guide's own audit log, traces, trending
+   places, local events, walking alerts, background jobs and the phones' speed timings. For one the
+   deployed backend doesn't have yet, Settings says "Backend not deployed" and the rest carries on.
 6. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
 
 Tip: keep two databases, one for real data and one seeded with `npm run db:reset` for recording

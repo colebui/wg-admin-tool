@@ -22,6 +22,7 @@
     "sync": "tsx scripts/sync.ts",
     "token:create": "tsx scripts/create-token.ts",
     "screenshots": "tsx scripts/screenshots.ts",
+    "measure": "tsx scripts/measure.ts",
     "sample:usage": "tsx scripts/sample-usage.ts",
     "demo:traces": "tsx scripts/demo-traces.ts"
   },

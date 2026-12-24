@@ -31,7 +31,7 @@ test('editor can unmask, which is audited, and set a budget', async ({ page }) =
   await privacy.click();
   await expect(privacy).toHaveAttribute('aria-checked', 'false');
   await page.goto('/users');
-  await expect(page.locator('a.list-row').filter({ hasText: /@(gmail|icloud|outlook|proton|yahoo)/ }).first()).toBeVisible();
+  await expect(page.locator('a.list-row').filter({ hasText: /@(mail|post|inbox|letters|home)\.example/ }).first()).toBeVisible();
 
   await page.locator('a.list-row').first().click();
   await page.getByLabel('Monthly budget alert (USD)').fill('12.5');
@@ -49,7 +49,7 @@ test('turning privacy mode on makes the browser forget the pages it had kept', a
   await signIn(page, 'editor');
   const privacy = page.getByRole('switch', { name: 'Privacy mode' });
   const users = page.getByRole('link', { name: 'Users' }).first();
-  const row = page.locator('a.list-row').filter({ hasText: /@(gmail|icloud|outlook|proton|yahoo)/ }).first();
+  const row = page.locator('a.list-row').filter({ hasText: /@(mail|post|inbox|letters|home)\.example/ }).first();
   await privacy.click();
   await expect(privacy).toHaveAttribute('aria-checked', 'false');
   await users.click();

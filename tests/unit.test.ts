@@ -5,7 +5,7 @@ import { parseFilter, filterToSql } from '@/lib/scim/filter';
 import { applyUserPatch, fieldsFromResource } from '@/lib/scim/users';
 import { canonicalJson, computeHash } from '@/lib/audit';
 import { ScimError } from '@/lib/scim/errors';
-import { changeBy, hashTarget } from '@/lib/format';
+import { changeBy, hashTarget, initials } from '@/lib/format';
 import { windows } from '@/lib/spend';
 import { containing, cut, storable, storableJson, typed } from '@/lib/text';
 import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
@@ -18,6 +18,8 @@ describe('masking', () => {
   });
   it('masks names, ids and IPs', () => {
     expect(maskName('Maya  Chen')).toBe('M*** C***');
+    expect(maskName('Maya 🌸')).toBe('M*** 🌸***');
+    expect(['Maya 🌸', '𠮷野 太郎', 'M*** 🌸***', 'maya', ''].map(initials)).toEqual(['M🌸', '𠮷太', 'M🌸', 'M', '?']);
     expect(maskId('Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8gXar')).toBe('***gXar');
     expect(maskId('short')).toBe('***');
     expect(maskIp('203.0.113.42')).toBe('***.***.***.42');
@@ -53,6 +55,8 @@ describe('a longer text in privacy mode, such as an error or a message from Micr
       ["The signed in user 'mary.o'brien@contoso-travel.example' is blocked, and user='z@q.org' isn't", "The signed in user 'ma***@***.example' is blocked, and user='z***@***.org' isn't"],
       ['members[value eq "3F2A9C11-7B4E-4D0A-9C3E-5A1F0E6B7D42"]', 'members[value eq "***7D42"]'],
       ['request to https://storage.googleapis.com/o?uploadType=multipart&name=audio%2FChIJLU7jZClu5kcR4PcOOO6p3I0.mp3 failed, reason: read ECONNRESET', 'request to https://storage.googleapis.com/o?uploadType=multipart&name=audio%2F***p3I0.mp3 failed, reason: read ECONNRESET'],
+      ['request to https://storage.googleapis.com/o?name=audio%2FEicxMyBNYXJrZXQgU3QsIFdpbG1pbmd0b24sIE5DIDI4NDAxLCBVU0E%2F0123456789ab.mp3 failed, reason: read ECONNRESET', 'request to https://storage.googleapis.com/o?name=audio%2F***VU0E%2F0123456789ab.mp3 failed, reason: read ECONNRESET'],
+      ['No such object: audio/GhIJQWDl0CIeQUARxks3icF8U8A.mp3', 'No such object: audio/***8U8A.mp3'],
       [`No document at users/support-7/lists/1, counters/${uid}_2026-12-24 or by%3D${uid}`, 'No document at users/***rt-7/lists/1, counters/***gXar_2026-12-24 or by%3D***gXar'],
       ['no user maya.chen%40letters.example, asked from 203.0.113.42', 'no user ***, asked from ***.***.***.42'],
       ['a@b.io,maya.chen@letters.example;<z@q.org>', 'a***@***.io,ma***@***.example;<z***@***.org>'],
@@ -68,7 +72,7 @@ describe('a longer text in privacy mode, such as an error or a message from Micr
   it('is left alone where it names nobody', () => {
     for (const text of [
       'POST /users/{uid}/reset-trial', '/users/[uid]', '/v1/places:searchNearby', '/scim/v2/Users', 'The operation was aborted due to timeout', 'Request timed out.', 'gpt-4o-2024-08-06', 'release 2.1.0',
-      'World Guide API GET /users failed: 500 {"error":"internal"}', 'trace 4bf92f3577b34da6a3ce929d0e0e4736', 'event 65f1c0ffee65f1c0ffee65f1', 'msg_01XFDUDYJgAACzvnptvVoYEL', 'Karaoke @ 9, every Thursday',
+      '/v1/audio/speech', '/v1/audio/transcriptions', 'World Guide API GET /users failed: 500 {"error":"internal"}', 'trace 4bf92f3577b34da6a3ce929d0e0e4736', 'event 65f1c0ffee65f1c0ffee65f1', 'msg_01XFDUDYJgAACzvnptvVoYEL', 'Karaoke @ 9, every Thursday',
     ]) expect(mask(text, 'message')).toBe(text);
   });
 
@@ -77,6 +81,11 @@ describe('a longer text in privacy mode, such as an error or a message from Micr
     for (const piece of ['a', 'a.', "a'", '%4', '1.', 'ChIJ', 'deadbeef-', '/page/a-']) mask(piece.repeat(50_000), 'message');
     expect(performance.now() - started).toBeLessThan(2000);
     expect(mask(`${'a'.repeat(500)}&user=maya.chen@letters.example`, 'message')).toMatch(/^a+\*{3}@\*{3}\.example$/);
+  });
+
+  it('has no half characters in it afterwards, which would break the page', () => {
+    for (const text of [`${'🌸'.repeat(40)}a@x.example`, `users/${'🌸'.repeat(4)}a`]) expect(mask(text, 'message').isWellFormed()).toBe(true);
+    expect(mask('Karaoke 🎤@9', 'message')).toBe('Karaoke 🎤***@***');
   });
 
   it('is masked as what its key says, in lists as well', () => {

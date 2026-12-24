@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
+import { Client } from 'pg';
+import '../scripts/env';
 import { ADMINS, FIRST, LAST } from '../scripts/demo-people';
 import { PAGES, signIn, UNMASKED_EMAIL } from './helpers';
 
@@ -65,6 +67,24 @@ test('privacy mode names nobody on any page, whatever the texts from elsewhere s
   let steps = '';
   for (const href of slowest) if ((steps = await look(page, href)).includes('/page/summary/')) break;
   expect(steps).toContain('/page/summary/***');
+});
+
+test('privacy mode names nobody in the error of a background job or of the sync', async ({ page }) => {
+  // The demo has neither: it never asks the backend, and its jobs are well.
+  test.skip(!process.env.DATABASE_URL, 'needs the database of the console it looks at');
+  const error = `5 NOT_FOUND: No document to update: databases/(default)/documents/users/${'aB3d'.repeat(7)}`;
+  const db = new Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query(`insert into job_runs (id, job, occurred_at, duration_ms, ok, error) values ('e2e-failed', 'sights', now(), 1, false, $1)`, [error]);
+    await db.query(`insert into sync_state (stream, last_run_at, last_ok_at, last_error) values ('users', now(), now(), $1)`, [error]);
+    await signIn(page, 'owner');
+    for (const path of ['/', '/settings']) expect(await look(page, path), path).toContain('documents/users/***aB3d');
+  } finally {
+    await db.query(`delete from job_runs where id = 'e2e-failed'`);
+    await db.query(`delete from sync_state where stream = 'users' and last_error = $1`, [error]);
+    await db.end();
+  }
 });
 
 test('privacy mode names nobody in the logs, the export and the search', async ({ page }) => {

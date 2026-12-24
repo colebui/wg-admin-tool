@@ -446,7 +446,8 @@ export async function anonymizeUser(db: Queryable, uid: string) {
  * an hour. Whatever that id did up to then loses it here.
  *
  * Then the steps of all those requests. An error can name the account as well as `user.id` does ("No document to
- * update: …/users/<id>"), and does so even in a request that the backend itself had made nobody's.
+ * update: …/users/<id>"), and does so even in a request that the backend itself had made nobody's. No other step
+ * can, and looking for every account in every step would take longer with every one that is deleted.
  */
 async function finishDeletions(db: Queryable) {
   const late = `from app_audit_events d where d.action = 'account.delete' and d.target_uid = c.uid and c.occurred_at < d.occurred_at + interval '1 hour'`;
@@ -457,7 +458,8 @@ async function finishDeletions(db: Queryable) {
             attributes = replace(s.attributes::text, d.uid, 'deleted')::jsonb, events = replace(s.events::text, d.uid, 'deleted')::jsonb
        from traces t, (select distinct target_uid as uid from app_audit_events
                         where action = 'account.delete' and target_uid <> '' and occurred_at > now() - make_interval(days => $1)) d
-      where t.uid = 'deleted' and t.forgotten_at is null and s.trace_id = t.trace_id and strpos(concat(s.status_message, s.attributes, s.events), d.uid) > 0`,
+      where t.uid = 'deleted' and t.forgotten_at is null and s.trace_id = t.trace_id and (s.status = 'error' or s.attributes->>'user.id' <> 'deleted')
+        and strpos(concat(s.status_message, s.attributes, s.events), d.uid) > 0`,
     [TRACE_MEMORY_DAYS + 1], // requests from before that have nothing left to say
   );
 }

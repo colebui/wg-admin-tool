@@ -36,8 +36,10 @@ What the console protects, how, and what's left for a production deployment.
 - Texts the console didn't write itself, such as an error from the backend, a step of a request or a message
   from Microsoft, are searched for email and network addresses, for the ids of people and places, and for the
   title of a Wikipedia article in an address, which names a place too. Those are masked, the rest stays
-  readable. Nothing can tell a name from other words, so the console never puts one into such a text. What an
-  admin types as a reason can hold one: for a trial reset it is masked whole.
+  readable. Anything that looks like one of Microsoft's ids counts as a person's, so the id of a request and
+  the Trace ID in Microsoft's messages are shortened too. Nothing can tell a name from other words, so the
+  console never puts one into such a text. What an admin types as a reason can hold one: for a trial reset it
+  is masked whole.
 - While masked, a search for users matches uids only, and a search of the audit log leaves names out:
   finding a name would confirm who uses the app.
 - The search panel sends what people type in the body of the request, because addresses end up in logs. The

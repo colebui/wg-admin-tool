@@ -86,7 +86,7 @@ export async function seedDemo({ log = console.log } = {}) {
       `insert into app_users (uid, email, display_name, providers, is_anonymous, plan, used_days, created_at, last_sign_in_at, monthly_budget_usd)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [uid, anonymous ? null : `${first.toLowerCase()}.${last.toLowerCase()}${int(1, 99)}@${pick(DOMAINS)}`,
-        anonymous ? null : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
+        anonymous ? null : i === 5 ? `${first} 🌊` : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
         plan, usedDays, new Date(now - joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000),
         plan === 'subscriber' && rand() < 0.5 ? pick([5, 10, 15]) : null],
     );

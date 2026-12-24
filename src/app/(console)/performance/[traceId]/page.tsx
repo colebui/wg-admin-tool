@@ -5,7 +5,7 @@ import { auditView, requirePagePermission } from '@/lib/session';
 import { getTrace, traceSpans, traceCost, nobodyLabel, routeLabel, spanLabel, type SpanRow } from '@/lib/traces';
 import { duration, dateTime, num, numCompact, usd } from '@/lib/format';
 import { operationLabel } from '@/lib/providers';
-import { maskJson, maskPlacePath } from '@/lib/mask';
+import { maskJson } from '@/lib/mask';
 import { Sensitive } from '@/components/Sensitive';
 import { Person } from '@/components/Person';
 import { FastLink } from '@/components/FastLink';
@@ -34,14 +34,13 @@ function caption(s: SpanRow): string | undefined {
 
 function SpanDetail({ s, privacy }: { s: SpanRow; privacy: boolean }): ReactNode {
   const attrs = maskJson(s.attributes, privacy) as Record<string, unknown>;
-  if (typeof attrs['url.path'] === 'string') attrs['url.path'] = maskPlacePath(attrs['url.path'], privacy);
   const entries = Object.entries(attrs).sort(([a], [b]) => a.localeCompare(b));
   return (
     <>
       <dl className="kv">
         <dt>kind</dt><dd>{s.kind}</dd>
         <dt>start</dt><dd>+{duration(s.start_offset_ms)}</dd>
-        <dt>status</dt><dd>{s.status}{s.status_message ? ` (${s.status_message})` : ''}</dd>
+        <dt>status</dt><dd>{s.status}{s.status_message ? ` (${String(maskJson(s.status_message, privacy))})` : ''}</dd>
         {entries.map(([k, v]) => <FragmentKV key={k} k={k} v={v} />)}
       </dl>
       {s.events.length ? (

@@ -256,9 +256,10 @@ All three products follow the same masking rules so demos and recordings are saf
 |---|---|---|
 | Email | first 2 chars + `***@***` + TLD | `ma***@***.com` |
 | Name | first letter of each word + `***` | `M*** C***` |
-| IDs (uid, object id) | `***` + last 4 | `***VLz2` |
+| IDs (uid, object id) | `***` + last 4 | `***gXar` |
 | IP address | last octet only | `***.***.***.42` |
 | Secrets, tokens | always `***` | `***` |
+| Errors and messages from elsewhere | only the addresses and ids in them | `No document at users/***gXar` |
 
 Masking happens **on the server**, before HTML is sent; never by CSS blur. Masked text is
 set in the mono font so it reads as intentionally redacted.

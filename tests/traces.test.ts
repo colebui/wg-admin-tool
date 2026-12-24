@@ -5,7 +5,7 @@ import { insertAppAudit, insertTraces, type ApiTrace } from '@/lib/worldguide';
 import { appAuditLog } from '@/lib/spend';
 import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, getTrace, traceSpans, traceCost, userPerf, dailyLatency, spanLabel, routeLabel, routeStats, nobodyLabel } from '@/lib/traces';
 import { duration } from '@/lib/format';
-import { maskJson, maskPlacePath } from '@/lib/mask';
+import { maskJson } from '@/lib/mask';
 import { generateUsage, insertUsageRows, rng } from '../scripts/usage-gen';
 import { DEMO_REVISIONS, FAST_RELEASE, seedDemoTraces } from '../scripts/trace-gen';
 import fixture from './fixtures/traces.json';
@@ -151,11 +151,14 @@ describe('trace formatting and masking', () => {
     const attrs = { 'user.id': 'D8KirXquy3lH1ort28DIUBwLgXar', 'wg.place_id': 'ChIJLU7jZClu5kcR4PcOOO6p3I0', 'gen_ai.request.model': 'gpt-4o' };
     expect(maskJson(attrs, true)).toEqual({ 'user.id': '***gXar', 'wg.place_id': '***p3I0', 'gen_ai.request.model': 'gpt-4o' });
     expect(maskJson(attrs, false)).toEqual(attrs);
-    expect(maskPlacePath('/v1/places/ChIJLU7jZClu5kcR4PcOOO6p3I0', true)).toBe('/v1/places/***p3I0');
-    expect(maskPlacePath('/w/api.php', true)).toBe('/w/api.php');
+    const path = (p: string, privacy = true) => (maskJson({ 'url.path': p }, privacy) as Record<string, string>)['url.path'];
+    expect(path('/v1/places/ChIJLU7jZClu5kcR4PcOOO6p3I0')).toBe('/v1/places/***p3I0');
+    expect(path('/w/api.php')).toBe('/w/api.php');
     // The title of an article names the place as well. Newer backends leave it out themselves.
-    expect(maskPlacePath('/api/rest_v1/page/media-list/Eiffel_Tower', true)).toBe('/api/rest_v1/page/media-list/***');
-    expect(maskPlacePath('/api/rest_v1/page/media-list/{title}', true)).toBe('/api/rest_v1/page/media-list/{title}');
-    expect(maskPlacePath('/api/rest_v1/page/media-list/Eiffel_Tower', false)).toBe('/api/rest_v1/page/media-list/Eiffel_Tower');
+    expect(path("/api/rest_v1/page/summary/St.%20Paul's%20Cathedral%20(London)")).toBe('/api/rest_v1/page/summary/***');
+    expect(path('/api/rest_v1/page/summary')).toBe('/api/rest_v1/page/summary');
+    expect(path('/api/rest_v1/page/media-list/Eiffel_Tower')).toBe('/api/rest_v1/page/media-list/***');
+    expect(path('/api/rest_v1/page/media-list/{title}')).toBe('/api/rest_v1/page/media-list/{title}');
+    expect(path('/api/rest_v1/page/media-list/Eiffel_Tower', false)).toBe('/api/rest_v1/page/media-list/Eiffel_Tower');
   });
 });

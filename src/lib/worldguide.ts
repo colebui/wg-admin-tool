@@ -8,6 +8,7 @@
 import { changeData, one, query, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
+import { mask } from './mask';
 import { getSetting } from './settings';
 import { cut, storable, storableJson } from './text';
 
@@ -197,8 +198,9 @@ export class WorldGuideApi {
     return wg.configured ? new WorldGuideApi(wg.url, wg.key, fetchImpl) : null;
   }
 
-  private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const what = `${init.method ?? 'GET'} ${path.split('?')[0]}`;
+  /** `route` is the address without ids in it. An error names that one, because it ends up in the audit log. */
+  private async call<T>(path: string, init: RequestInit = {}, route = path.split('?')[0]): Promise<T> {
+    const what = `${init.method ?? 'GET'} ${route}`;
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       signal: AbortSignal.timeout(20_000),
       ...init,
@@ -233,7 +235,7 @@ export class WorldGuideApi {
     return this.call<{ ok: true; previousUsedDays: string[] }>(`/users/${encodeURIComponent(uid)}/reset-trial`, {
       method: 'POST',
       body: JSON.stringify({ actor: actorBody(actor), ...(reason ? { reason } : {}) }),
-    });
+    }, '/users/{uid}/reset-trial');
   }
 
   /** Hides an event from everyone using the app, or brings it back. */
@@ -241,7 +243,7 @@ export class WorldGuideApi {
     return this.call<{ ok: true }>(`/local-events/${encodeURIComponent(id)}/hide`, {
       method: 'POST',
       body: JSON.stringify({ actor: actorBody(actor), hidden, ...(reason ? { reason } : {}) }),
-    });
+    }, '/local-events/{id}/hide');
   }
 }
 
@@ -435,11 +437,6 @@ export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
 export async function anonymizeUser(db: Queryable, uid: string) {
   await db.query(`update usage_events set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
   await db.query(`update traces set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
-  await db.query(
-    `update trace_spans set attributes = jsonb_set(attributes, '{user.id}', '"deleted"')
-      where attributes ? 'user.id' and attributes->>'user.id' = $1`,
-    [uid],
-  );
   await db.query(`update app_users set email = null, display_name = null, auth_deleted = true where uid = $1`, [uid]);
 }
 
@@ -447,13 +444,22 @@ export async function anonymizeUser(db: Queryable, uid: string) {
  * A guide that was still being written when its reader deleted the account is stored after the backend
  * took the id off everything else, so it arrives with the real one. A sign-in can outlive its account by
  * an hour. Whatever that id did up to then loses it here.
+ *
+ * Then the steps of all those requests. An error can name the account as well as `user.id` does ("No document to
+ * update: …/users/<id>"), and does so even in a request that the backend itself had made nobody's.
  */
 async function finishDeletions(db: Queryable) {
   const late = `from app_audit_events d where d.action = 'account.delete' and d.target_uid = c.uid and c.occurred_at < d.occurred_at + interval '1 hour'`;
   await db.query(`update usage_events c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late}`);
-  const { rows } = await db.query<{ id: string }>(`update traces c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late} returning c.trace_id as id`);
-  if (!rows.length) return;
-  await db.query(`update trace_spans set attributes = jsonb_set(attributes, '{user.id}', '"deleted"') where trace_id = any($1::text[]) and attributes ? 'user.id'`, [rows.map((r) => r.id)]);
+  await db.query(`update traces c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late}`);
+  await db.query(
+    `update trace_spans s set status_message = replace(s.status_message, d.uid, 'deleted'),
+            attributes = replace(s.attributes::text, d.uid, 'deleted')::jsonb, events = replace(s.events::text, d.uid, 'deleted')::jsonb
+       from traces t, (select distinct target_uid as uid from app_audit_events
+                        where action = 'account.delete' and target_uid <> '' and occurred_at > now() - make_interval(days => $1)) d
+      where t.uid = 'deleted' and t.forgotten_at is null and s.trace_id = t.trace_id and strpos(concat(s.status_message, s.attributes, s.events), d.uid) > 0`,
+    [TRACE_MEMORY_DAYS + 1], // requests from before that have nothing left to say
+  );
 }
 
 // ---------- Forgetting ----------
@@ -791,8 +797,12 @@ export async function syncWorldGuide(
   return done(result, forgotten);
 }
 
-/** "Synced 3 users, 12 paid calls", for people. */
+/**
+ * "Synced 3 users, 12 paid calls", for people. An error is always masked here: this answer is still on the page
+ * after someone turns privacy mode on. Settings and the audit log have all of it for those who may read it.
+ */
 export function describeSync(r: SyncResult): string {
+  if (r.error) return `Sync failed: ${mask(r.error, 'message')}`;
   const parts = STREAM_NAMES.filter((s) => r[s]).map((s) => `${r[s]!.toLocaleString('en-US')} ${STREAMS[s].label.toLowerCase()}`);
   return parts.length ? `Synced ${parts.join(', ')}` : 'Nothing new since the last sync';
 }

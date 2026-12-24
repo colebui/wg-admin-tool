@@ -197,7 +197,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <strong className="strong">{STEP_LABEL[f.step ?? ''] ?? f.name}</strong>
                   <span className="caption" style={{ display: 'block', overflowWrap: 'anywhere' }}>
-                    <span className="mono">{f.error_type ?? 'error'}</span>{f.message ? ` · ${f.message}` : ''} · last {ago(f.last_at)}
+                    <span className="mono">{f.error_type ?? 'error'}</span>{f.message ? ` · ${session.mask(f.message, 'message')}` : ''} · last {ago(f.last_at)}
                   </span>
                 </span>
                 <span className="badge bad"><IconWarning /> {num(f.count)}</span>

@@ -319,7 +319,7 @@ export async function runSync(): Promise<ActionState> {
     const r = await syncWorldGuide(api, { actorType: 'admin', actorId: session.admin.id, actorName: adminLabel(session.admin) });
     // No revalidatePath: it renews whatever page is open by now, and opening a person or a request is written to the
     // audit log. SyncButton tells the pages that may be renewed (newData).
-    return r.error ? fail(`Sync failed: ${r.error}`) : { ok: describeSync(r) };
+    return { [r.error ? 'error' : 'ok']: describeSync(r) };
   });
 }
 

@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetDb } from './helpers';
+import { resetTrial, runSync } from '@/app/actions';
+import { listAudit } from '@/lib/audit';
 import { closePool, one, pool, query } from '@/lib/db';
 import { cachedFor } from '@/lib/cache';
 import { sha256 } from '@/lib/crypto';
 import { demoSignInOpen } from '@/lib/demo-login';
-import { masker } from '@/lib/mask';
+import { maskDetails, masker } from '@/lib/mask';
 import { can, type Role } from '@/lib/rbac';
 import { search } from '@/lib/search';
 import { getSession, type Session } from '@/lib/session';
@@ -52,6 +54,35 @@ describe('demo personas', () => {
     await setSetting('demo_data', null);
     expect([await open('demo'), await open('scim')]).toEqual([false, true]);
     expect(await query('select id_hash from sessions')).toEqual([{ id_hash: sha256('scim') }]);
+  });
+});
+
+describe('a backend that says no', () => {
+  const uid = 'D8KirXquy3lH1ort28DIUBwLgXar';
+  beforeAll(async () => {
+    await resetDb();
+    await upsertUsers(pool(), [{ uid, email: 'maya.chen@letters.example', displayName: 'Maya Chen' }]);
+    const admin = await one<{ id: string }>(`insert into admins (user_name, role, source) values ('owner@demo.example', 'owner', 'scim') returning id`);
+    await query(`insert into sessions (id_hash, admin_id, expires_at) values ($1, $2, now() + interval '1 hour')`, [sha256('owner'), admin!.id]);
+  });
+  beforeEach(() => {
+    cookie.token = 'owner';
+    Object.assign(process.env, { WORLD_GUIDE_ADMIN_API_URL: 'https://fn.example/adminApi', WORLD_GUIDE_ADMIN_API_KEY: 'k' });
+    vi.stubGlobal('fetch', async () => new Response(`no document at users/${uid}`, { status: 403 }));
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it('leaves an entry about a refused reset that shows nobody in privacy mode', async () => {
+    const form = new FormData();
+    form.set('uid', uid);
+    expect(await resetTrial({}, form)).toEqual({ error: 'World Guide backend refused the reset. See the audit log for details.' });
+    const [entry] = await listAudit({ limit: 1 }, true);
+    expect(entry).toMatchObject({ action: 'appuser.trial.reset', outcome: 'failure', target_id: uid, details: { error: `World Guide API POST /users/{uid}/reset-trial failed: 403 no document at users/${uid}` } });
+    expect(maskDetails(entry!.action, entry!.details, true)).toEqual({ error: 'World Guide API POST /users/{uid}/reset-trial failed: 403 no document at users/***gXar' });
+  });
+
+  it('is quoted under “Sync now” without the people in it, since that stays on screen', async () => {
+    expect(await runSync()).toEqual({ error: 'Sync failed: World Guide API GET /users failed: 403 no document at users/***gXar' });
   });
 });
 

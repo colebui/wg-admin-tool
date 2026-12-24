@@ -6,7 +6,7 @@ import type { RequestMeta } from './request';
 export interface IdentityClaims {
   tenantId: string;
   objectId: string;
-  email: string | null; // email or preferred_username (UPN)
+  email: string | null; // the UPN (preferred_username), never the token's `email` claim
   name: string | null;
 }
 

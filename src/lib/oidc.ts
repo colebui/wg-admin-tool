@@ -101,6 +101,11 @@ export async function completeLogin(callbackUrl: URL): Promise<VerifiedIdentity>
   const oid = String(claims.oid ?? '');
   if (tid !== config.entra.tenantId) throw new Error('Token is from an unexpected tenant');
   if (!oid) throw new Error('Token has no oid claim');
-  const email = (claims.email as string | undefined) ?? (claims.preferred_username as string | undefined) ?? null;
+  // Match people on the UPN (preferred_username), never on the `email` claim. In Entra, `email` is the
+  // user's mail attribute, which anyone allowed to edit users can set to any address, and attacks on
+  // apps that trusted it ("nOAuth") let one account sign in as another. The UPN must sit on one of the
+  // tenant's verified domains. After the first sign-in the account is matched on tid:oid only.
+  const upn = claims.preferred_username;
+  const email = typeof upn === 'string' && upn.includes('@') ? upn : null;
   return { tenantId: tid, objectId: oid, email, name: (claims.name as string | undefined) ?? null, returnTo: pending.returnTo };
 }

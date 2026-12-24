@@ -41,7 +41,7 @@ Then:
 
 1. **Overview**: copy *Directory (tenant) ID* → `ENTRA_TENANT_ID` and *Application (client) ID* → `ENTRA_CLIENT_ID`.
 2. **Certificates & secrets → New client secret**: copy the **Value** (not the Secret ID) → `ENTRA_CLIENT_SECRET`. Note its expiry date.
-3. **Token configuration → Add optional claim → ID → `email`** (and accept the Graph permission prompt). The console falls back to `preferred_username` (the UPN) when email is empty.
+3. No optional claims are needed. The console identifies people by `tid` + `oid`, and on the first sign-in matches them by `preferred_username` (the UPN). It never trusts the `email` claim: in Entra that is the user's mail attribute, which can be set to any address, so trusting it lets one account pass as another ("nOAuth").
 4. **API permissions**: the default `User.Read` is enough. The console only uses the ID token.
 
 Put the values in `.env` and restart:
@@ -54,7 +54,8 @@ BOOTSTRAP_OWNER_EMAILS=you@yourtenant.onmicrosoft.com
 ```
 
 `BOOTSTRAP_OWNER_EMAILS` is the break-glass owner: that person becomes an owner on first
-sign-in even before SCIM has run. Everyone else must be provisioned (or `ALLOW_JIT_SIGNIN=true`).
+sign-in even before SCIM has run. List the sign-in name (UPN) exactly as Microsoft shows it, not a
+mail alias. For a personal Microsoft account invited as a guest, that is its own email address. Everyone else must be provisioned (or `ALLOW_JIT_SIGNIN=true`).
 
 **Test it:** open the console, click **Sign in with Microsoft**, sign in as the bootstrap
 owner. The audit log shows `auth.login` with `method: entra_oidc` and the account is linked
@@ -67,7 +68,7 @@ to its Entra object id.
 - The ID token's signature, issuer (`https://login.microsoftonline.com/<tenant>/v2.0`),
   audience, expiry and nonce are validated by `openid-client`, and the `tid` claim must
   equal `ENTRA_TENANT_ID`.
-- The admin is matched by `tid:oid`, then by SCIM `externalId == oid`, then by `userName`/email.
+- The admin is matched by `tid:oid`, then by SCIM `externalId == oid`, then by the UPN against `userName`/email.
   Once linked, an account can't be taken over by another Entra user with the same email.
 
 ## 2. Enterprise application (provisioning)

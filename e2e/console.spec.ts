@@ -30,6 +30,7 @@ test('editor can unmask, which is audited, and set a budget', async ({ page }) =
   const privacy = page.getByRole('switch', { name: 'Privacy mode' });
   await privacy.click();
   await expect(privacy).toHaveAttribute('aria-checked', 'false');
+  await expect(privacy).toBeEnabled(); // it moves at once, and can be pressed again when the server has answered
   await page.goto('/users');
   await expect(page.locator('a.list-row').filter({ hasText: /@(mail|post|inbox|letters|home)\.example/ }).first()).toBeVisible();
 
@@ -52,6 +53,7 @@ test('turning privacy mode on makes the browser forget the pages it had kept', a
   const row = page.locator('a.list-row').filter({ hasText: /@(mail|post|inbox|letters|home)\.example/ }).first();
   await privacy.click();
   await expect(privacy).toHaveAttribute('aria-checked', 'false');
+  await expect(privacy).toBeEnabled();
   await users.click();
   await expect(row).toBeVisible();
   await page.getByRole('link', { name: 'Overview' }).first().click();

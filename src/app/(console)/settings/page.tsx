@@ -121,7 +121,7 @@ export default async function SettingsPage() {
                 <Row key={stream} label={STREAMS[stream].label}>
                   {s?.last_error === NOT_DEPLOYED
                     ? <span className="badge warn" title={s.last_error}><IconWarning /> Not in the live backend yet</span>
-                    : s?.last_error ? <span className="badge bad" title={s.last_error}><IconWarning /> Error</span>
+                    : s?.last_error ? <span className="badge bad" title={session.mask(s.last_error, 'message')}><IconWarning /> Error</span>
                     : s?.last_ok_at ? <span className="num">{num(s.rows_total)} · {ago(s.last_ok_at)}</span> : 'never synced'}
                 </Row>
               );

@@ -153,7 +153,7 @@ describe('World Guide sync', () => {
     const uid = fixture.events[0]!.uid!;
     const f = fakeApi({
       users: [], usage: [], traces: [],
-      audit: [{ id: 'a-del-2', occurredAt: '2026-12-03T00:00:00Z', action: 'account.delete', actor: { type: 'user', id: uid }, targetUid: uid, source: 'app', details: {} }],
+      audit: [{ id: 'a-del-2', occurredAt: morning(0), action: 'account.delete', actor: { type: 'user', id: uid }, targetUid: uid, source: 'app', details: {} }],
     });
     await syncWorldGuide(f.api, { actorType: 'system', actorName: 'test' });
     expect(await one(`select count(*)::int as n from traces where uid = $1`, [uid])).toEqual({ n: 0 });
@@ -174,6 +174,15 @@ describe('World Guide sync', () => {
     const res = await f.api.resetTrial('u 1', { id: 'admin-1', email: null }, 'ticket 42');
     expect(res.previousUsedDays).toEqual(['2026-11-30']);
     expect(f.calls.at(-1)).toBe('POST /adminApi/users/u%201/reset-trial');
+  });
+
+  it('says what the backend refused without naming the person, because the audit log keeps it', async () => {
+    const actor = { id: 'admin-1', email: null };
+    const refusing = new WorldGuideApi('https://fn.example/adminApi', 'k', (async () => new Response('{"error":"internal"}', { status: 500 })) as unknown as typeof fetch);
+    await expect(refusing.resetTrial('uid-of-someone', actor)).rejects.toThrow('World Guide API POST /users/{uid}/reset-trial failed: 500 {"error":"internal"}');
+    await expect(refusing.setEventHidden('ev1', true, actor)).rejects.toThrow('World Guide API POST /local-events/{id}/hide failed: 500');
+    const silent = new WorldGuideApi('https://fn.example/adminApi', 'k', (async () => { throw new Error('fetch failed'); }) as unknown as typeof fetch);
+    await expect(silent.resetTrial('uid-of-someone', actor)).rejects.toThrow('World Guide API POST /users/{uid}/reset-trial got no answer: fetch failed');
   });
 
   it('hides an event with the acting admin and the reason', async () => {
@@ -283,6 +292,8 @@ describe('Discover and speed streams', () => {
     const again = await syncWorldGuide(f.api, system);
     expect(again).toMatchObject({ jobs: 0, timings: 0 });
     expect(describeSync(again)).toBe('Nothing new since the last sync');
+    // This one is on screen with privacy mode on or off.
+    expect(describeSync({ users: 2, error: 'World Guide API GET /audit failed: 500 documents/users/D8KirXquy3lH1ort28DIUBwLgXar' })).toBe('Sync failed: World Guide API GET /audit failed: 500 documents/users/***gXar');
     expect(await query('select id, ok, error from job_runs order by id')).toEqual([{ id: 'run-1', ok: true, error: null }, { id: 'run-2', ok: false, error: 'timed out' }]);
   });
 
@@ -456,24 +467,33 @@ describe('an account that is deleted while something of it is still being writte
   const uid = 'uid-leaving';
   const deleted = { id: 'gone', occurredAt: morning(1), action: 'account.delete', targetUid: uid, details: {} };
   const minutes = (n: number) => new Date(Date.parse(morning(1)) + n * 60_000).toISOString();
-  const guide = (id: string, at: string, who = uid): ApiTrace => ({
+  /** `named` is whom its errors are about, and `who` whose request it is. */
+  const guide = (id: string, at: string, who = uid, named = who): ApiTrace => ({
     id, occurredAt: at, name: 'POST /streamPlaceContent', route: '/streamPlaceContent', status: 'ok', durationMs: 30_000, uid: who, requestId: `r-${id}`, cache: 'miss',
-    spans: [{ spanId: 's', name: 'root', depth: 0, step: 'request', attributes: { 'user.id': who } }],
+    spans: [
+      { spanId: 's', name: 'root', depth: 0, step: 'request', attributes: { 'user.id': who } },
+      // The old release kept what the database said, and that names the document.
+      { spanId: 'w', name: 'metering.request', depth: 1, step: 'metering', status: 'error', statusMessage: `5 NOT_FOUND: No document to update: documents/users/${named}`, attributes: { 'error.type': '5' }, events: [{ name: 'exception', offsetMs: 9, attributes: { 'exception.message': `documents/users/${named}/lists/${named}-2` } }] },
+    ],
   });
 
   it('loses its id there too, and never gets it back', async () => {
     const f = fakeApi({
       users: [], audit: [deleted],
       usage: [ev('before', uid, 0.1, minutes(-60)), ev('during', uid, 0.1, minutes(1)), ev('someone', 'u2', 0.1, minutes(1))],
-      traces: [guide('t-during', minutes(-1)), guide('t-someone', minutes(-1), 'u2')],
+      // The backend had already taken the id off the last one, but not out of its error.
+      traces: [guide('t-during', minutes(-1)), guide('t-someone', minutes(-1), 'u2'), guide('t-unlinked', minutes(-2), 'deleted', uid)],
     });
     const uids = async () => ({
       paid: await query('select id, uid, anonymized_at is not null as anonymous from usage_events order by id'),
-      traces: await query(`select t.trace_id as id, t.uid, s.attributes->>'user.id' as span from traces t join trace_spans s using (trace_id) order by 1`),
+      traces: await query(`select t.trace_id as id, t.uid, s.attributes->>'user.id' as span, e.status_message as error, e.events->0->'attributes'->>'exception.message' as exception
+        from traces t join trace_spans s using (trace_id) join trace_spans e using (trace_id) where s.span_id = 's' and e.span_id = 'w' order by 1`),
     });
     const expected = {
       paid: [{ id: 'before', uid: 'deleted', anonymous: true }, { id: 'during', uid: 'deleted', anonymous: true }, { id: 'someone', uid: 'u2', anonymous: false }],
-      traces: [{ id: 't-during', uid: 'deleted', span: 'deleted' }, { id: 't-someone', uid: 'u2', span: 'u2' }],
+      traces: ['deleted', 'u2', 'deleted'].map((who, i) => ({
+        id: ['t-during', 't-someone', 't-unlinked'][i], uid: who, span: who, error: `5 NOT_FOUND: No document to update: documents/users/${who}`, exception: `documents/users/${who}/lists/${who}-2`,
+      })),
     };
     await syncWorldGuide(f.api, system);
     expect(await uids()).toEqual(expected);

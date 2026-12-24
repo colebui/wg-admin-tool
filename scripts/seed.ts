@@ -10,6 +10,7 @@ import { forgetOldTraces, STREAMS } from '../src/lib/worldguide';
 import { createToken } from '../src/lib/tokens';
 import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { randomUUID } from 'node:crypto';
+import { ADMINS, FIRST, LAST } from './demo-people';
 import { seedDiscover } from './discover-gen';
 import { generateUsage, helpers, insertUsageRows, rng } from './usage-gen';
 import { isMain } from './main';
@@ -18,8 +19,6 @@ import { FAST_DAYS, seedDemoTraces } from './trace-gen';
 const rand = rng(20261203);
 const { between, int, pick } = helpers(rand);
 
-const FIRST = ['Maya', 'Leo', 'Priya', 'Noah', 'Sofia', 'Ethan', 'Aisha', 'Lucas', 'Hana', 'Mateo', 'Zoe', 'Omar', 'Ivy', 'Kai', 'Elena', 'Ravi', 'Chloe', 'Diego', 'Nora', 'Felix', 'Amara', 'Theo', 'Yuki', 'Isla', 'Arjun', 'Mila', 'Jonah', 'Lena', 'Samir', 'Ada'];
-const LAST = ['Okafor', 'Lindqvist', 'Nakamura', 'Moreau', 'Haddad', 'Kowalski', 'Ferreira', 'Brennan', 'Castillo', 'Novak', 'Achebe', 'Larsen', 'Duarte', 'Sato', 'Whitfield', 'Mensah', 'Rossi', 'Iyer', 'Keller', 'Vance'];
 const DOMAINS = ['mail.example', 'post.example', 'inbox.example', 'letters.example', 'home.example'];
 
 export async function seedDemo({ log = console.log } = {}) {
@@ -39,19 +38,9 @@ export async function seedDemo({ log = console.log } = {}) {
     return;
   }
 
-  // ---------- Console admins (as SCIM would provision them) ----------
-  const admins = [
-    { key: 'owner', name: ['Avery', 'Chen'], title: 'Head of Platform', source: 'demo', role: 'owner' },
-    { key: 'editor', name: ['Jordan', 'Patel'], title: 'Support Lead', source: 'demo', role: 'editor' },
-    { key: 'viewer', name: ['Sam', 'Rivera'], title: 'Finance Analyst', source: 'demo', role: 'viewer' },
-    { key: 'a1', name: ['Morgan', 'Blake'], title: 'Security Engineer', source: 'scim', role: null },
-    { key: 'a2', name: ['Riley', 'Nguyen'], title: 'Support Specialist', source: 'scim', role: null },
-    { key: 'a3', name: ['Casey', 'Oduya'], title: 'Data Analyst', source: 'scim', role: null },
-    { key: 'a4', name: ['Taylor', 'Brooks'], title: 'Contractor', source: 'scim', role: null, inactive: true },
-    { key: 'a5', name: ['Quinn', 'Harper'], title: 'Marketing', source: 'scim', role: null },
-  ] as const;
+  // ---------- Console admins ----------
   const adminIds: Record<string, string> = {};
-  for (const a of admins) {
+  for (const a of ADMINS) {
     const [given, family] = a.name;
     const upn = `${given.toLowerCase()}.${family.toLowerCase()}@contoso-travel.example`;
     const r = await db.query<{ id: string }>(
@@ -97,7 +86,7 @@ export async function seedDemo({ log = console.log } = {}) {
       `insert into app_users (uid, email, display_name, providers, is_anonymous, plan, used_days, created_at, last_sign_in_at, monthly_budget_usd)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [uid, anonymous ? null : `${first.toLowerCase()}.${last.toLowerCase()}${int(1, 99)}@${pick(DOMAINS)}`,
-        anonymous ? null : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
+        anonymous ? null : i === 5 ? `${first} 🌊` : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
         plan, usedDays, new Date(now - joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000),
         plan === 'subscriber' && rand() < 0.5 ? pick([5, 10, 15]) : null],
     );
@@ -163,12 +152,16 @@ export async function seedDemo({ log = console.log } = {}) {
   }
 
   // ---------- Console audit history (chronological, so the hash chain is valid) ----------
+  // Two entries quote someone else's words, which name a person: the backend's answer, as it was written down
+  // until December 24, 2026, and Microsoft's.
+  const refusedReset = `World Guide API POST /users/${users[5]!.uid}/reset-trial failed: 503 no healthy upstream`;
+  const refusedSignIn = `AADSTS50105: Your administrator has configured the application World Guide Admin ('${randomUUID()}') to block users unless they are specifically granted ('assigned') access to the application. The signed in user 'quinn.harper@contoso-travel.example' is blocked because they are not a direct member of a group with access.`;
   const admin = (key: string, name: string) => ({ actorType: 'admin' as const, actorId: adminIds[key]!, actorName: name });
   const history: { ago: number; entry: Parameters<typeof recordAudit>[0] }[] = [
     { ago: 60 * 24, entry: { actorType: 'system', actorName: 'seed', action: 'system.bootstrap', details: { note: 'Console initialised' } } },
     { ago: 59.9 * 24, entry: { ...admin('owner', 'Avery Chen'), action: 'token.create', targetType: 'token', targetId: scim.id, targetName: 'Entra ID provisioning', details: { kind: 'scim', prefix: scim.prefix } } },
     ...['a1', 'a2', 'a3', 'a4', 'a5'].map((k, i) => ({
-      ago: 59.8 * 24 - i, entry: { actorType: 'scim' as const, actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.user.create', targetType: 'admin', targetId: adminIds[k]!, targetName: admins.find((a) => a.key === k)!.name.join(' ') },
+      ago: 59.8 * 24 - i, entry: { actorType: 'scim' as const, actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.user.create', targetType: 'admin', targetId: adminIds[k]!, targetName: ADMINS.find((a) => a.key === k)!.name.join(' ') },
     })),
     ...groups.map((g, i) => ({
       ago: 59.7 * 24 - i, entry: { actorType: 'scim' as const, actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.group.create', targetType: 'group', targetName: g.name, details: { members: g.members.length } },
@@ -179,7 +172,9 @@ export async function seedDemo({ log = console.log } = {}) {
     { ago: 30 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.budget.update', targetType: 'app_user', targetId: users[0]!.uid, details: { from: null, to: 10 } } },
     { ago: 21 * 24, entry: { ...admin('viewer', 'Sam Rivera'), action: 'access.denied', outcome: 'denied', targetType: 'permission', targetId: 'audit:read', details: { where: '/audit', role: 'viewer' } } },
     { ago: 14 * 24, entry: { actorType: 'scim', actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.user.deactivate', targetType: 'admin', targetId: adminIds.a4!, targetName: 'Taylor Brooks', details: { method: 'PATCH', changed: ['active'] } } },
+    { ago: 12 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.trial.reset', outcome: 'failure', targetType: 'app_user', targetId: users[5]!.uid, details: { error: refusedReset } } },
     { ago: 9 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.trial.reset', targetType: 'app_user', targetId: users[3]!.uid, details: { reason: 'Support ticket' } } },
+    { ago: 6 * 24, entry: { actorType: 'system', action: 'auth.login', outcome: 'failure', details: { method: 'entra_oidc', error: 'access_denied', description: refusedSignIn.slice(0, 300) } } },
     { ago: 4 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'event.hide', targetType: 'event', targetId: discover.hidden.id, targetName: `${discover.hidden.title}, ${discover.hidden.placeName}`, details: { reason: 'The bar says it has stopped' } } },
     { ago: 3 * 24, entry: { ...admin('owner', 'Avery Chen'), action: 'privacy.disable', details: {} } },
     { ago: 3 * 24 - 0.2, entry: { ...admin('owner', 'Avery Chen'), action: 'privacy.enable', details: {} } },

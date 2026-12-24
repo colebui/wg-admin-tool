@@ -18,6 +18,9 @@ export function storableJson<T>(value: T): T {
 /** Shortens a text without leaving half an emoji at the end. */
 export const cut = (s: string, max: number) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
 
+/** The first characters of a text, each one whole. Half an emoji on a page makes the browser throw the page away. */
+export const first = (s: string, n = 1) => [...s].slice(0, n).join('');
+
 /** A LIKE pattern for texts that hold these words. "%" and "_" mean themselves in a search box. */
 export const containing = (words: string) => `%${words.replace(/[\\%_]/g, '\\$&')}%`;
 

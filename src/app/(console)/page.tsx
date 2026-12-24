@@ -55,9 +55,9 @@ const JOB_BADGE: Record<JobStatus['state'], { tone: string; word: string; icon: 
   waiting: { tone: 'warn', word: 'Waiting', icon: IconClock },
   failed: { tone: 'bad', word: 'Failed', icon: IconWarning },
 };
-function JobBadge({ job: j }: { job: JobStatus }) {
+function JobBadge({ job: j, session }: { job: JobStatus; session: Session }) {
   const { tone, word, icon: Icon } = JOB_BADGE[j.state];
-  return <span className={`badge ${tone}`} title={j.state === 'waiting' ? 'Today’s budget for searches is used up. It goes on tomorrow.' : j.last_error ?? undefined}><Icon /> {word}</span>;
+  return <span className={`badge ${tone}`} title={j.state === 'waiting' ? 'Today’s budget for searches is used up. It goes on tomorrow.' : session.mask(j.last_error, 'message') || undefined}><Icon /> {word}</span>;
 }
 
 export default async function Overview({ searchParams }: { searchParams: Promise<{ range?: string }> }) {
@@ -164,7 +164,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                 <strong>{jobLabel(j.job)}</strong>
                 <span className="footnote">{[ago(j.last_at), `${num(j.runs)} runs`, j.failed ? `${num(j.failed)} failed` : null, j.cost ? usd(j.cost) : null].filter(Boolean).join(' · ')}</span>
               </span>
-              <JobBadge job={j} />
+              <JobBadge job={j} session={session} />
             </div>
           )) : <p className="footnote">Nothing has run yet. Looking for events and trends starts when someone opens an area in the app.</p>}
         </div>

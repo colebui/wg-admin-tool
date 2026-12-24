@@ -1,9 +1,12 @@
 // Privacy mode. Masking happens on the server before HTML is rendered, so unmasked values
 // never reach the browser while privacy mode is on (no CSS blur that can be inspected away).
 
+import { first } from './text';
+
 export const MASK = '***';
 
-export type MaskKind = 'email' | 'name' | 'id' | 'ip' | 'secret' | 'text';
+/** `message` is a longer text that may mention someone. Only what tells who or where is masked in it. */
+export type MaskKind = 'email' | 'name' | 'id' | 'ip' | 'secret' | 'text' | 'message';
 
 export function maskEmail(email: string): string {
   const at = email.lastIndexOf('@');
@@ -12,7 +15,7 @@ export function maskEmail(email: string): string {
   const domain = email.slice(at + 1);
   const dot = domain.lastIndexOf('.');
   const tld = dot >= 0 ? domain.slice(dot) : '';
-  return `${local.slice(0, Math.min(2, local.length - 1) || 1)}${MASK}@${MASK}${tld}`;
+  return `${first(local, Math.min(2, local.length - 1) || 1)}${MASK}@${MASK}${tld}`;
 }
 
 export function maskName(name: string): string {
@@ -20,7 +23,7 @@ export function maskName(name: string): string {
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map((part) => `${part[0]}${MASK}`)
+    .map((part) => `${first(part)}${MASK}`)
     .join(' ');
 }
 
@@ -38,6 +41,27 @@ export function maskIp(ip: string): string {
   return MASK;
 }
 
+/** What tells who, or where someone was, inside an error, a request's address or a message from Microsoft. */
+const TELLING: [RegExp, (found: string) => string][] = [
+  // An apostrophe between two letters belongs to an address (o'brien@), one around it doesn't. There are never more
+  // than 64 characters before the @, and without that limit a long text without spaces would hold up the page.
+  [/(?:[^\s"'<>(){}[\],;:/\\]|\b'\b){1,64}(?:@|%40)[^\s"'<>(){}[\],;:/\\]+/gi, maskEmail],
+  [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, maskIp],
+  // /users/<id>, documents/places/<id>. Where it says {uid} or [uid], there is nobody to hide.
+  [/(?<=\b(?:users|places)\/)[^\s"'<>{}[\]/?#]+/g, maskId],
+  // A recording is named after its place: audio%2F<id>.mp3. Not every id starts with ChIJ, and some hold a street address.
+  [/(?<=\baudio(?:\/|%2F))[\w-]{15,}/gi, maskId],
+  // Wikipedia's /page/summary/<title>. A title names the place as well. Newer backends leave it out themselves.
+  [/(?<=\/page\/[\w-]+\/)[^\s"<>{}]+/g, () => MASK],
+  // Firebase's ids for people have 28 letters and digits, Google's for places start with ChIJ, Microsoft's are GUIDs.
+  // In an address, one can come right after an escaped character: place%3DChIJ...
+  [/(?:(?<![a-z\d])|(?<=%[\da-f]{2}))(?:[a-z\d]{28}|ChIJ[\w-]{10,}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})(?![a-z\d])/gi, maskId],
+];
+
+function maskMessage(text: string): string {
+  return TELLING.reduce((t, [found, hide]) => t.replace(found, (what) => hide(what)), text).toWellFormed();
+}
+
 export function mask(value: string | null | undefined, kind: MaskKind): string {
   if (value === null || value === undefined || value === '') return '';
   switch (kind) {
@@ -52,6 +76,8 @@ export function mask(value: string | null | undefined, kind: MaskKind): string {
     case 'secret':
     case 'text':
       return MASK;
+    case 'message':
+      return maskMessage(value);
   }
 }
 
@@ -63,7 +89,7 @@ export function masker(privacy: boolean) {
 
 export type Masker = ReturnType<typeof masker>;
 
-/** Deep-masks known sensitive keys inside free-form JSON (audit details). */
+/** What a text inside free-form JSON is, by its key. Any other text counts as a message. */
 const SENSITIVE_KEYS: Record<string, MaskKind> = {
   email: 'email',
   userName: 'email',
@@ -99,27 +125,13 @@ export function maskDetails(action: string, details: Record<string, unknown>, pr
   return privacy && action.endsWith('trial.reset') && masked.reason ? { ...masked, reason: MASK } : masked;
 }
 
-export function maskJson(value: unknown, privacy: boolean): unknown {
+/** Masks every text in a value from outside: audit details, the attributes of a trace, or a single message. */
+export function maskJson(value: unknown, privacy: boolean, kind: MaskKind = 'message'): unknown {
   if (!privacy) return value;
-  if (Array.isArray(value)) return value.map((v) => maskJson(v, privacy));
+  if (typeof value === 'string') return mask(value, kind);
+  if (Array.isArray(value)) return value.map((v) => maskJson(v, privacy, kind));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => {
-        const kind = SENSITIVE_KEYS[k];
-        if (kind && typeof v === 'string') return [k, mask(v, kind)];
-        if (typeof v === 'string' && v.includes('@') && /\S+@\S+\.\S+/.test(v)) return [k, mask(v, 'email')];
-        return [k, maskJson(v, privacy)];
-      }),
-    );
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskJson(v, privacy, Object.hasOwn(SENSITIVE_KEYS, k) ? SENSITIVE_KEYS[k] : kind)]));
   }
   return value;
-}
-
-/**
- * Masks what a URL path says about the place when privacy mode is on: Google's id (/v1/places/ChIJ...),
- * and the title of a Wikipedia article, which the backend kept until release 2.1.0.
- */
-export function maskPlacePath(path: string, privacy: boolean): string {
-  if (!privacy) return path;
-  return path.replace(/(\/places\/)([^/?]+)/, (_, pre: string, id: string) => `${pre}${maskId(id)}`).replace(/(\/media-list\/)(?!\{title\}).+/, `$1${MASK}`);
 }

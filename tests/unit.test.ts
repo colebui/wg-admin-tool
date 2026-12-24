@@ -5,7 +5,7 @@ import { parseFilter, filterToSql } from '@/lib/scim/filter';
 import { applyUserPatch, fieldsFromResource } from '@/lib/scim/users';
 import { canonicalJson, computeHash } from '@/lib/audit';
 import { ScimError } from '@/lib/scim/errors';
-import { changeBy, hashTarget } from '@/lib/format';
+import { changeBy, hashTarget, initials } from '@/lib/format';
 import { windows } from '@/lib/spend';
 import { containing, cut, storable, storableJson, typed } from '@/lib/text';
 import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
@@ -18,7 +18,9 @@ describe('masking', () => {
   });
   it('masks names, ids and IPs', () => {
     expect(maskName('Maya  Chen')).toBe('M*** C***');
-    expect(maskId('mw7xOAK7SGThYqcp7WOoggJDVLz2')).toBe('***VLz2');
+    expect(maskName('Maya 🌸')).toBe('M*** 🌸***');
+    expect(['Maya 🌸', '𠮷野 太郎', 'M*** 🌸***', 'maya', ''].map(initials)).toEqual(['M🌸', '𠮷太', 'M🌸', 'M', '?']);
+    expect(maskId('Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8gXar')).toBe('***gXar');
     expect(maskId('short')).toBe('***');
     expect(maskIp('203.0.113.42')).toBe('***.***.***.42');
     expect(maskIp('2001:db8::1')).toBe('***:1');
@@ -34,8 +36,62 @@ describe('masking', () => {
   });
   it('deep-masks sensitive keys and stray emails in JSON', () => {
     const out = maskJson({ userName: 'a.b@c.com', nested: [{ uid: 'abcdefghij', note: 'mail z@q.org' }], count: 3 }, true) as Record<string, unknown>;
-    expect(out).toEqual({ userName: 'a.***@***.com', nested: [{ uid: '***ghij', note: 'ma***@***.org' }], count: 3 });
+    expect(out).toEqual({ userName: 'a.***@***.com', nested: [{ uid: '***ghij', note: 'mail z***@***.org' }], count: 3 });
     expect(maskJson({ email: 'a@b.com' }, false)).toEqual({ email: 'a@b.com' });
+  });
+});
+
+describe('a longer text in privacy mode, such as an error or a message from Microsoft', () => {
+  const uid = 'D8KirXquy3lH1ort28DIUBwLgXar';
+  const guid = '3f2a9c11-7b4e-4d0a-9c3e-5a1f0e6b7d42';
+
+  it('loses who and where it is about, and stays readable', () => {
+    for (const [text, masked] of [
+      // How the console wrote down a refused reset until December 24, 2026. Entries in the log can't be changed.
+      [`World Guide API POST /users/${uid}/reset-trial failed: 503 no healthy upstream`, 'World Guide API POST /users/***gXar/reset-trial failed: 503 no healthy upstream'],
+      [`5 NOT_FOUND: No document to update: projects/demo/databases/(default)/documents/users/${uid}`, '5 NOT_FOUND: No document to update: projects/demo/databases/(default)/documents/users/***gXar'],
+      [`No document at places/ChIJLU7jZClu5kcR4PcOOO6p3I0 or limits/${uid}.`, 'No document at places/***p3I0 or limits/***gXar.'],
+      [`AADSTS50020: User account 'maya.chen@letters.example' from identity provider 'live.com' does not exist in tenant '${guid}'.`, "AADSTS50020: User account 'ma***@***.example' from identity provider 'live.com' does not exist in tenant '***7d42'."],
+      ["The signed in user 'mary.o'brien@contoso-travel.example' is blocked, and user='z@q.org' isn't", "The signed in user 'ma***@***.example' is blocked, and user='z***@***.org' isn't"],
+      ['members[value eq "3F2A9C11-7B4E-4D0A-9C3E-5A1F0E6B7D42"]', 'members[value eq "***7D42"]'],
+      ['request to https://storage.googleapis.com/o?uploadType=multipart&name=audio%2FChIJLU7jZClu5kcR4PcOOO6p3I0.mp3 failed, reason: read ECONNRESET', 'request to https://storage.googleapis.com/o?uploadType=multipart&name=audio%2F***p3I0.mp3 failed, reason: read ECONNRESET'],
+      ['request to https://storage.googleapis.com/o?name=audio%2FEicxMyBNYXJrZXQgU3QsIFdpbG1pbmd0b24sIE5DIDI4NDAxLCBVU0E%2F0123456789ab.mp3 failed, reason: read ECONNRESET', 'request to https://storage.googleapis.com/o?name=audio%2F***VU0E%2F0123456789ab.mp3 failed, reason: read ECONNRESET'],
+      ['No such object: audio/GhIJQWDl0CIeQUARxks3icF8U8A.mp3', 'No such object: audio/***8U8A.mp3'],
+      [`No document at users/support-7/lists/1, counters/${uid}_2026-12-24 or by%3D${uid}`, 'No document at users/***rt-7/lists/1, counters/***gXar_2026-12-24 or by%3D***gXar'],
+      ['no user maya.chen%40letters.example, asked from 203.0.113.42', 'no user ***, asked from ***.***.***.42'],
+      ['a@b.io,maya.chen@letters.example;<z@q.org>', 'a***@***.io,ma***@***.example;<z***@***.org>'],
+    ] as const) {
+      expect(mask(text, 'message')).toBe(masked);
+      expect(maskJson({ error: text }, true)).toEqual({ error: masked });
+      expect(maskJson({ errors: [text, { cause: [text] }] }, true), 'however deep').toEqual({ errors: [masked, { cause: [masked] }] });
+      expect(maskJson(text, true), 'on its own').toBe(masked);
+      expect(maskJson(text, false)).toBe(text);
+    }
+  });
+
+  it('is left alone where it names nobody', () => {
+    for (const text of [
+      'POST /users/{uid}/reset-trial', '/users/[uid]', '/v1/places:searchNearby', '/scim/v2/Users', 'The operation was aborted due to timeout', 'Request timed out.', 'gpt-4o-2024-08-06', 'release 2.1.0',
+      '/v1/audio/speech', '/v1/audio/transcriptions', 'World Guide API GET /users failed: 500 {"error":"internal"}', 'trace 4bf92f3577b34da6a3ce929d0e0e4736', 'event 65f1c0ffee65f1c0ffee65f1', 'msg_01XFDUDYJgAACzvnptvVoYEL', 'Karaoke @ 9, every Thursday',
+    ]) expect(mask(text, 'message')).toBe(text);
+  });
+
+  it('holds up no page, however long it is', () => {
+    const started = performance.now();
+    for (const piece of ['a', 'a.', "a'", '%4', '1.', 'ChIJ', 'deadbeef-', '/page/a-']) mask(piece.repeat(50_000), 'message');
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(mask(`${'a'.repeat(500)}&user=maya.chen@letters.example`, 'message')).toMatch(/^a+\*{3}@\*{3}\.example$/);
+  });
+
+  it('has no half characters in it afterwards, which would break the page', () => {
+    for (const text of [`${'🌸'.repeat(40)}a@x.example`, `users/${'🌸'.repeat(4)}a`]) expect(mask(text, 'message').isWellFormed()).toBe(true);
+    expect(mask('Karaoke 🎤@9', 'message')).toBe('Karaoke 🎤***@***');
+  });
+
+  it('is masked as what its key says, in lists as well', () => {
+    expect(maskJson({ uid: [uid, 'short'], name: ['Maya Chen'], email: { work: 'maya.chen@letters.example' } }, true)).toEqual({ uid: ['***gXar', '***'], name: ['M*** C***'], email: { work: 'ma***@***.example' } });
+    // A key that every object has is no kind of text.
+    expect(maskJson({ constructor: 'plain words', toString: 'too' }, true)).toEqual({ constructor: 'plain words', toString: 'too' });
   });
 });
 

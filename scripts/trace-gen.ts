@@ -68,6 +68,9 @@ interface GuideRequest {
 }
 type TripRequest = Pick<GuideRequest, 'request_id' | 'uid' | 'at' | 'input_tokens' | 'cached_tokens' | 'output_tokens'>;
 
+/** Articles about places that don't exist, as the old release asked for them. */
+const ARTICLES = ["St.%20Aldwyn's%20Church", 'Harbour%20Light%20(Riverside)', 'Old%20Corn%20Exchange', 'Clock%20Tower%2C%20Millbrook'];
+
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const FIRESTORE = { 'db.system.name': 'firestore', 'db.collection.name': 'places' };
 
@@ -172,7 +175,7 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
     const slow = rand() < 0.04;
     const [first, second] = [between(205, 273), rand() < 0.6 ? between(26, 60) : between(300, 600)];
     const limit = q.fast ? 3000 : between(5000, 8000); // the new release gives up sooner
-    const wiki = q.add({ name: 'wikipedia.grounding', step: 'wikipedia', start, duration: slow ? limit : first + second + 1.5, attributes: { 'wg.wikipedia.found': !slow && rand() < 0.78 } });
+    const wiki = q.add({ name: 'wikipedia.grounding', step: 'wikipedia', start, duration: slow ? limit : first + (q.fast ? 1 : second + 1.5), attributes: { 'wg.wikipedia.found': !slow && rand() < 0.78 } });
     const call = q.http('wikipedia', 'en.wikipedia.org', '/w/api.php', wiki.start + 0.5, slow ? limit - 1 : first, wiki);
     if (slow) {
       const why = 'The operation was aborted due to timeout';
@@ -180,8 +183,8 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
       fail(call, 'TimeoutError', why);
       Object.assign(wiki, { status: 'error', message: why });
       wiki.attributes['error.type'] = 'TimeoutError';
-    } else {
-      q.http('wikipedia', 'en.wikipedia.org', '/api/rest_v1/page/summary', endOf(call) + 0.5, second, wiki);
+    } else if (!q.fast) { // the new release asks once for everything
+      q.http('wikipedia', 'en.wikipedia.org', `/api/rest_v1/page/summary/${ARTICLES[parseInt(q.t.id.slice(0, 2), 16) % ARTICLES.length]}`, endOf(call) + 0.5, second, wiki);
     }
     return wiki;
   }
@@ -383,6 +386,16 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
       }
       finish(q, end + 0.5);
     }
+  }
+
+  // ---- First requests of new accounts that had no document yet. The old release kept the database's words about it,
+  // with the account's id in them, so that is for the console to mask. ----
+  for (let i = 0; i < 6; i++) {
+    const uid = pick(uids);
+    const q = begin({ at: shipped - rand() * 20 * DAY, route: routeFor(true), uid, placeId: `ChIJ${hex(11)}` });
+    const limits = q.firestore({ name: 'metering.request', step: 'metering', start: q.ready, duration: between(110, 200) + q.cold }, true);
+    fail(limits, '5', `5 NOT_FOUND: No document to update: projects/world-guide-demo/databases/(default)/documents/users/${uid}`, 'Error');
+    finish(q, endOf(limits) + 0.5, 500, '5');
   }
 
   return { traces: traces.filter((t) => t.at.getTime() <= now), usage };

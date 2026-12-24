@@ -1,3 +1,5 @@
+import { first } from './text';
+
 const usd2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd4 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 });
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
@@ -36,7 +38,7 @@ export function ago(v: Date | string | null | undefined): string {
 export function initials(name: string | null | undefined) {
   if (!name) return '?';
   const parts = name.replace(/\*/g, '').split(/[\s@._-]+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || '?';
+  return (first(parts[0] ?? '') + first(parts[1] ?? '')).toUpperCase() || '?';
 }
 
 /** Stable pair of gradient colours from any id. */

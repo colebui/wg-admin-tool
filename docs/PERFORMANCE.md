@@ -98,7 +98,8 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
 - Users, emails and uids are masked like everywhere else. A place id next to a person says where
   they were, so **place ids are masked too**: in the trace header, in `wg.place_id`, and inside
   `url.path` (`/v1/places/***p3I0`). So is the title of a Wikipedia article in there, which the backend
-  kept before release 2.1.0. `user.id` in span attributes is masked as an id.
+  kept before release 2.1.0. `user.id` in span attributes is masked as an id, and so is one in the middle of
+  an error (`No document to update: …/documents/users/***gXar`).
 - Requests that say where someone is (map pins, Walk mode, what's nearby) arrive without who it was.
 - **Forgotten after 30 days.** World Guide's privacy policy promises that the record of a request is
   gone by then, and the backend deletes its copy. So every sync takes the user, the place and the request
@@ -107,8 +108,8 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
   What phones measured has no user or place, and is deleted after 90 days.
 - Opening a trace is audited like opening a user: `trace.view`, with the trace id and whether it was
   masked, but not whose trace it was. The audit log can't forget, so it would outlast the 30 days.
-- On `account.delete` the console rewrites the user's traces to `uid = 'deleted'` and replaces
-  `user.id` in span attributes, matching what the backend does.
+- On `account.delete` the console rewrites the user's traces to `uid = 'deleted'`, like the backend, and
+  takes the id out of their spans: from `user.id`, and from errors that name it.
 - `page_timings` holds a page pattern (`/users/[uid]`), a time and a date. Not whose page, and not who.
 
 ## Schema (`002_traces.sql`, `006_discover_and_speed.sql`)
@@ -228,4 +229,5 @@ paid calls that come with them an id that starts with `demo-trace-`. That is wha
   (the code and the migration agree), anonymisation on account delete, forgetting after 30 days, and a
   backend without a stream not failing the sync.
 - `e2e/`: a viewer opens Performance and a trace, opens the Claude span, and no unmasked email appears;
-  every chart is also a table and can be read with the keyboard.
+  a request whose error names a user doesn't show who; every chart is also a table and can be read with the
+  keyboard.

@@ -31,7 +31,15 @@ What the console protects, how, and what's left for a production deployment.
 - On by default for every new session. Viewers can't turn it off; `FORCE_PRIVACY_MODE=true`
   locks it on for everyone (use while recording).
 - Masking runs on the server, so masked names and emails are never in the HTML, RSC payload, CSV export
-  or audit detail views. The e2e tests scan every served page for a full email address.
+  or audit detail views. The e2e tests open every page as an owner, both logs, the export and the search,
+  and look for anyone's name, address or id.
+- Texts the console didn't write itself, such as an error from the backend, a step of a request or a message
+  from Microsoft, are searched for email and network addresses, for the ids of people and places, and for the
+  title of a Wikipedia article in an address, which names a place too. Those are masked, the rest stays
+  readable. Anything that looks like one of Microsoft's ids counts as a person's, so the id of a request and
+  the Trace ID in Microsoft's messages are shortened too. Nothing can tell a name from other words, so the
+  console never puts one into such a text. What an admin types as a reason can hold one: for a trial reset it
+  is masked whole.
 - While masked, a search for users matches uids only, and a search of the audit log leaves names out:
   finding a name would confirm who uses the app.
 - The search panel sends what people type in the body of the request, because addresses end up in logs. The
@@ -59,7 +67,8 @@ account is deleted, because a user's cost is counted from them. Both keep their 
 database in hand could still match an old request to a user. Where that user was is gone.
 
 When someone deletes their account, the next sync removes their name and email, and takes their id off
-every paid call and request. Audit entries keep the id: they are the record that it happened.
+every paid call and request, also where an error names it. Audit entries keep the id: they are the record
+that it happened.
 
 ## Spending limits
 

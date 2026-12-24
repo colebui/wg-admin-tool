@@ -62,7 +62,7 @@ describe('search', () => {
   beforeAll(async () => {
     await resetDb();
     await upsertUsers(pool(), [
-      { uid: 'xK7wQ0001aBc', email: 'maya.chen@gmail.com', displayName: 'Maya Chen', lastSignInAt: '2026-12-20T00:00:00Z' },
+      { uid: 'xK7wQ0001aBc', email: 'maya.chen@letters.example', displayName: 'Maya Chen', lastSignInAt: '2026-12-20T00:00:00Z' },
       { uid: 'uid-guest-0002', isAnonymous: true, lastSignInAt: '2026-12-19T00:00:00Z' },
     ]);
     await query(`insert into admins (user_name, display_name, role) values ('morgan@contoso.example', 'Morgan Mayfield', 'editor')`);
@@ -75,9 +75,9 @@ describe('search', () => {
 
   it('can’t be used to find out who uses the app while masked', async () => {
     const masked = as('owner', true);
-    for (const q of ['maya', 'maya.chen@gmail.com', 'gmail', 'morgan']) expect(await titles(masked, q)).toEqual([]);
+    for (const q of ['maya', 'maya.chen@letters.example', 'letters', 'morgan']) expect(await titles(masked, q)).toEqual([]);
     const [group] = await search(masked, 'xK7wQ');
-    expect(group!.hits[0]).toMatchObject({ title: 'M*** C***', detail: 'ma***@***.com' });
+    expect(group!.hits[0]).toMatchObject({ title: 'M*** C***', detail: 'ma***@***.example' });
     expect(await titles(as('owner', false), 'may')).toEqual([['App users', 'Maya Chen'], ['Admins', 'Morgan Mayfield']]);
   });
 

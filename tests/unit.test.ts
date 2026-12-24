@@ -10,7 +10,7 @@ import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/pr
 
 describe('masking', () => {
   it('masks emails keeping a hint of the shape', () => {
-    expect(maskEmail('maya.chen@gmail.com')).toBe('ma***@***.com');
+    expect(maskEmail('maya.chen@letters.example')).toBe('ma***@***.example');
     expect(maskEmail('a@b.io')).toBe('a***@***.io');
     expect(maskEmail('not-an-email')).toBe('***');
   });

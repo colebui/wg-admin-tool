@@ -64,15 +64,15 @@ Rules:
 
 How much attention a place gets right now. Same levels, words and colors in the app and the console.
 
-| Level | Score | Light | Dark | The word, in light mode |
-|---|---|---|---|---|
-| Warming up | 40 | `#b26a00` | `#ffb340` | `#8e5500` |
-| Hot | 60 | `#c93400` | `#ff9230` | `#a12a00` |
-| On fire | 80 | `#d70015` | `#ff6961` | `#ac0011` |
+| Level | From a score of | Light | Dark |
+|---|---|---|---|
+| Warming up | 40 | `#8f5400` | `#ffb340` |
+| Hot | 60 | `#b02e00` | `#ff9230` |
+| Red hot | 80 | `#be0012` | `#ff6961` |
 
-A badge is always a flame **and** the word, on a 14% tint of its color. On that tint the bright color is
-too pale to read in light mode, so the word is 20% darker than the flame. Below 40 the app shows nothing.
-A meter shows the score by how full it is, never by color alone.
+A badge is always a flame **and** the word, on a 14% tint of its color; all three are easy to read on it
+(4.5:1). Below 40 the app shows nothing. A meter shows the score by how full it is, never by color alone.
+The top level is called "on_fire" in the data, but never on a screen: next to a church it could be taken literally.
 
 ### Chart series
 

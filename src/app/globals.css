@@ -37,11 +37,10 @@
   --glass-shadow: 0 10px 30px -10px rgba(20, 16, 40, 0.2);
   --glass-fill: rgba(60, 60, 67, 0.09);
 
-  /* The hot meter, same values as in the app. Words on their own tint need a darker shade (--heat-ink). */
-  --warming: #b26a00;
-  --hot: #c93400;
-  --fire: #d70015;
-  --heat-ink: 80%;
+  /* The hot meter, same values as the badge in the app: easy to read on their own 14% tint. */
+  --warming: #8f5400;
+  --hot: #b02e00;
+  --red-hot: #be0012;
 
   --series-1: #257de0; /* OpenAI, favorites */
   --series-2: #f47230; /* ElevenLabs, popular places */
@@ -102,8 +101,7 @@
     --glass-fill: rgba(255, 255, 255, 0.1);
     --warming: #ffb340;
     --hot: #ff9230;
-    --fire: #ff6961;
-    --heat-ink: 100%;
+    --red-hot: #ff6961;
     --series-1: #338ced;
     --series-2: #e76624;
     --series-3: #00a888;
@@ -390,8 +388,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 .badge.bad { background: var(--bad-soft); color: var(--bad); }
 .badge.accent { background: var(--accent-soft); color: var(--accent-text); }
 .badge.sub { background: linear-gradient(135deg, rgba(173, 135, 255, 0.22), rgba(37, 125, 224, 0.16)); color: var(--accent-text); }
-.badge.heat { background: color-mix(in srgb, var(--heat) 14%, transparent); color: color-mix(in srgb, var(--heat) var(--heat-ink), #000); }
-.badge.heat svg { color: var(--heat); }
+.badge.heat { background: color-mix(in srgb, var(--heat) 14%, transparent); color: var(--heat); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .badge.editor { color: #84b9f3; } }
 
 .avatar { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%; font-size: 0.8125rem; font-weight: 600; color: #fff; background: linear-gradient(145deg, var(--a1, #8f7cf0), var(--a2, #5b34c2)); }

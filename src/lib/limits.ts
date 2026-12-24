@@ -18,7 +18,7 @@ export type Limits =
   /** missing: the live backend has no limits yet. unreachable: no answer. none: no backend is connected. */
   | { kind: 'missing' | 'unreachable' | 'none' };
 
-/** From this share on, a limit is worth a warning. The backend writes its audit entry at the same point. */
+/** From this share on, a limit is worth a warning. The backend writes an audit entry at half of one, here, and once it's reached. */
 export const NEARLY = 0.8;
 
 export type LimitState = 'fine' | 'near' | 'reached';
@@ -44,15 +44,22 @@ export function parseLimits(body: unknown): { ai: Purse; google: Purse } | null 
 
 /** Made up, like everything else in the demo. What was spent against them is the demo's own usage. */
 export const DEMO_LIMITS = { ai: { day: 18, month: 400 }, google: { day: 20, month: 200 } };
+/** Google gives away this many calls of each kind a month. A kind is the last word of a model's name. */
+const FREE_CALLS = { essentials: 10_000, pro: 5_000, enterprise: 1_000 };
 
 async function demoLimits(): Promise<Limits> {
   const row = await one<{ aiDay: number; aiMonth: number; googleDay: number; googleMonth: number }>(
-    `select coalesce(sum(cost_usd) filter (where provider <> 'google' and today), 0)::float8 as "aiDay",
-            coalesce(sum(cost_usd) filter (where provider <> 'google'), 0)::float8 as "aiMonth",
-            coalesce(sum(cost_usd) filter (where provider = 'google' and today), 0)::float8 as "googleDay",
-            coalesce(sum(cost_usd) filter (where provider = 'google'), 0)::float8 as "googleMonth"
-       from (select provider, cost_usd, occurred_at >= date_trunc('day', now(), 'UTC') as today
-               from usage_events where occurred_at >= date_trunc('month', now(), 'UTC')) x`,
+    `select coalesce(sum(cost) filter (where provider <> 'google' and today), 0)::float8 as "aiDay",
+            coalesce(sum(cost) filter (where provider <> 'google'), 0)::float8 as "aiMonth",
+            coalesce(sum(cost) filter (where provider = 'google' and today), 0)::float8 as "googleDay",
+            coalesce(sum(cost) filter (where provider = 'google'), 0)::float8 as "googleMonth"
+       from (select provider, occurred_at >= date_trunc('day', now(), 'UTC') as today,
+                    -- Usage rows carry the list price. Like the backend, the limit counts only what is past Google's free calls.
+                    case when free is null then cost_usd
+                         else cost_usd * greatest(0, least(requests, sum(requests) over (partition by model order by occurred_at, id) - free::int)) / greatest(requests, 1) end as cost
+               from usage_events left join jsonb_each_text($1) as kinds(kind, free) on provider = 'google' and model like '%-' || kind
+              where occurred_at >= date_trunc('month', now(), 'UTC')) x`,
+    [FREE_CALLS],
   );
   const of = (spent: number, limit: number): Spent => ({ spent, limit });
   return {
@@ -94,7 +101,7 @@ export interface LimitNote {
   percent: number;
 }
 
-/** The last time a limit was nearly or fully used up, from the backend's audit log. */
+/** The last time the backend wrote down how much of a limit was used. */
 export const lastLimitNote = () =>
   one<LimitNote>(
     `select occurred_at as at, details->>'purse' as purse, details->>'period' as period, (details->>'percent')::float8 as percent

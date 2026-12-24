@@ -135,7 +135,7 @@ export async function seedDemo({ log = console.log } = {}) {
   await setSetting('elevenlabs_credits', { monthly: 2_000_000, resetDay: 9 }, db);
   log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
 
-  // What the backend writes down once the limits exist: an event an editor hid, and every day that came close to a limit.
+  // What the backend writes down once the limits exist: an event an editor hid, and how close each day came to a limit.
   const jordan = 'jordan.patel@contoso-travel.example';
   const appLog = (id: string, at: Date, action: string, actor: [type: string, id: string, email: string | null], source: string, details: object) =>
     db.query('insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, source, details) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, at, action, ...actor, source, details]);
@@ -148,7 +148,7 @@ export async function seedDemo({ log = console.log } = {}) {
          from usage_events where provider <> 'google' and occurred_at >= date_trunc('day', now(), 'UTC') - make_interval(days => $1 - 1)
      ) x cross join unnest($3::int[]) as percent
      where spent >= $2 * percent / 100.0 group by day, percent`,
-    [FAST_DAYS, limit, [NEARLY * 100, 100]],
+    [FAST_DAYS, limit, [50, NEARLY * 100, 100]],
   );
   for (const { day, percent, at } of close.rows) {
     const action = percent < 100 ? 'budget.warning' : 'budget.reached';

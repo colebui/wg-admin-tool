@@ -10,7 +10,7 @@ const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOStr
 
 describe('the hot meter', () => {
   it('uses the same words and thresholds as the app', () => {
-    expect([100, 80, 79.9, 60, 40, 39.9].map((s) => heatOf(s)?.label ?? null)).toEqual(['On fire', 'On fire', 'Hot', 'Hot', 'Warming up', null]);
+    expect([100, 80, 79.9, 60, 40, 39.9].map((s) => heatOf(s)?.label ?? null)).toEqual(['Red hot', 'Red hot', 'Hot', 'Hot', 'Warming up', null]);
   });
   it('takes the backend’s word over the score, and falls back to the score for a level it doesn’t know', () => {
     expect(heatOf(95, 'warming_up')?.label).toBe('Warming up');

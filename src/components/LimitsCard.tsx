@@ -48,7 +48,8 @@ export async function LimitsBody({ session }: { session: Session }) {
       </div>
       <p className="caption" style={{ marginTop: 14 }}>
         Past a limit, new guides and searches wait until the next day or month. Guides that are already written still open.
-        {note ? ` Last ${note.percent >= 100 ? 'reached' : 'close call'}: ${PURSE[note.purse] ?? note.purse}, ${note.percent}% of a ${note.period}’s limit on ${note.at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}.` : ''}
+        Google’s free calls each month don’t count, so it can be less here than in the charts.
+        {note ? ` Last ${note.percent >= 100 ? 'reached' : 'warning'}: ${PURSE[note.purse] ?? note.purse}, ${note.percent}% of a ${note.period}’s limit on ${note.at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}.` : ''}
       </p>
     </>
   );

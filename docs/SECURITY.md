@@ -53,7 +53,10 @@ every paid call and request. Audit entries keep the id: they are the record that
 
 World Guide's backend refuses new paid work past its daily and monthly limits, one pair for AI and one for
 Google. A stolen token or a bug can't cost more than that, and guides that are already written keep
-opening. Overview shows where they stand. The warning at 80% and reaching one are in World Guide's audit log.
+opening. Overview shows where they stand. The backend writes to its audit log when half of one, 80% of
+one or all of it is used up. Google's free calls each month don't count, so its total can be lower than
+what the charts add up to at list price.
+
 Connections shows how many requests came with Apple's word that they are from the real app (App Check),
 which is what to look at before making that a requirement.
 

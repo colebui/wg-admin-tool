@@ -8,7 +8,7 @@ import type { Recurrence } from './worldguide';
 
 /** Same words, thresholds and colors as the badge in the app (docs/UI-GUIDE.md §2). */
 export const HEAT = [
-  { level: 'on_fire', label: 'On fire', from: 80, color: 'var(--fire)' },
+  { level: 'on_fire', label: 'Red hot', from: 80, color: 'var(--red-hot)' },
   { level: 'hot', label: 'Hot', from: 60, color: 'var(--hot)' },
   { level: 'warming_up', label: 'Warming up', from: 40, color: 'var(--warming)' },
 ] as const;

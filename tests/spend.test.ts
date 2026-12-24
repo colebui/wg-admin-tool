@@ -111,7 +111,15 @@ describe('spending limits', () => {
     });
   });
 
-  it('remembers the last close call, and skips notes it can’t read', async () => {
+  it('leaves Google’s free calls out in the demo, each kind for itself', async () => {
+    await setSetting('demo_data', true);
+    const google = (model: string, requests: number, cost: number) => call({ at: new Date(), provider: 'google', model, requests, cost });
+    await insertUsageRows(pool(), [google('places-details-enterprise', 999, 19.98), google('places-details-enterprise', 3, 0.06), google('places-nearby-pro', 5000, 160), google('routes-essentials', 10_001, 50.005)]);
+    // Two of the three look-ups past 1,000, and the one route past 10,000.
+    expect(await ask()).toMatchObject({ google: { month: { spent: expect.closeTo(0.045, 6) } }, ai: { month: { spent: 0 } } });
+  });
+
+  it('remembers the last warning, and skips notes it can’t read', async () => {
     const note = (id: string, at: string, details: Record<string, unknown>) => ({ id, occurredAt: at, action: 'budget.warning', actorType: 'system', details });
     await insertAppAudit(pool(), [
       note('a', '2026-12-01T00:00:00Z', { purse: 'google', period: 'day', percent: 80 }), note('b', '2026-12-05T00:00:00Z', { purse: 'ai', period: 'month', percent: 80 }), note('c', '2026-12-06T00:00:00Z', { percent: 'most' }),

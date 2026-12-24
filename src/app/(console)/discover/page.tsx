@@ -67,7 +67,7 @@ async function Trending({ session }: { session: Session }) {
   return (
     <div className="enter" style={i(1)}>
       <TrendingList rows={rows} />
-      <p className="list-footer">The meter runs from 0 to 100: Warming up from 40, Hot from 60, On fire from 80. The lines cover the last 30 days.</p>
+      <p className="list-footer">The meter runs from 0 to 100: Warming up from 40, Hot from 60, Red hot from 80. The lines cover the last 30 days.</p>
     </div>
   );
 }

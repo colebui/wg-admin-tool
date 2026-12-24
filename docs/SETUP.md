@@ -64,8 +64,9 @@ The World Guide backend exposes `adminApi` (see the backend's `docs/usage-and-au
 Once it's deployed with an `ADMIN_API_KEY`:
 
 1. Set `WORLD_GUIDE_ADMIN_API_URL` and `WORLD_GUIDE_ADMIN_API_KEY`.
-2. `npm run db:migrate` on an empty database, then `npm run sync`. A database with demo data won't do: the
-   sync refuses it, so made-up people never end up in real numbers.
+2. `npm run db:migrate` on an empty database, then `npm run sync`. Not on one with demo data: the sync refuses a
+   database that has the seed's mark. It can't tell one that was seeded before there was a mark, and made-up
+   people would end up in the real numbers.
 3. Sign in with Microsoft: connect Entra ID ([ENTRA-SETUP.md](ENTRA-SETUP.md)) and put yourself in
    `BOOTSTRAP_OWNER_EMAILS`. There is no way in without a password: the demo personas only work on demo data.
 4. Optional: if your real users haven't made many paid calls yet, `npm run sample:usage` adds 90 days

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactNode } from 'react';
-import { KeepFresh } from './ConsoleMemory';
+import { KeepFresh } from './KeepFresh';
 
 /**
  * Large title, one sentence under it, and the page's own controls on the right. Not for a page that writes an

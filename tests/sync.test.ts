@@ -413,6 +413,19 @@ describe('forgetting', () => {
     expect(await one(`select outcome from audit_log where action = 'sync.run' order by id desc limit 1`)).toEqual({ outcome: 'failure' });
     await setSetting('demo_data', null);
   });
+
+  it('stops where it is when its database becomes a demo in the meantime', async () => {
+    const f = fakeApi({ ...none, users: ['h1', 'h2', 'h3', 'h4'].map((uid) => ({ uid })), usage: [ev('h-call', 'h1', 0.1)] });
+    const api = new WorldGuideApi('https://fn.example/adminApi', 'k', (async (input: string | URL, init?: RequestInit) => {
+      if (f.calls.length === 1) await setSetting('demo_data', true); // while the second page of users is on its way
+      return f.fetch(input, init);
+    }) as typeof fetch);
+    expect(await syncWorldGuide(api, system)).toEqual({ error: expect.stringContaining('demo data') });
+    expect(await query(`select uid from app_users where uid like 'h%' order by uid`)).toEqual([{ uid: 'h1' }, { uid: 'h2' }]);
+    expect(f.calls).toHaveLength(2);
+    expect(await one(`select outcome from audit_log where action = 'sync.run' order by id desc limit 1`)).toEqual({ outcome: 'failure' });
+    await setSetting('demo_data', null);
+  });
 });
 
 describe('text that Postgres refuses', () => {

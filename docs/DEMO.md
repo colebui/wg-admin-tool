@@ -63,4 +63,4 @@ npm run build && npm start
 - OpenTelemetry traces from a serverless backend without a collector: spans assembled per
   request and written before the response, pulled with the spend data, percentiles in Postgres.
 - Tabs switch in 27 to 45 ms, 4 to 6 times faster than before the rebuild, with the reason it can't be 10.
-- Postgres with plain SQL migrations; 161 unit and integration tests and 35 browser tests in CI.
+- Postgres with plain SQL migrations; 163 unit and integration tests and 41 browser tests in CI.

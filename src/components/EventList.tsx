@@ -80,7 +80,8 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
                   {r.source?.href ? (
                     <a className="btn plain small" href={r.source.href} target="_blank" rel="noreferrer noopener" aria-label={`Where this was found: ${r.source.label}`} title={r.source.label}><IconExternal /><span className="btn-text">Source</span></a>
                   ) : null}
-                  {canHide ? <EventVisibility id={r.id} title={r.title} hidden={r.hidden} /> : null}
+                  {/* A new one when the event changes sides: what went wrong with bringing it back would open the sheet that hides it. */}
+                  {canHide ? <EventVisibility key={String(r.hidden)} id={r.id} title={r.title} hidden={r.hidden} /> : null}
                 </div>
               </div>
             ))}

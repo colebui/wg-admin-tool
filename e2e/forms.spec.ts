@@ -71,6 +71,39 @@ test('an answer that comes after its sheet was closed is still shown', async ({ 
   await expect(message).toHaveCount(0);
 });
 
+test('what went wrong with an event leaves room for the event’s name', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await signIn(page, 'editor');
+  await page.goto('/discover?show=events');
+  let refuse = () => {};
+  const refused = new Promise<void>((done) => (refuse = done));
+  await page.route('**/*', async (route) => (route.request().method() === 'POST' ? refused.then(() => route.abort()) : route.fallback()));
+  await page.getByRole('button', { name: /^Hide / }).first().click();
+  const sheet = page.getByRole('dialog', { name: 'Hide event' });
+  await sheet.getByRole('button', { name: 'Hide event' }).click();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  refuse();
+  const row = page.locator('.event-row').filter({ has: page.getByRole('alert') });
+  await expect(row).toHaveCount(1);
+  for (const width of [768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const title = row.locator('.event-main strong');
+    expect(await title.evaluate((el) => [el.clientWidth > 0, el.scrollWidth - el.clientWidth]), `at ${width}`).toEqual([true, 0]);
+  }
+});
+
+test.describe('before the page’s scripts are there', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('signing out already works', async ({ page }) => {
+    await signIn(page, 'viewer');
+    await page.getByRole('button', { name: 'Sign out' }).first().click();
+    await expect(page).toHaveURL(/\/login$/);
+    await page.goto('/users');
+    await expect(page).toHaveURL(/\/login$/);
+  });
+});
+
 test('without a connection nobody is signed out, and the console says so', async ({ page }) => {
   await signIn(page, 'viewer');
   await cutOff(page);
@@ -163,6 +196,15 @@ test('a filter that arrives late doesn’t take back what was typed since', asyn
   expect(await users.inputValue()).toBe('nobody-here');
   await users.press('Enter');
   await expect(page).toHaveURL(/q=nobody-here/);
+
+  // Emptied again is typed too, although it looks like the field from before the search.
+  await page.goto('/users');
+  await users.fill('nobody');
+  await users.press('Enter');
+  await users.fill('');
+  await expect(page.getByText('No users match.')).toBeVisible();
+  await page.waitForTimeout(100);
+  expect(await users.inputValue()).toBe('');
 });
 
 test('the filter fields show the filter in force', async ({ page }) => {
@@ -173,6 +215,13 @@ test('the filter fields show the filter in force', async ({ page }) => {
   await users.press('Enter');
   await expect(page.getByText('No users match.')).toBeVisible();
   await expect(users).toBeFocused();
+  await page.goBack();
+  await expect(page.locator('a.list-row').first()).toBeVisible();
+  await expect(users).toHaveValue('');
+  // One so long that the server cuts it.
+  await users.fill('nobody'.repeat(20));
+  await users.press('Enter');
+  await expect(page.getByText('No users match.')).toBeVisible();
   await page.goBack();
   await expect(page.locator('a.list-row').first()).toBeVisible();
   await expect(users).toHaveValue('');

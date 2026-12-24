@@ -46,7 +46,7 @@ export default async function SettingsPage() {
   const canTokens = session.can('tokens:manage');
   const [tokens, sync] = await Promise.all([canTokens ? listTokens('scim') : [], session.cached('sync', syncStatus)]);
   const entra = config.entra;
-  const wg = config.worldGuide;
+  const connected = config.worldGuide.configured && !session.demoData;
   const name = adminLabel(session.admin);
   const more = [
     { href: '/connections', label: 'Connections', about: 'Every service, and how it’s doing', icon: <IconPlug /> },
@@ -107,13 +107,15 @@ export default async function SettingsPage() {
         <div className="stack" style={{ gap: 26 }}>
           <Section
             title="World Guide backend" n={2}
-            footer={wg.configured
+            footer={session.demoData
+              ? 'Everything here is made-up demo data, so the console never asks the backend. The real thing goes into an empty database, see docs/SETUP.md.'
+              : connected
               ? 'Pulls what’s new from the adminApi Cloud Function. Schedule GET /api/cron/sync to keep it fresh.'
-              : 'Showing made-up demo data. Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to pull the real thing.'}
+              : 'Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to pull World Guide’s data, see docs/SETUP.md.'}
           >
-            <Row label="adminApi"><Ok ok={wg.configured} yes="Connected" /></Row>
+            <Row label="adminApi">{session.demoData ? <span className="badge">Not used for demo data</span> : <Ok ok={connected} yes="Connected" />}</Row>
             {/* Without a backend and without a sync ever, ten lines of "never synced" would say nothing. */}
-            {(wg.configured || sync.some((s) => s.last_ok_at) ? STREAM_NAMES : []).map((stream) => {
+            {(connected || sync.some((s) => s.last_ok_at) ? STREAM_NAMES : []).map((stream) => {
               const s = sync.find((x) => x.stream === stream);
               return (
                 <Row key={stream} label={STREAMS[stream].label}>
@@ -125,7 +127,7 @@ export default async function SettingsPage() {
               );
             })}
             <div className="list-row">
-              {session.can('sync:run') ? <SyncButton configured={wg.configured} /> : <Locked text="Editors can run a sync." />}
+              {session.can('sync:run') ? <SyncButton configured={connected} /> : <Locked text="Editors can run a sync." />}
             </div>
           </Section>
 

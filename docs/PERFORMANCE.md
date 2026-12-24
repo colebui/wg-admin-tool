@@ -155,7 +155,8 @@ request to the last byte.
   them (`FastLink`). One user and one trace are the exception, and it shows in the table: opening them is
   written to the audit log, and pointing at a name must not count as looking at it.
 - **A page that was open is still there.** The browser keeps it and shows it at once. A copy that is more than
-  a minute old is replaced right after, without anyone waiting for it (`KeepFresh`).
+  a minute old is replaced right after, without anyone waiting for it (`KeepFresh`), and stays if the server
+  doesn't answer. Replacing one also makes the browser forget the others, so the next of those is asked for again.
 - **No crossfade between pages.** It doubled the wait. Pages now switch at once, like tabs in an iOS app.
   Only a user's avatar still moves, from the list into their page.
 - **Queries run once per change of the data.** Results stay in the server's memory until the data's

@@ -30,17 +30,18 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
 
-  // A link such as /discover#place-abc (from search or Overview) opens that row.
+  // A link such as /discover#place-abc (from search or Overview) opens that row. New rows alone don't open it once
+  // more, or a renewed page would take back what someone has picked since.
+  const show = () => {
+    const row = rows.find((r) => r.id === hashTarget('place-'));
+    if (!row) return;
+    setPick(row.heat ? '' : NOT_SHOWN);
+    setAll(true);
+    setOpen(row.id);
+    requestAnimationFrame(() => document.getElementById(`place-${row.id}`)?.scrollIntoView({ block: 'center' }));
+  };
+  useEffect(show, []);
   useEffect(() => {
-    const show = () => {
-      const row = rows.find((r) => r.id === hashTarget('place-'));
-      if (!row) return;
-      setPick(row.heat ? '' : NOT_SHOWN);
-      setAll(true);
-      setOpen(row.id);
-      requestAnimationFrame(() => document.getElementById(`place-${row.id}`)?.scrollIntoView({ block: 'center' }));
-    };
-    show();
     window.addEventListener('hashchange', show);
     return () => window.removeEventListener('hashchange', show);
   }, [rows]);

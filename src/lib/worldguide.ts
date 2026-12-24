@@ -703,7 +703,11 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
   const seen: string[] = [];
   for (let i = 0; i < maxPages; i++) {
     const page = await api.page(def.path, def.rows, cursor, def.pageSize);
-    stored += await changeData((db) => def.write(db, page.rows as never[]));
+    stored += await changeData(async (db) => {
+      // Someone can fill the database with demo data while a sync is running.
+      if (await getSetting('demo_data', db)) throw new Error(DEMO_DATABASE);
+      return def.write(db, page.rows as never[]);
+    });
     if (def.mode === 'replace') seen.push(...(page.rows as { id?: unknown }[]).map((r) => String(r?.id ?? '')));
     if (def.mode === 'days') {
       const last = (page.rows as ApiAlertDay[]).map((d) => d.day).filter(isDay).sort().at(-1);
@@ -769,6 +773,7 @@ export async function syncWorldGuide(
         continue;
       }
       const message = err instanceof Error ? err.message : String(err);
+      if (message === DEMO_DATABASE) return done({ error: message });
       errors.push(message);
       await noteError(stream, message);
       // A refused key or an unreachable backend is the same for every stream: stop asking. Once something

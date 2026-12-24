@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { complaints, PAGES, signIn } from './helpers';
 
 test('Discover says why a place is trending, and filters by city', async ({ page }) => {
@@ -54,6 +54,52 @@ test('an editor takes an event out of the app and brings it back, both on the re
   await page.goto('/audit?log=app&action=event.');
   await expect(page.locator('details.admin-row').nth(0)).toContainText(`event.unhide · ${title}`);
   await expect(page.locator('details.admin-row').nth(1)).toContainText(`event.hide · ${title}`);
+});
+
+test('what went wrong with bringing an event back opens nothing later on', async ({ page, context }) => {
+  await signIn(page, 'editor');
+  await page.goto('/discover?show=events');
+  const titles = await page.getByRole('button', { name: /^Hide / }).evaluateAll((all) => [...new Set(all.map((b) => b.getAttribute('aria-label')!.replace('Hide ', '')))]);
+  const [first, second] = [titles[0]!, titles[1]!];
+  const button = (on: Page, what: 'Hide' | 'Bring back', title: string) => on.getByRole('button', { name: `${what} ${title}`, exact: true }).first();
+  const takeOut = async (title: string) => {
+    await button(page, 'Hide', title).click();
+    await page.getByRole('button', { name: 'Hide event' }).click();
+    await expect(button(page, 'Bring back', title)).toBeVisible();
+  };
+  await takeOut(first);
+  await page.route('**/*', (route) => (route.request().method() === 'POST' ? route.abort() : route.fallback()));
+  await button(page, 'Bring back', first).click();
+  await expect(page.getByText('The server didn’t answer')).toBeVisible();
+  await page.unroute('**/*');
+
+  // It comes back another way, and this page finds out with the next thing that is done here.
+  const other = await context.newPage();
+  await other.goto('/discover?show=events');
+  await button(other, 'Bring back', first).click();
+  await expect(button(other, 'Bring back', first)).toHaveCount(0);
+  await takeOut(second);
+  await expect(button(page, 'Hide', first)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('The server didn’t answer')).toHaveCount(0);
+  await button(page, 'Bring back', second).click();
+  await expect(button(page, 'Bring back', second)).toHaveCount(0);
+});
+
+test('the arrow keys go through every row of search, down and up', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  const rows = await page.getByRole('option').allTextContents();
+  const picked = page.locator('.finder-hit[data-active="true"]');
+  for (const key of ['ArrowDown', 'ArrowUp']) {
+    const seen: string[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      seen.push((await picked.textContent())!);
+      await page.keyboard.press(key);
+    }
+    expect(seen, key).toEqual(key === 'ArrowDown' ? rows : [rows[0], ...rows.slice(1).reverse()]);
+  }
 });
 
 test('search finds a place from the keyboard and opens it', async ({ page }) => {
@@ -161,6 +207,65 @@ test('a page someone comes back to after a minute is asked for again', async ({ 
   await expect.poll(() => asked.length).toBe(1);
   await leaveAndReturn(); // the new copy is young again
   expect(asked).toHaveLength(1);
+});
+
+test('without an answer from the server, a page someone comes back to stays as it is', async ({ page, context }) => {
+  await page.clock.install();
+  await signIn(page, 'viewer');
+  await page.goto('/users');
+  await page.getByRole('link', { name: 'Connections' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+  await page.clock.fastForward('01:30');
+  const stays = async (answer: Promise<unknown>) => {
+    await page.goBack();
+    await answer;
+    await page.waitForTimeout(300); // Next.js would be on its way to the browser's error page by now
+    await expect(page.getByRole('heading', { name: 'App users' })).toBeVisible();
+    await expect(page.locator('a.list-row').first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Overview' }).first()).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+  };
+  await context.setOffline(true);
+  await stays(page.waitForEvent('requestfailed'));
+  await context.setOffline(false);
+  await page.route('**/*', (route) => route.fulfill({ status: 502, body: 'Bad Gateway' })); // the server is starting again behind its proxy
+  await stays(page.waitForResponse((r) => r.status() === 502));
+  await page.unroute('**/*');
+
+  const renewed = page.waitForResponse((r) => new URL(r.url()).pathname === '/users');
+  await page.goBack();
+  expect((await renewed).status()).toBe(200);
+});
+
+test('a page that is renewed keeps the city and the place someone has picked', async ({ page }) => {
+  await page.clock.install();
+  await signIn(page, 'viewer');
+  await page.locator('a[href^="/discover#place-"]').first().click();
+  const places = page.locator('details.hot');
+  const open = page.locator('details.hot[open]');
+  await expect(open).toHaveCount(1);
+  const linked = await open.getAttribute('id');
+  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await page.clock.fastForward('01:30');
+
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route((url) => url.pathname === '/discover', (route) => held.then(() => route.fallback()));
+  await page.goBack();
+  const city = page.getByRole('group', { name: 'Filter places' }).getByRole('button').nth(1);
+  await city.click();
+  await places.locator(`xpath=self::*[@id!="${linked}"]`).first().locator('summary').click();
+  const picked = await open.getAttribute('id');
+  expect(picked).not.toBe(linked);
+  const renewed = page.waitForResponse((r) => new URL(r.url()).pathname === '/discover');
+  answer();
+  await (await renewed).finished();
+  await page.waitForTimeout(300);
+  await expect(city).toHaveAttribute('aria-pressed', 'true');
+  await expect(open).toHaveCount(1);
+  await expect(open).toHaveAttribute('id', picked!);
 });
 
 test('every chart is also a table, and can be read with the keyboard', async ({ page }) => {

@@ -12,6 +12,7 @@ import { getSetting, setSetting } from '@/lib/settings';
 import { NextRequest } from 'next/server';
 import { GET as callback } from '@/app/auth/callback/route';
 import { holdsRealData, migrate, pendingMigrations } from '../scripts/migrate';
+import { seedDemo } from '../scripts/seed';
 import { prepareDemoDatabase } from '../scripts/vercel-build';
 
 const saved = { ...process.env };
@@ -142,5 +143,21 @@ describe('a reset of the database', () => {
     expect(await holdsRealData()).toBe(name);
     await query('drop schema public cascade; create schema public');
     expect(await holdsRealData()).toBeNull(); // not even a table
+  });
+
+  it('puts no made-up people next to anything real, whatever a first sync left behind', async () => {
+    const said: string[] = [];
+    for (const [table, row] of [
+      ['app_timings', `insert into app_timings (id, occurred_at, action, duration_ms) values ('real', now(), 'tap_to_photos', 800)`],
+      ['app_audit_events', `insert into app_audit_events (id, occurred_at, action, actor_type, source) values ('real', now(), 'trial.reset', 'admin', 'admin_api')`],
+      ['admins', `insert into admins (user_name, source) values ('someone@contoso.com', 'scim')`],
+    ] as const) {
+      await migrate({ reset: true, log: () => {} });
+      await query(row);
+      await seedDemo({ log: (line: string) => void said.push(line) });
+      expect(await getSetting('demo_data'), table).toBeNull();
+      expect(await query('select 1 from app_users'), table).toEqual([]);
+    }
+    expect(said).toEqual(Array(3).fill(expect.stringContaining('Nothing was added')));
   });
 });

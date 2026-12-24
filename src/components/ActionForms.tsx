@@ -6,6 +6,7 @@ import {
   runSync, verifyChain, type ActionState,
 } from '@/app/actions';
 import { unanswered, useAttempt, useSheetAttempt } from './attempt';
+import { newData } from './KeepFresh';
 import { SubmitButton } from './SubmitButton';
 import { Sheet } from './Sheet';
 import { IconCheck, IconCheckSeal, IconEye, IconEyeSlash, IconKey, IconLock, IconPencil, IconRefresh, IconWarning } from './Icons';
@@ -219,6 +220,7 @@ export function SyncButton({ configured }: { configured: boolean }) {
     setState({});
     try {
       setState(await runSync());
+      newData();
     } catch (err) {
       setState({ error: unanswered(err) });
     } finally {

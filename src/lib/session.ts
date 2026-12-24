@@ -25,6 +25,8 @@ export interface Session {
   privacy: boolean;
   /** true when FORCE_PRIVACY_MODE is set, or the role can't reveal data */
   privacyLocked: boolean;
+  /** Everything in this database is made up, and World Guide's backend is left alone (see liveBackend). */
+  demoData: boolean;
   mask: Masker;
   can: (p: Permission) => boolean;
   /** Runs a dashboard query, or reuses its result while the data hasn't changed (cache.ts). */
@@ -102,6 +104,7 @@ export const getSession = cache(async (): Promise<Session | null> => {
     role,
     privacy,
     privacyLocked,
+    demoData: demo_data,
     mask: masker(privacy),
     can: (p) => can(role, p),
     cached: cachedFor(data_version, now),

@@ -22,6 +22,7 @@ export interface FinderProps {
 const ICON = { users: <IconUsers />, flame: <IconFlame />, calendar: <IconCalendar />, pulse: <IconPulse />, shield: <IconShield /> };
 
 interface Row {
+  /** One of its own for every row. Two of them can lead to the same page. */
   key: string;
   href: string;
   title: string;
@@ -83,7 +84,7 @@ export function Finder({ pages, onClose }: FinderProps) {
   const words = text.toLowerCase();
   const goTo: Row[] = pages
     .filter((p) => !words || `${p.label} ${p.words ?? ''}`.toLowerCase().includes(words))
-    .map((p) => ({ key: p.href, href: p.href, title: p.label, icon: p.icon }));
+    .map((p) => ({ key: `${p.href} ${p.label}`, href: p.href, title: p.label, icon: p.icon }));
   // Earlier results stay until the next ones are here, so the list doesn't blink while typing.
   const groups = [
     { title: 'Go to', rows: goTo },

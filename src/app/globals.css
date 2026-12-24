@@ -516,6 +516,8 @@ dialog.finder[open] { animation: finder-in 180ms var(--ease-ios) both; }
 .in-row:has(> .notice) { flex-basis: 100%; display: grid; justify-items: end; gap: 8px; }
 .in-row > .notice { max-width: 270px; }
 :is(.list-row, .event-side):has(> .in-row > .notice) { flex-wrap: wrap; }
+/* As wide as the message. By itself the column is as wide as everything on one line, and leaves nothing for the event's name. */
+@media (min-width: 641px) { .event-side:has(> .in-row > .notice) { width: min-content; min-width: 270px; } }
 .secret-box { font-family: var(--mono); font-size: 0.8125rem; padding: 12px; border-radius: var(--r-s); background: var(--fill-2); word-break: break-all; user-select: all; }
 
 /* Empty state */

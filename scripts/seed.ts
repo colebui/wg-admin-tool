@@ -3,10 +3,10 @@
 // trending places, events, walking alerts and a console audit history. Every person, venue
 // and number is fictional.
 import './env';
-import { pool, closePool } from '../src/lib/db';
+import { changeData, pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
 import { setSetting } from '../src/lib/settings';
-import { forgetOldTraces } from '../src/lib/worldguide';
+import { forgetOldTraces, STREAMS } from '../src/lib/worldguide';
 import { createToken } from '../src/lib/tokens';
 import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { randomUUID } from 'node:crypto';
@@ -24,14 +24,20 @@ const DOMAINS = ['mail.example', 'post.example', 'inbox.example', 'letters.examp
 
 export async function seedDemo({ log = console.log } = {}) {
   const db = pool();
-  // Any real data at all, and this isn't a database for made-up people.
-  const existing = await db.query('select 1 from admins union all select 1 from app_users limit 1');
-  if (existing.rowCount) {
+  // Any real data at all, and this isn't a database for made-up people. Looked up and marked in one go, so that no
+  // page of a sync that is still running gets in between.
+  const empty = await changeData(async (tx) => {
+    for (const table of ['admins', ...Object.values(STREAMS).map((s) => s.table)]) {
+      if ((await tx.query(`select 1 from ${table} limit 1`)).rowCount) return false;
+    }
+    // Demo personas can only sign in to a database with this mark (src/lib/demo-login.ts).
+    await setSetting('demo_data', true, tx);
+    return true;
+  });
+  if (!empty) {
     log('Nothing was added: this database already has data, and made-up people don’t belong next to it. The demo dataset goes into an empty database (docs/SETUP.md).');
     return;
   }
-  // Demo personas can only sign in to a database with this mark (src/lib/demo-login.ts).
-  await setSetting('demo_data', true, db);
 
   // ---------- Console admins (as SCIM would provision them) ----------
   const admins = [

@@ -1,6 +1,7 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { reachable } from '@/components/KeepFresh';
 import { Trouble } from '@/components/Trouble';
 
 const drawn = new WeakSet<object>();
@@ -13,14 +14,18 @@ export default function PageError({ error, reset, retry }: { error: object; rese
   const [kept] = useState(() => drawn.has(error));
   useEffect(() => {
     drawn.add(error);
-    if (kept) retry();
+    if (!kept) return;
+    const left = new AbortController();
+    void reachable(left.signal).then((yes) => yes && retry());
+    return () => left.abort();
   }, []);
 
-  // Next.js takes this away for another path, but not for another date range or filter on the same one.
+  // Next.js takes this away for another path, but not for another date range or filter on the same one. In a
+  // transition, or everything around it would stand still until that page is here.
   const params = useSearchParams().toString();
   const failed = useRef(params);
   useEffect(() => {
-    if (params !== failed.current) reset();
+    if (params !== failed.current) startTransition(reset);
   }, [params]);
 
   return <section className="auth-card trouble"><Trouble error={error} /></section>;

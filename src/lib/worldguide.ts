@@ -538,8 +538,10 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && isoOrNull(v)?.toISOString().slice(0, 10) === v;
 
 export type Recurrence =
-  | { kind: 'weekly'; weekday: number; startTime: string | null; endTime: string | null }
-  | { kind: 'once'; date: string; startTime: string | null; endTime: string | null };
+  | { kind: 'weekly'; weekday: number; startTime: string | null; endTime: string | null } // 0 = Sunday
+  // Something that runs for days or weeks, such as an exhibition, also has a last day, and the days of
+  // the week it's open when that isn't every day.
+  | { kind: 'once'; date: string; lastDate?: string; weekdays?: number[]; startTime: string | null; endTime: string | null };
 
 /** The two kinds of event the console can place on a calendar. Null for anything else. */
 export function parseRecurrence(v: unknown): Recurrence | null {
@@ -547,8 +549,11 @@ export function parseRecurrence(v: unknown): Recurrence | null {
   const time = (x: unknown) => (typeof x === 'string' && HHMM.test(x) ? x : null);
   const at = { startTime: time(r.startTime), endTime: time(r.endTime) };
   if (r.kind === 'weekly' && Number.isInteger(r.weekday) && Number(r.weekday) >= 0 && Number(r.weekday) <= 6) return { kind: 'weekly', weekday: Number(r.weekday), ...at };
-  if (r.kind === 'once' && isDay(r.date)) return { kind: 'once', date: r.date, ...at };
-  return null;
+  if (r.kind !== 'once' || !isDay(r.date)) return null;
+  if (!isDay(r.lastDate) || r.lastDate <= r.date) return { kind: 'once', date: r.date, ...at };
+  const named: unknown[] = Array.isArray(r.weekdays) ? r.weekdays : [];
+  const weekdays = [0, 1, 2, 3, 4, 5, 6].filter((d) => named.includes(d));
+  return { kind: 'once', date: r.date, lastDate: r.lastDate, ...(weekdays.length && weekdays.length < 7 ? { weekdays } : {}), ...at };
 }
 
 export async function upsertLocalEvents(db: Queryable, events: ApiLocalEvent[]) {

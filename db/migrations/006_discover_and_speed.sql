@@ -43,7 +43,7 @@ create table local_events (
   city              text,
   title             text not null,
   category          text,
-  recurrence        jsonb not null,         -- { kind: weekly, weekday, startTime, endTime } or { kind: once, date, ... }
+  recurrence        jsonb not null,         -- { kind: weekly, weekday, startTime, endTime } or { kind: once, date, lastDate?, weekdays?, ... }
   time_zone         text,
   source            text,
   source_name       text,

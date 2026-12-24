@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { requirePagePermission, type Session } from '@/lib/session';
 import {
-  ALERT_KINDS, ALERT_SETTINGS, alertDays, alertTotals, categoryLabel, clock, heatOf, hotPlaces, localEvents, sureness, upcoming, type LocalEvent,
+  ALERT_KINDS, ALERT_SETTINGS, alertDays, alertTotals, categoryLabel, clock, heatOf, hotPlaces, localEvents, occurs, sureness, upcoming, type LocalEvent,
 } from '@/lib/discover';
 import { NOT_DEPLOYED, syncStatus, type Stream } from '@/lib/worldguide';
 import { parseRange, rangeOptions, RANGES } from '@/lib/spend';
@@ -18,7 +18,7 @@ export const metadata = { title: 'Discover' };
 
 const VIEWS = {
   trending: { label: 'Trending', about: 'Places gaining traction, with the app’s hot meter as of the last time someone opened the area. Open one to see why, and when that was.' },
-  events: { label: 'Events', about: 'What places do every week, and one-off events, read from their own pages and local listings. Hide one and it’s gone from the app.' },
+  events: { label: 'Events', about: 'What places do every week, one-off events, and what runs for a while, read from their own pages and local listings. Hide one and it’s gone from the app.' },
   alerts: { label: 'Alerts', about: 'Walk mode: notifications about good places nearby. Counted per day, never per person or place.' },
 } as const;
 type View = keyof typeof VIEWS;
@@ -72,14 +72,13 @@ async function Trending({ session }: { session: Session }) {
   );
 }
 
-const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const dayName = (day: string, opts: Intl.DateTimeFormatOptions) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { ...opts, timeZone: 'UTC' });
 
 function eventRow(e: LocalEvent & { date: string }): EventRow {
   const host = e.source_name ?? hostOf(e.source_url);
   return {
     id: e.id, title: e.title, place: e.place_name, city: e.city, from: clock(e.recurrence.startTime), to: clock(e.recurrence.endTime),
-    repeats: e.recurrence.kind === 'weekly' ? `Every ${WEEKDAY[e.recurrence.weekday]}` : dayName(e.date, { month: 'short', day: 'numeric' }),
+    occurs: occurs(e),
     category: e.category ? categoryLabel(e.category) : null, sure: sureness(e.confidence), source: host || e.source ? { label: host ?? e.source!, href: e.source_url } : null,
     checked: e.last_verified_at ? ago(e.last_verified_at) : null, hidden: e.hidden,
   };

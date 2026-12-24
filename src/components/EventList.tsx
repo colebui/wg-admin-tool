@@ -12,8 +12,8 @@ export interface EventRow {
   city: string | null;
   from: string | null;
   to: string | null;
-  /** "Every Thursday" or "Dec 31". */
-  repeats: string;
+  /** "Every Thursday", "Dec 31" or "Until Jan 3". */
+  occurs: string;
   category: string | null;
   sure: { label: string; tone: 'good' | 'warn' | '' };
   source: { label: string; href: string | null } | null;
@@ -65,11 +65,11 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
           <div className="list">
             {d.rows.map((r) => (
               <div key={r.id} id={`event-${r.id}`} className="event-row" data-hidden={r.hidden} data-target={target === r.id || undefined}>
-                <span className="event-time"><strong>{r.from ?? 'All day'}</strong>{r.to ? <span className="caption">to {r.to}</span> : null}</span>
+                <span className="event-time">{r.from ? <strong>{r.from}</strong> : <span className="caption">No time given</span>}{r.to ? <span className="caption">to {r.to}</span> : null}</span>
                 <span className="event-bar" />
                 <div className="event-main list-main">
                   <strong>{r.title}</strong>
-                  <span className="footnote">{[r.place, r.city, r.repeats].filter(Boolean).join(' · ')}</span>
+                  <span className="footnote">{[r.place, r.city, r.occurs].filter(Boolean).join(' · ')}</span>
                 </div>
                 <div className="event-side">
                   {r.category ? <span className="badge">{r.category}</span> : null}

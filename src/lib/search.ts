@@ -2,7 +2,7 @@
 // people who may open the page it leads to. Results are masked here, like everywhere else.
 import { query } from './db';
 import type { Session } from './session';
-import { clock, heatOf, nextDate, NOT_EXPIRED } from './discover';
+import { clock, heatOf, isRun, nextDate, NOT_EXPIRED, occurs } from './discover';
 import { isGuest, nameless } from './people';
 import { containing, typed } from './text';
 import type { Recurrence } from './worldguide';
@@ -20,7 +20,6 @@ export interface SearchGroup {
 }
 
 const LIMIT = 6;
-const WEEKDAY = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
 
 export async function search(session: Session, input: string): Promise<SearchGroup[]> {
   const q = typed(input, 100) ?? '';
@@ -62,7 +61,7 @@ export async function search(session: Session, input: string): Promise<SearchGro
         // One that is over stays in the backend for a while. The page doesn't list it, so neither does this.
         hits: rows.filter((e) => nextDate(e)).map((e) => ({
           id: e.id, href: `/discover?show=events#event-${encodeURIComponent(e.id)}`, title: e.title,
-          detail: [`${e.place_name}${e.city ? `, ${e.city}` : ''}`, [e.recurrence.kind === 'weekly' ? WEEKDAY[e.recurrence.weekday] : e.recurrence.date, clock(e.recurrence.startTime)].filter(Boolean).join(' '), e.hidden ? 'hidden' : null].filter(Boolean).join(' · '),
+          detail: [`${e.place_name}${e.city ? `, ${e.city}` : ''}`, occurs(e), isRun(e.recurrence) ? null : clock(e.recurrence.startTime), e.hidden ? 'hidden' : null].filter(Boolean).join(' · '),
         })),
       })),
     );

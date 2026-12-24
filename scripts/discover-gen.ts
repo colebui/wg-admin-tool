@@ -11,7 +11,7 @@ import { PAGES } from '../src/lib/pages';
 import { insertPageTimings, type PageTiming } from '../src/lib/speed';
 import {
   insertJobRuns, insertTimings, upsertAlertDays, upsertHotPlaces, upsertLocalEvents,
-  type ApiAlertDay, type ApiHotPlace, type ApiJobRun, type ApiLocalEvent, type ApiTiming,
+  type ApiAlertDay, type ApiHotPlace, type ApiJobRun, type ApiLocalEvent, type ApiTiming, type Recurrence,
 } from '../src/lib/worldguide';
 import { FAST_DAYS, FAST_RELEASE } from './trace-gen';
 import { helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
@@ -76,8 +76,11 @@ const PLACES: Place[] = [
 /** How sure the backend is: the place's own page, another site's, or a page that doesn't say how old it is. */
 const SURE = { own: 0.9, listing: 0.75, undated: 0.65 } as const;
 
-/** place, title, category, weekday (0 = Sunday) or days from now, start, end, where it was found. */
-const EVENTS: [string, string, string, { weekday: number } | { inDays: number }, string | null, string | null, keyof typeof SURE][] = [
+/** A weekday (0 = Sunday), one day, or every day from one to another except when it's closed. Days count from today. */
+type When = { weekday: number } | { inDays: number } | { from: number; until: number; open?: number[] };
+
+/** place, title, category, when, start, end, where it was found. */
+const EVENTS: [string, string, string, When, string | null, string | null, keyof typeof SURE][] = [
   ['Night Heron Karaoke Lounge', 'Thursday karaoke', 'karaoke', { weekday: 4 }, '20:00', '01:00', 'own'],
   ['Night Heron Karaoke Lounge', 'Sunday duets night', 'karaoke', { weekday: 0 }, '19:00', '23:00', 'listing'],
   ['Otter & Anvil Taproom', 'Pub quiz', 'trivia', { weekday: 2 }, '19:30', '21:30', 'own'],
@@ -110,6 +113,9 @@ const EVENTS: [string, string, string, { weekday: number } | { inDays: number },
   ['Tin Sparrow Coffee Works', 'Latte art throwdown', 'food', { inDays: 13 }, '18:00', '20:30', 'own'],
   ['Moonlit Quarry Baths', 'Silent soak', 'other', { weekday: 1 }, '20:00', null, 'own'],
   ['Ninth Lantern Ramen', 'Late-night bowl hour', 'happy_hour', { weekday: 5 }, '22:00', '23:30', 'listing'],
+  ['Little Meridian Observatory', 'Maps of the night sky', 'art', { from: -24, until: 33, open: [0, 2, 3, 4, 5, 6] }, null, null, 'own'],
+  ['Copperline Night Market', 'Street food festival', 'festival', { from: -4, until: 9 }, '12:00', '22:00', 'listing'],
+  ['Union Kiln Pottery Bar', 'Ten potters, one kiln', 'art', { from: 8, until: 29, open: [0, 5, 6] }, '11:00', '18:00', 'own'],
 ];
 
 const slug = (s: string) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
@@ -181,14 +187,19 @@ function events(now: number, rand: () => number): ApiLocalEvent[] {
   return EVENTS.map(([placeName, title, category, on, startTime, endTime, found]) => {
     const city = cityOf(placeName);
     const timeZone = CITIES[city];
-    const once = 'inDays' in on ? dayIn(timeZone, new Date(now + on.inDays * DAY)) : null;
+    const date = (inDays: number) => dayIn(timeZone, new Date(now + inDays * DAY));
+    const at = { startTime, endTime };
+    const recurrence: Recurrence = 'weekday' in on ? { kind: 'weekly', weekday: on.weekday, ...at }
+      : 'inDays' in on ? { kind: 'once', date: date(on.inDays), ...at }
+      : { kind: 'once', date: date(on.from), lastDate: date(on.until), ...(on.open && { weekdays: on.open }), ...at };
+    // What tells it from the place's other events. A run stays the same event when it's extended.
+    const day = recurrence.kind === 'weekly' ? String(recurrence.weekday) : recurrence.lastDate ? `run|${slug(title)}` : recurrence.date;
     const host = found === 'listing' ? `whatson-${slug(city)}.example` : `${slug(placeName)}.example`;
     return {
-      id: stableId(placeIdOf(placeName), category, once ?? String((on as { weekday: number }).weekday)), placeId: placeIdOf(placeName), placeName, city, title, category,
-      recurrence: once ? { kind: 'once', date: once, startTime, endTime } : { kind: 'weekly', weekday: (on as { weekday: number }).weekday, startTime, endTime },
-      timeZone, source: 'web', sourceName: host, sourceUrl: `https://${host}/${found === 'listing' ? slug(placeName) : 'events'}`, confidence: SURE[found],
+      id: stableId(placeIdOf(placeName), category, day), placeId: placeIdOf(placeName), placeName, city, title, category, recurrence, timeZone,
+      source: 'web', sourceName: host, sourceUrl: `https://${host}/${found === 'listing' ? slug(placeName) : 'events'}`, confidence: SURE[found],
       lastVerifiedAt: new Date(now - int(1, 6) * DAY - int(0, 20) * 3600_000).toISOString(),
-      expiresAt: new Date(once ? Date.parse(once) + 2 * DAY : now + 28 * DAY).toISOString(),
+      expiresAt: new Date(Math.min(now + 28 * DAY, recurrence.kind === 'once' ? Date.parse(recurrence.lastDate ?? recurrence.date) + 2 * DAY : Infinity)).toISOString(),
       hidden: title === 'Glaze night', // one an editor already took out of the app
     };
   });

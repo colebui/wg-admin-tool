@@ -247,6 +247,17 @@ describe('Discover and speed streams', () => {
     expect(parseRecurrence({ kind: 'weekly', weekday: 7 })).toBeNull();
   });
 
+  it('keeps the last day and the open days of an event that runs for weeks', () => {
+    const run = (patch: Record<string, unknown>) => parseRecurrence({ kind: 'once', date: '2026-11-27', lastDate: '2027-01-03', startTime: '10:00', endTime: '22:00', ...patch });
+    const at = { startTime: '10:00', endTime: '22:00' };
+    expect(run({})).toEqual({ kind: 'once', date: '2026-11-27', lastDate: '2027-01-03', ...at });
+    expect(run({ weekdays: [6, 0, 5, 5, 9, 'x'] })).toEqual({ kind: 'once', date: '2026-11-27', lastDate: '2027-01-03', weekdays: [0, 5, 6], ...at });
+    // Open every day, or nobody knows.
+    expect([run({ weekdays: [0, 1, 2, 3, 4, 5, 6] }), run({ weekdays: [] }), run({ weekdays: 'daily' })]).toEqual([run({}), run({}), run({})]);
+    // Without a last day after the first it is an event of one day.
+    for (const lastDate of ['2026-11-27', '2026-11-01', '2027-02-30', null]) expect(run({ lastDate, weekdays: [5] })).toEqual({ kind: 'once', date: '2026-11-27', ...at });
+  });
+
   it('re-reads the last days of alert totals, which keep growing', async () => {
     const f = fakeApi({ ...none, alerts: [alertDay('2026-12-18', 1), alertDay('2026-12-19', 2), alertDay('2026-12-20', 3)] });
     await syncWorldGuide(f.api, system);

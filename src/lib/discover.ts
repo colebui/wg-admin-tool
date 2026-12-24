@@ -93,12 +93,40 @@ export function dayIn(timeZone: string | null, now = new Date()): string {
 
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-/** The next date (YYYY-MM-DD, local to the event) it happens on, today included. Null when it's over. */
-export function nextDate(e: Pick<LocalEvent, 'recurrence' | 'time_zone'>, now = new Date()): string | null {
-  const today = dayIn(e.time_zone, now);
-  if (e.recurrence.kind === 'once') return e.recurrence.date >= today ? e.recurrence.date : null;
-  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
-  return addDays(today, (e.recurrence.weekday - weekday + 7) % 7);
+type Dated = Pick<LocalEvent, 'recurrence' | 'time_zone'>;
+
+/** The next date (YYYY-MM-DD, local to the event) it's on, today included. Null when it's over. */
+export function nextDate({ recurrence: r, time_zone }: Dated, now = new Date()): string | null {
+  const today = dayIn(time_zone, now);
+  const from = r.kind === 'once' && r.date > today ? r.date : today;
+  const last = r.kind === 'once' ? (r.lastDate ?? r.date) : null;
+  const open = r.kind === 'once' ? r.weekdays : [r.weekday];
+  // Seven days have every day of the week in them, so it's one of these or none.
+  return [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(from, n))
+    .find((day) => (!last || day <= last) && (!open || open.includes(new Date(`${day}T00:00:00Z`).getUTCDay()))) ?? null;
+}
+
+/** Does it run for days or weeks, like an exhibition? */
+export const isRun = (r: Recurrence) => r.kind === 'once' && r.lastDate !== undefined;
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const shortDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** [0, 2, 3, 4, 5, 6] is "Tue to Sun", [1, 3] is "Mon and Wed". */
+function weekdayRange(days: number[]): string {
+  const name = (d: number) => WEEKDAYS[d % 7]!.slice(0, 3);
+  // Days in a row have one first day, also over a weekend.
+  const first = days.filter((d) => !days.includes((d + 6) % 7));
+  if (days.length > 2 && first.length === 1) return `${name(first[0]!)} to ${name(first[0]! + days.length - 1)}`;
+  return new Intl.ListFormat('en-GB').format([...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(name));
+}
+
+/** When it's on, in words: "Every Thursday", "Dec 31", "Until Jan 3, open Tue to Sun" or, before it begins, "Jan 8 to Feb 20". */
+export function occurs({ recurrence: r, time_zone }: Dated, now = new Date()): string {
+  if (r.kind === 'weekly') return `Every ${WEEKDAYS[r.weekday]}`;
+  if (!r.lastDate) return shortDay(r.date);
+  const run = r.date > dayIn(time_zone, now) ? `${shortDay(r.date)} to ${shortDay(r.lastDate)}` : `Until ${shortDay(r.lastDate)}`;
+  return r.weekdays ? `${run}, open ${weekdayRange(r.weekdays)}` : run;
 }
 
 export interface EventDay {
@@ -121,7 +149,8 @@ export function upcoming(events: LocalEvent[], now = new Date()): EventDay[] {
     const day = away === 0 ? 'today' : away === 1 ? 'tomorrow' : away < 7 ? date : 'later';
     groups.set(day, [...(groups.get(day) ?? []), { ...e, date }]);
   }
-  const start = (e: LocalEvent) => e.recurrence.startTime ?? '99';
+  // What is there for weeks comes after what is only on that day, as in the app.
+  const start = (e: LocalEvent) => (isRun(e.recurrence) ? 'C' : (e.recurrence.startTime ?? 'B'));
   const order = (day: string) => ({ today: '0', tomorrow: '1', later: '9' })[day] ?? day;
   return [...groups]
     .map(([day, list]) => ({ day, events: list.sort((a, b) => a.date.localeCompare(b.date) || start(a).localeCompare(start(b)) || a.place_name.localeCompare(b.place_name)) }))

@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { SearchGroup } from '@/lib/search';
-import { startClock } from './navigation-clock';
-import { IconCalendar, IconFlame, IconPulse, IconSearch, IconShield, IconUsers } from './Icons';
+import { startClock, stopClock } from './navigation-clock';
+import { useBackdrop } from './Sheet';
+import { IconCalendar, IconFlame, IconPulse, IconSearch, IconShield, IconUsers, IconWarning } from './Icons';
 
 export interface FinderPage {
   href: string;
@@ -12,6 +13,10 @@ export interface FinderPage {
   icon: ReactNode;
   /** Other words people might type for it. */
   words?: string;
+}
+export interface FinderProps {
+  pages: FinderPage[];
+  onClose: () => void;
 }
 
 const ICON = { users: <IconUsers />, flame: <IconFlame />, calendar: <IconCalendar />, pulse: <IconPulse />, shield: <IconShield /> };
@@ -25,13 +30,30 @@ interface Row {
 }
 
 /** The search panel: pages at once, then people, places, events and requests from /api/search as you type. */
-export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () => void }) {
+export function Finder({ pages, onClose }: FinderProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdrop(true, onClose);
   const router = useRouter();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const [found, setFound] = useState<{ for: string; groups: SearchGroup[]; error?: boolean }>({ for: '', groups: [] });
   const text = q.trim();
+  // Return was pressed for these words before their answer was here. The first result opens when it comes.
+  const waiting = useRef<string | null>(null);
+
+  const go = (href: string) => {
+    const to = new URL(href, window.location.href);
+    if (to.hash && to.pathname === window.location.pathname && to.search === window.location.search) {
+      // Its page is open already. router.push changes the address without a hashchange, so the list there wouldn't notice.
+      stopClock();
+      window.history.pushState(null, '', href);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } else {
+      startClock();
+      router.push(href);
+    }
+    onClose();
+  };
 
   useEffect(() => dialog.current?.showModal(), []);
   useEffect(() => {
@@ -42,7 +64,10 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
         // In the body, not in the address: what people search for (names, emails) shouldn't end up in access logs.
         const res = await fetch('/api/search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: text }), signal: ctl.signal });
         if (!res.ok) throw new Error(String(res.status));
-        setFound({ for: text, groups: ((await res.json()) as { groups: SearchGroup[] }).groups });
+        const { groups } = (await res.json()) as { groups: SearchGroup[] };
+        setFound({ for: text, groups });
+        const first = groups[0]?.hits[0];
+        if (waiting.current === text && first) go(first.href);
       } catch {
         if (!ctl.signal.aborted) setFound({ for: text, groups: [], error: true });
       }
@@ -65,6 +90,7 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
   const rows = groups.flatMap((g) => g.rows);
   const at = Math.min(active, rows.length - 1);
   const settled = text.length < 2 || found.for === text;
+  const failed = settled && text.length >= 2 && found.error;
 
   useEffect(() => {
     dialog.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -74,17 +100,18 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (rows.length) setActive((at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length);
-    } else if (e.key === 'Enter' && rows[at]) {
+    } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
-      startClock();
-      router.push(rows[at].href);
-      onClose();
+      const row = rows[at];
+      // Pages are looked up on the spot. Everything else may still be the answer to the words before these.
+      if (row && (settled || goTo.includes(row))) go(row.href);
+      else if (!settled) waiting.current = text;
     }
   };
 
   let i = -1;
   return (
-    <dialog ref={dialog} className="finder glass" aria-label="Search" onClose={onClose} onClick={(e) => e.target === dialog.current && onClose()} onKeyDown={onKeyDown}>
+    <dialog ref={dialog} className="finder glass" aria-label="Search" onClose={onClose} {...backdrop} onKeyDown={onKeyDown}>
       <div className="finder-field">
         <IconSearch />
         <input
@@ -94,6 +121,7 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
           onChange={(e) => {
             setQ(e.target.value);
             setActive(0);
+            waiting.current = null;
           }}
           placeholder="Users, places, events, pages"
           type="search"
@@ -117,7 +145,11 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
               return (
                 <Link
                   key={r.key} id={`finder-${n}`} href={r.href} prefetch={false} role="option" aria-selected={n === at} tabIndex={-1}
-                  className="finder-hit" data-active={n === at} onPointerMove={() => n !== at && setActive(n)} onNavigate={onClose}
+                  className="finder-hit" data-active={n === at} onPointerMove={() => n !== at && setActive(n)}
+                  onNavigate={(e) => {
+                    e.preventDefault();
+                    go(r.href);
+                  }}
                 >
                   <span className="tile">{r.icon}</span>
                   <span className="list-main">
@@ -129,9 +161,8 @@ export function Finder({ pages, onClose }: { pages: FinderPage[]; onClose: () =>
             })}
           </div>
         ))}
-        {rows.length === 0 && settled ? (
-          <p className="empty" role="status">{found.error ? 'Search didn’t answer. Try again in a moment.' : `Nothing matches “${text}”.`}</p>
-        ) : null}
+        {failed ? <p className="notice bad" role="status"><IconWarning /> Search didn’t answer. Try again in a moment.</p>
+          : rows.length === 0 && settled ? <p className="empty" role="status">Nothing matches “{text}”.</p> : null}
       </div>
     </dialog>
   );

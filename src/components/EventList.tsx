@@ -52,11 +52,13 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
   const hidden = every.filter((r) => r.hidden).length;
   const cities = cityOptions(every);
   const chips = [...(cities.length ? cities : [{ value: '', label: 'All', n: every.length }]), ...(hidden ? [{ value: HIDDEN, label: 'Hidden', n: hidden }] : [])];
-  const wanted = (r: EventRow) => (pick === HIDDEN ? r.hidden : !pick || r.city === pick);
+  // The chosen one can go away: the last hidden event is back in the app, or a city has none left after a sync.
+  const picked = chips.some((c) => c.value === pick) ? pick : '';
+  const wanted = (r: EventRow) => (picked === HIDDEN ? r.hidden : !picked || r.city === picked);
 
   return (
     <>
-      {chips.length > 1 ? <div className="filters"><Chips label="Filter events" options={chips} value={pick} onPick={setPick} /></div> : null}
+      {chips.length > 1 ? <div className="filters"><Chips label="Filter events" options={chips} value={picked} onPick={setPick} /></div> : null}
       {days.map((d) => ({ ...d, rows: d.rows.filter(wanted) })).filter((d) => d.rows.length).map((d) => (
         <section key={d.key} className="group">
           <h2 className="day-head">{d.title} <span>{d.note}</span></h2>

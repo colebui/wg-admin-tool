@@ -89,7 +89,7 @@ export default async function SettingsPage() {
             ))}
           </Section>
 
-          <Section title="Privacy mode" n={3} footer="Emails, names, uids, Entra ids and IP addresses are replaced with *** on the server before the page is sent, so nothing sensitive reaches the browser or a screen recording. Turning it off needs the editor role and is audited.">
+          <Section title="Privacy mode" n={3} footer="Emails, names, Entra ids and IP addresses are replaced with *** on the server before the page is sent, so they never reach the browser or a screen recording. A user’s random id stays in the link to their page. Turning it off needs the editor role and is audited.">
             <Row label="Status">{session.privacy ? <span className="badge good"><IconCheck /> On</span> : <span className="badge warn"><IconWarning /> Off</span>}</Row>
             <Row label="Locked">{config.forcePrivacyMode ? 'By server (FORCE_PRIVACY_MODE)' : session.privacyLocked ? 'Viewers can’t turn it off' : 'No'}</Row>
           </Section>

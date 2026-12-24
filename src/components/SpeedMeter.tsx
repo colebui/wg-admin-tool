@@ -39,8 +39,10 @@ export function SpeedMeter() {
 
     const onClick = (e: MouseEvent) => {
       const link = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-      const here = link && link.origin === window.location.origin && !link.target && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0;
-      if (here && link.href !== window.location.href) startClock(e.timeStamp);
+      if (!link || link.target || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      // Only for another page of the console. A download, or a link to a row on this page, never gets to the end.
+      const here = window.location;
+      if (link.origin === here.origin && pagePattern(link.pathname) && link.pathname + link.search !== here.pathname + here.search) startClock(e.timeStamp);
     };
     const onSubmit = (e: Event) => (e.target as HTMLFormElement).method === 'get' && startClock(e.timeStamp); // a search
     document.addEventListener('click', onClick, true);

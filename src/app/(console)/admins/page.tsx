@@ -31,7 +31,7 @@ export default async function AdminsPage() {
           const name = adminLabel(a);
           return (
             <details key={a.id} className="admin-row">
-              <summary className="list-row indent" style={a.active ? undefined : { opacity: 0.6 }}>
+              <summary className={`list-row indent${a.active ? '' : ' off'}`}>
                 <Avatar id={a.id} name={p ? session.mask(name, 'name') : name} />
                 <div className="list-main">
                   <strong><Sensitive value={a.display_name ?? a.user_name} kind="name" privacy={p} />{a.id === session.admin.id ? <span className="footnote"> (you)</span> : null}</strong>
@@ -70,7 +70,7 @@ export default async function AdminsPage() {
       <h2 className="section-label enter" style={{ marginTop: 28, '--i': 2 } as CSSProperties}>Entra groups → console roles</h2>
       <div className="list enter" style={{ '--i': 2 } as CSSProperties}>
         {groups.map((g) => (
-          <div key={g.id} className="list-row indent" style={{ flexWrap: 'wrap' }}>
+          <div key={g.id} className="list-row indent group-row">
             <span className="tile"><IconUsers /></span>
             <div className="list-main">
               <strong>{g.display_name}</strong>

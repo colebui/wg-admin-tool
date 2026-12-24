@@ -108,7 +108,7 @@ test('owner sees the permission matrix and can verify the audit chain', async ({
   await expect(page.getByText(/All \d+ entries verified/)).toBeVisible();
   // World Guide's own log is next to it.
   await page.getByRole('link', { name: 'World Guide', exact: true }).click();
-  await expect(page.locator('details.admin-row').filter({ hasText: 'budget.warning' }).first()).toBeVisible();
+  await expect(page.locator('details.admin-row').filter({ hasText: 'event.hide' }).first()).toBeVisible();
 });
 
 test('opening a request is written down, but not whose it was', async ({ page }) => {
@@ -132,6 +132,11 @@ test('changing a role names nobody while privacy mode is on', async ({ page }) =
     await row.locator('select[name="role"]').selectOption(role);
     await row.getByRole('button', { name: 'Apply' }).click();
     await expect(row.getByText(message)).toBeVisible();
+    // The menu shows the new role, so pressing Apply again changes nothing.
+    await expect(row.locator('select[name="role"]')).toHaveValue(role);
+    await row.getByRole('button', { name: 'Apply' }).dblclick();
+    await expect(row.getByText(message)).toBeVisible();
+    await expect(row.locator('select[name="role"]')).toHaveValue(role);
   }
   expect(await page.content()).not.toMatch(/Quinn|Harper/);
 });

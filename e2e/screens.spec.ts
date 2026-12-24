@@ -59,6 +59,64 @@ test('search finds a place from the keyboard and opens it', async ({ page }) => 
   await expect(page.getByText('Nothing matches “mail.example”.')).toBeVisible();
 });
 
+test('nothing typed into search is lost, and Return opens what the words on screen find', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.goto('/connections');
+  await page.waitForLoadState('networkidle');
+  // No pause between the shortcut and the first letter, on a page where search was never open.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('glasshouse');
+  const box = page.getByRole('combobox', { name: 'Search' });
+  await expect(box).toHaveValue('glasshouse');
+  await page.keyboard.press('Escape');
+
+  // On a slow connection, the results of the first two letters are still listed when Return is pressed.
+  await page.route('**/api/search', async (route) => {
+    await new Promise((done) => setTimeout(done, 300));
+    await route.fallback();
+  });
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('ra');
+  await expect(page.getByRole('option').filter({ hasNotText: 'Trending places' }).first()).toBeVisible();
+  const before = await page.getByRole('option').first().textContent();
+  await page.keyboard.type('men');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/discover#place-/);
+  await expect(page.locator('details.hot[open]')).toContainText('Ramen');
+  expect(before).not.toContain('Ramen');
+
+  await page.route('**/api/search', (route) => route.abort());
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('events');
+  await expect(page.getByText('Search didn’t answer.')).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Events at places' })).toBeVisible();
+});
+
+test('search opens a place or an event on the page that is already open', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.goto('/discover');
+  await page.waitForLoadState('networkidle');
+  const open = page.locator('details.hot[open]');
+  for (const place of ['Ninth Lantern', 'Glasshouse']) {
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type(place);
+    await expect(page.getByRole('option', { name: new RegExp(place) }).first()).toBeVisible();
+    if (place === 'Glasshouse') await page.getByRole('option', { name: new RegExp(place) }).first().click();
+    else await page.keyboard.press('Enter');
+    await expect(open).toHaveCount(1);
+    await expect(open).toContainText(place);
+  }
+  await page.goBack();
+  await expect(open).toContainText('Ninth Lantern');
+
+  await page.goto('/discover?show=events');
+  await page.waitForLoadState('networkidle');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('karaoke');
+  await page.getByRole('option', { name: /Thursday karaoke.*Thursday/ }).first().click();
+  await expect(page.locator('.event-row[data-target="true"]')).toContainText('karaoke');
+});
+
 test('every chart is also a table, and can be read with the keyboard', async ({ page }) => {
   await signIn(page, 'viewer');
   const chart = page.getByRole('img', { name: /^Daily spend/ });
@@ -113,6 +171,24 @@ test.describe('on a phone', () => {
       await expect(page.locator('main h1').first()).toBeVisible();
       expect((await cdp.send('Page.getLayoutMetrics')).cssContentSize.width, path).toBe(390);
     }
+  });
+
+  test('a tap on a chart shows the numbers of that day, inside the chart, until the next tap elsewhere', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await signIn(page, 'viewer');
+    const chart = page.getByRole('img', { name: /^Daily spend/ });
+    await chart.scrollIntoViewIfNeeded();
+    const box = (await chart.boundingBox())!;
+    const tooltip = page.locator('.tooltip');
+    for (const at of [0.2, 0.5, 0.55, 0.95]) {
+      await page.touchscreen.tap(box.x + box.width * at, box.y + 60);
+      await expect(tooltip).toBeVisible();
+      const t = (await tooltip.boundingBox())!;
+      expect(t.x, `left edge at ${at}`).toBeGreaterThanOrEqual(box.x - 1);
+      expect(t.x + t.width, `right edge at ${at}`).toBeLessThanOrEqual(box.x + box.width + 1);
+    }
+    await page.getByRole('heading', { name: 'Daily spend' }).tap();
+    await expect(tooltip).toHaveCount(0);
   });
 
   test('the tab bar and search reach everything', async ({ page }) => {

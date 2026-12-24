@@ -49,13 +49,14 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
   const rest = rows.length - hot.length;
   const cities = cityOptions(hot);
   const chips = [...(cities.length ? cities : [{ value: '', label: 'All', n: hot.length }]), ...(rest ? [{ value: NOT_SHOWN, label: 'Not shown', n: rest }] : [])];
-  const picked = pick === NOT_SHOWN ? rows.filter((r) => !r.heat) : pick ? hot.filter((r) => r.city === pick) : hot;
+  const at = chips.some((c) => c.value === pick) ? pick : ''; // the last place of a city can go with a sync
+  const picked = at === NOT_SHOWN ? rows.filter((r) => !r.heat) : at ? hot.filter((r) => r.city === at) : hot;
   const shown = all ? picked : picked.slice(0, FIRST);
 
   return (
     <>
-      {chips.length > 1 ? <div className="filters"><Chips label="Filter places" options={chips} value={pick} onPick={setPick} /></div> : null}
-      {pick === NOT_SHOWN ? <p className="list-note">Known to the backend, not shown in the app: they cooled down, nobody has looked up yet why more people read about them, or the attention was bad news.</p> : null}
+      {chips.length > 1 ? <div className="filters"><Chips label="Filter places" options={chips} value={at} onPick={setPick} /></div> : null}
+      {at === NOT_SHOWN ? <p className="list-note">Known to the backend, not shown in the app: they cooled down, nobody has looked up yet why more people read about them, or the attention was bad news.</p> : null}
       <div className="list">
         {shown.map((r) => (
           <details key={r.id} id={`place-${r.id}`} className="admin-row hot" open={open === r.id} onToggle={(e) => e.currentTarget.open ? setOpen(r.id) : open === r.id && setOpen(null)}>
@@ -79,7 +80,7 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
             </div>
           </details>
         ))}
-        {hot.length === 0 && pick !== NOT_SHOWN ? <p className="empty">No place is trending right now.</p> : null}
+        {hot.length === 0 && at !== NOT_SHOWN ? <p className="empty">No place is trending right now.</p> : null}
       </div>
       {shown.length < picked.length ? <p style={{ marginTop: 14 }}><button type="button" className="btn" onClick={() => setAll(true)}>Show all {picked.length}</button></p> : null}
     </>

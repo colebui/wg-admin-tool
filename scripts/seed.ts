@@ -1,11 +1,14 @@
 // Seeds a realistic demo dataset: admins + Entra-style groups, ~50 World Guide users,
-// 90 days of usage priced with the backend's real price table, app audit events,
-// and a console audit history. Every name and email is fictional.
+// 90 days of usage priced with the backend's real price table, app audit events, traces,
+// trending places, events, walking alerts and a console audit history. Every person, venue
+// and number is fictional.
 import './env';
 import { pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
+import { setSetting } from '../src/lib/settings';
 import { createToken } from '../src/lib/tokens';
 import { randomUUID } from 'node:crypto';
+import { seedDiscover } from './discover-gen';
 import { generateUsage, helpers, insertUsageCols, rng } from './usage-gen';
 import { seedDemoTraces } from './trace-gen';
 
@@ -16,18 +19,16 @@ const FIRST = ['Maya', 'Leo', 'Priya', 'Noah', 'Sofia', 'Ethan', 'Aisha', 'Lucas
 const LAST = ['Okafor', 'Lindqvist', 'Nakamura', 'Moreau', 'Haddad', 'Kowalski', 'Ferreira', 'Brennan', 'Castillo', 'Novak', 'Achebe', 'Larsen', 'Duarte', 'Sato', 'Whitfield', 'Mensah', 'Rossi', 'Iyer', 'Keller', 'Vance'];
 const DOMAINS = ['gmail.com', 'icloud.com', 'outlook.com', 'proton.me', 'yahoo.com'];
 
-/**
- * personasOnly: just the three demo sign-in personas (owner, editor, viewer) and nothing else.
- * Use it on a database that holds real World Guide data synced from adminApi, so you can sign in
- * with DEMO_LOGIN before Entra ID is set up, without mixing fictional users into real numbers.
- */
-export async function seedDemo({ log = console.log, personasOnly = false } = {}) {
+export async function seedDemo({ log = console.log } = {}) {
   const db = pool();
-  const existing = await db.query(personasOnly ? `select 1 from admins where source = 'demo' limit 1` : 'select 1 from admins limit 1');
+  // Any real data at all, and this isn't a database for made-up people.
+  const existing = await db.query('select 1 from admins union all select 1 from app_users limit 1');
   if (existing.rowCount) {
-    log(personasOnly ? 'demo personas already exist' : 'database already has data; run `npm run db:reset` for a fresh demo dataset');
+    log('database already has data; run `npm run db:reset` for a fresh demo dataset');
     return;
   }
+  // Demo personas can only sign in to a database with this mark (src/lib/demo-login.ts).
+  await setSetting('demo_data', true, db);
 
   // ---------- Console admins (as SCIM would provision them) ----------
   const admins = [
@@ -41,7 +42,7 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
     { key: 'a5', name: ['Quinn', 'Harper'], title: 'Marketing', source: 'scim', role: null },
   ] as const;
   const adminIds: Record<string, string> = {};
-  for (const a of admins.filter((x) => !personasOnly || x.source === 'demo')) {
+  for (const a of admins) {
     const [given, family] = a.name;
     const upn = `${given.toLowerCase()}.${family.toLowerCase()}@contoso-travel.example`;
     const r = await db.query<{ id: string }>(
@@ -52,12 +53,6 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
     );
     adminIds[a.key] = r.rows[0]!.id;
   }
-  if (personasOnly) {
-    await recordAudit({ actorType: 'system', actorName: 'seed', action: 'system.bootstrap', details: { note: 'Demo sign-in personas added', personasOnly: true } });
-    log('added demo personas: Avery Chen (owner), Jordan Patel (editor), Sam Rivera (viewer)');
-    return;
-  }
-
   const groups = [
     { name: 'WG-Console-Owners', role: 'owner', members: ['a1'] },
     { name: 'WG-Console-Editors', role: 'editor', members: ['a2', 'a4'] },
@@ -133,6 +128,11 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
   const traceCount = await seedDemoTraces(db, { now });
   log(`seeded ${traceCount} traces`);
 
+  // ---------- Trending places, events, walking alerts, jobs and timings ----------
+  const discover = await seedDiscover(db, { now });
+  await setSetting('elevenlabs_credits', { monthly: 2_000_000, resetDay: 9 }, db);
+  log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
+
   // ---------- Console audit history (chronological, so the hash chain is valid) ----------
   const admin = (key: string, name: string) => ({ actorType: 'admin' as const, actorId: adminIds[key]!, actorName: name });
   const history: { ago: number; entry: Parameters<typeof recordAudit>[0] }[] = [
@@ -163,7 +163,7 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  seedDemo({ personasOnly: process.argv.includes('--personas-only') })
+  seedDemo()
     .catch((err) => {
       console.error(err);
       process.exitCode = 1;

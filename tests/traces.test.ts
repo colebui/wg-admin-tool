@@ -6,7 +6,7 @@ import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, get
 import { duration } from '@/lib/format';
 import { maskJson, maskPlacePath } from '@/lib/mask';
 import { generateUsage, insertUsageCols, rng } from '../scripts/usage-gen';
-import { DEMO_REVISION, seedDemoTraces } from '../scripts/trace-gen';
+import { DEMO_REVISIONS, seedDemoTraces } from '../scripts/trace-gen';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
@@ -48,7 +48,7 @@ describe('trace queries (Performance screen)', () => {
 
     const n = await seedDemoTraces(pool(), { now });
     expect(n).toBeGreaterThan(50);
-    expect(await one(`select count(*)::int as n from traces where service_revision <> $1`, [DEMO_REVISION])).toEqual({ n: 0 });
+    expect(await one(`select count(*)::int as n from traces where service_revision not like $1`, [DEMO_REVISIONS])).toEqual({ n: 0 });
     // Every generated guide's trace joins to its cost rows.
     const joined = await one<{ n: number; with_cost: number }>(
       `select count(*)::int as n, count(*) filter (where exists (select 1 from usage_events e where e.request_id = t.request_id))::int as with_cost

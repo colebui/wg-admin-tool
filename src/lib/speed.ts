@@ -5,8 +5,10 @@
 // recorded have none, and are the "before". The phone's own timings (adminApi /timings) say how long a
 // person waited, network and drawing included.
 import { query } from './db';
+import { PAGES, type Page } from './pages';
+import { readable } from './providers';
 
-/** Cole's goal for the December 2026 rebuild. */
+/** The goal for the December 2026 rebuild. */
 export const TARGET = 10;
 /** A median of fewer than this many requests says little, so the comparison is marked as early. */
 export const MIN_SAMPLE = 20;
@@ -136,36 +138,30 @@ export async function appSpeed(days = 90): Promise<AppSpeed> {
   if (!releases.length) return { release: null, previous: null, rows: [] };
   const newest = releases.at(-1)!.release;
   const oldest = releases.length > 1 ? releases[0]!.release : null;
-  const stats = await query<Stat & { release: string; action: string }>(
-    `select coalesce(release, '') as release, action, count(*)::int as n,
+  // Saved and new guides are compared apart. Mixed, a week with more saved guides would look like faster code.
+  const stats = await query<Stat & { release: string; key: string; action: string; cache: string | null }>(
+    `select coalesce(release, '') as release, action || coalesce(':' || cache, '') as key, action, cache, count(*)::int as n,
             percentile_cont(0.5) within group (order by duration_ms) as p50, percentile_cont(0.95) within group (order by duration_ms) as p95
-       from app_timings where occurred_at >= now() - make_interval(days => $1) group by 1, 2`,
+       from app_timings where occurred_at >= now() - make_interval(days => $1) group by 1, 2, 3, 4`,
     [days],
   );
   const order = Object.keys(ACTIONS);
   const rank = (a: string) => (order.indexOf(a) + order.length + 1) % (order.length + 1); // actions we have no name for go last
-  const actions = [...new Set(stats.map((s) => s.action))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-  const find = (rel: string | null, action: string): Stat | null => {
-    const r = rel === null ? undefined : stats.find((s) => s.release === rel && s.action === action);
+  const kinds = [...new Map(stats.map((s) => [s.key, s])).values()].sort((a, b) => rank(a.action) - rank(b.action) || a.key.localeCompare(b.key));
+  const find = (rel: string | null, key: string): Stat | null => {
+    const r = rel === null ? undefined : stats.find((s) => s.release === rel && s.key === key);
     return r ? { n: r.n, p50: r.p50, p95: r.p95 } : null;
   };
+  const label = (k: { action: string; cache: string | null }) =>
+    `${ACTIONS[k.action] ?? readable(k.action)}${k.cache === 'hit' ? ' (saved guide)' : k.cache === 'miss' ? ' (new guide)' : ''}`;
   return {
     release: newest || null,
     previous: oldest,
-    rows: actions.map((a) => compare(a, ACTIONS[a] ?? a.replaceAll('_', ' '), find(oldest, a), find(newest, a), null)).filter((r) => r.before || r.now),
+    rows: kinds.map((k) => compare(k.key, label(k), find(oldest, k.key), find(newest, k.key), null)).filter((r) => r.before || r.now),
   };
 }
 
 // ---------- This console ----------
-
-export const PAGES = ['/', '/users', '/users/[uid]', '/discover', '/performance', '/performance/[traceId]', '/connections', '/admins', '/audit', '/settings'] as const;
-export type Page = (typeof PAGES)[number];
-
-/** The page's pattern, so a timing never says whose page was open. Null for anything that isn't a console page. */
-export function pagePattern(pathname: string): Page | null {
-  const pattern = pathname.replace(/^\/users\/[^/]+$/, '/users/[uid]').replace(/^\/performance\/[^/]+$/, '/performance/[traceId]');
-  return (PAGES as readonly string[]).includes(pattern) ? (pattern as Page) : null;
-}
 
 export interface PageSpeed {
   page: string;

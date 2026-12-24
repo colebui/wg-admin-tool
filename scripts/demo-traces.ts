@@ -9,7 +9,7 @@
 import './env';
 import { pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
-import { DEMO_REVISION, seedDemoTraces } from './trace-gen';
+import { DEMO_REVISIONS, seedDemoTraces } from './trace-gen';
 
 async function main() {
   const args = process.argv.slice(2);
@@ -20,11 +20,11 @@ async function main() {
     throw new Error(`Database "${name}" doesn't look like a demo database. Point DATABASE_URL at the demo DB, or pass --force.`);
   }
   if (args.includes('--clear')) {
-    const r = await db.query('delete from traces where service_revision = $1', [DEMO_REVISION]);
+    const r = await db.query('delete from traces where service_revision like $1', [DEMO_REVISIONS]);
     console.log(`removed ${r.rowCount} demo traces from ${name}`);
     return;
   }
-  const existing = await db.query('select 1 from traces where service_revision = $1 limit 1', [DEMO_REVISION]);
+  const existing = await db.query('select 1 from traces where service_revision like $1 limit 1', [DEMO_REVISIONS]);
   if (existing.rowCount) throw new Error('Demo traces already exist. Run with --clear first to replace them.');
   const n = await seedDemoTraces(db);
   await recordAudit({ actorType: 'system', actorName: 'demo-traces', action: 'system.bootstrap', details: { note: 'Demo OpenTelemetry traces added', traces: n } });

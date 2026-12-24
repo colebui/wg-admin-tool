@@ -3,11 +3,19 @@
 // generated guide's trace has the same request id, user, place, tier and token counts as its cost
 // rows. Adds cache hits, free-tier rejections, best-effort step failures (Wikipedia timeouts,
 // ElevenLabs 429s), failed generations, and a two-day "the model was slow" incident for the charts.
+//
+// The last days run on release 2.0.0, which does side by side what the release before it did one step
+// at a time, so the before and after comparison has something to compare. The numbers are made up:
+// they show how the screens work, not how fast World Guide is.
 import type { Pool, PoolClient } from 'pg';
+import { milestonesOf, type ApiTrace } from '../src/lib/worldguide';
 import { helpers, rng } from './usage-gen';
 
-/** Every generated trace carries this service revision, so `--clear` removes only demo traces. */
-export const DEMO_REVISION = 'world-guide-functions-00042-demo';
+/** Every generated trace's service revision ends like this, so `--clear` removes only demo traces. */
+export const DEMO_REVISIONS = '%-demo';
+/** Release 2.0.0 went out this many days ago. */
+export const FAST_DAYS = 8;
+export const FAST_RELEASE = '2.0.0';
 
 type Attrs = Record<string, string | number | boolean | string[]>;
 interface GenSpan {
@@ -38,6 +46,9 @@ interface GenTrace {
   tier: string | null;
   model: string | null;
   spans: GenSpan[];
+  /** Null before releases were recorded. */
+  release: string | null;
+  milestones?: ApiTrace['milestones'];
 }
 
 interface UsageRequest {
@@ -63,8 +74,10 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
   // A two-day window where the model answered slowly and failed more often.
   const incidentStart = now - 11 * 86_400_000;
   const incidentEnd = incidentStart + 2 * 86_400_000;
+  const shipped = now - FAST_DAYS * 86_400_000;
 
   function trace(opts: { at: Date; uid: string; placeId: string; stream: boolean; requestId?: string | null }) {
+    const fast = opts.at.getTime() >= shipped;
     const id = hex(rand, 16);
     const rootId = hex(rand, 8);
     const spans: GenSpan[] = [];
@@ -91,16 +104,42 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
     const route = opts.stream ? '/streamPlaceContent' : '/getPlaceContent';
     const t: GenTrace = {
       id, at: opts.at, route, status: 'ok', code: 200, duration: 0, uid: opts.uid, requestId: opts.requestId ?? null,
-      placeId: opts.placeId, cache: null, tier: null, model: null, spans,
+      placeId: opts.placeId, cache: null, tier: null, model: null, spans, release: fast ? FAST_RELEASE : null,
     };
     const root: GenSpan = {
       spanId: rootId, parentSpanId: null, name: `POST ${route}`, kind: 'server', step: 'request', depth: 0, start: 0, duration: 0,
       status: 'unset', message: null, attributes: { 'http.request.method': 'POST', 'http.route': route, 'wg.route': route.slice(1), 'user.id': opts.uid, 'wg.place_id': opts.placeId }, events: [],
     };
     spans.push(root);
-    const auth = add({ name: 'auth.verify', step: 'auth', duration: between(6, 22) });
+    const auth = add({ name: 'auth.verify', step: 'auth', duration: fast ? between(2, 8) : between(6, 22) });
     cursor = auth.start + auth.duration + 0.3;
-    return { t, root, add, firestoreInternals, at: () => cursor, move: (to: number) => { cursor = to; } };
+    return { t, root, add, firestoreInternals, fast, at: () => cursor, move: (to: number) => { cursor = to; } };
+  }
+
+  /** The limits and the cache lookup: one after the other in the old release, all at once in the new one. */
+  function open(b: ReturnType<typeof trace>, hit: boolean) {
+    if (!b.fast) {
+      meter(b, 'request');
+      cacheGet(b, hit);
+      if (!hit) meter(b, 'generation');
+      return;
+    }
+    const limits = b.add({ name: 'metering', step: 'metering', duration: between(16, 44), attributes: { 'wg.subscribed': false } });
+    b.firestoreInternals(limits, true);
+    const lookup = b.add({
+      name: 'firestore.get places', step: 'cache', kind: 'client', start: 0.4, duration: between(6, 24),
+      attributes: { 'db.system.name': 'firestore', 'db.collection.name': 'places', 'wg.cache': hit ? 'hit' : 'miss' },
+    });
+    b.firestoreInternals(lookup, false);
+    b.root.attributes['wg.cache'] = hit ? 'hit' : 'miss';
+    b.t.cache = hit ? 'hit' : 'miss';
+    // The limits are known after the first half of their transaction. Saving the charge can wait.
+    const allowed = Math.max(limits.start + limits.duration * 0.5, lookup.start + lookup.duration) + 0.3;
+    if (hit) {
+      b.root.events.push({ name: 'wg.first_byte', offsetMs: r2(allowed), attributes: {} });
+      b.t.milestones = { firstWordsMs: r2(allowed), photosMs: null, firstAudioMs: null, guideMs: r2(allowed) };
+    }
+    b.move(Math.max(allowed, limits.start + limits.duration) + 0.3);
   }
 
   function finish(b: ReturnType<typeof trace>, end: number, code = 200, error = false) {
@@ -149,18 +188,17 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
     const stream = rand() < 0.72;
     const b = trace({ at: new Date(at - 800), uid: u.uid, placeId: u.place_id, stream, requestId: u.request_id });
     b.root.attributes['wg.request_id'] = u.request_id;
-    meter(b, 'request');
-    cacheGet(b, false);
-    meter(b, 'generation');
+    open(b, false);
     const tier = u.tier ?? 'standard';
     b.root.attributes['wg.tier'] = tier;
     b.t.tier = tier;
 
     const places = http(b, 'places', 'places.googleapis.com', `/v1/places/${u.place_id}`, between(110, 340));
-    b.move(places.start + places.duration + 0.5);
+    if (!b.fast) b.move(places.start + places.duration + 0.5);
 
     const wikiTimeout = rand() < 0.04;
-    const wiki = b.add({ name: 'wikipedia.grounding', step: 'wikipedia', duration: wikiTimeout ? between(5000, 8000) : between(220, 880), attributes: { 'wg.wikipedia.found': !wikiTimeout && rand() < 0.78 } });
+    const wikiSlow = b.fast ? between(1480, 1520) : between(5000, 8000); // the new release gives up sooner
+    const wiki = b.add({ name: 'wikipedia.grounding', step: 'wikipedia', duration: wikiTimeout ? wikiSlow : between(220, 880), attributes: { 'wg.wikipedia.found': !wikiTimeout && rand() < 0.78 } });
     if (wikiTimeout) {
       wiki.status = 'error'; wiki.message = 'The operation was aborted due to timeout'; wiki.attributes['error.type'] = 'TimeoutError';
       const g = http(b, 'wikipedia', 'en.wikipedia.org', '/w/api.php', wiki.duration - 2, wiki);
@@ -173,7 +211,7 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
       const second = http(b, 'wikipedia', 'en.wikipedia.org', '/api/rest_v1/page/summary', wiki.duration * between(0.3, 0.45), wiki);
       second.start = r2(first.start + first.duration + 1);
     }
-    b.move(wiki.start + wiki.duration + 0.5);
+    b.move(Math.max(places.start + places.duration, wiki.start + wiki.duration) + 0.5);
 
     // Claude: time to first chunk, then output tokens at ~70-115 tok/s (slower during the incident).
     const slow = incident ? between(1.5, 2.3) : 1;
@@ -191,9 +229,9 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
     });
     if (stream) llm.events.push({ name: 'gen_ai.first_chunk', offsetMs: r2(llm.start + ttfc), attributes: {} });
     b.t.model = 'claude-sonnet-5-6';
-    const after = llm.start + llm.duration + 0.6;
-
-    // Photos and narration run in parallel.
+    const written = llm.start + llm.duration;
+    // Photos and narration run in parallel: after the text in the old release, while it is written in the new one.
+    const after = (b.fast ? llm.start : written) + 0.6;
     const photoQueries = int(1, 3);
     const photos = b.add({ name: 'photos.commons', step: 'photos', start: after, duration: 0, attributes: { 'wg.photos.count': Math.min(4, photoQueries * 2) } });
     let pc = after + 0.5;
@@ -206,32 +244,43 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
 
     const premium = tier === 'premium';
     const ttsModel = u.tts_model ?? (premium ? 'eleven_multilingual_v2' : 'tts-1-hd');
+    const ttsStart = b.fast ? llm.start + ttfc + (llmDur - ttfc) * between(0.25, 0.4) : after;
     const tts = b.add({
-      name: `text_to_speech ${ttsModel}`, step: 'tts', start: after, duration: 0,
+      name: `text_to_speech ${ttsModel}`, step: 'tts', start: ttsStart, duration: 0,
       attributes: { 'gen_ai.operation.name': 'text_to_speech', 'gen_ai.provider.name': premium ? 'elevenlabs' : 'openai', 'gen_ai.request.model': ttsModel, 'wg.tts.characters': u.characters, 'wg.tts.chunks': Math.max(1, u.tts_requests) },
     });
-    let tc = after + 0.6;
+    let tc = ttsStart + 0.6;
+    let firstAudio: number | null = null;
     const eleven429 = premium && rand() < 0.05;
-    const chunks = Math.max(1, u.tts_requests);
+    const chunks = b.fast ? Math.max(2, Math.ceil(u.characters / 900)) : Math.max(1, u.tts_requests);
     for (let i = 0; i < chunks; i++) {
       const chars = Math.round(u.characters / chunks);
       const d = (premium ? between(2600, 6200) : between(1900, 4600)) * (chars / 3000);
       const g = premium
         ? http(b, 'tts', 'api.elevenlabs.io', '/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM', eleven429 ? between(90, 240) : d, tts, eleven429 ? 429 : 200, 'POST')
         : http(b, 'tts', 'api.openai.com', '/v1/audio/speech', d, tts, 200, 'POST');
+      if (b.fast) tc = Math.max(tc, ttsStart + ((written - ttsStart) * i) / (chunks - 1)); // each part as soon as its text is there
       g.start = r2(tc);
       g.attributes['wg.tts.characters'] = chars;
       tc += g.duration + 1;
+      firstAudio ??= eleven429 ? null : tc;
     }
+    tts.attributes['wg.tts.chunks'] = chunks;
     if (eleven429) {
       tts.status = 'error'; tts.message = 'every TTS chunk failed'; tts.attributes['error.type'] = 'no_audio';
     } else {
       const up = b.add({ name: 'storage.upload audio', step: 'storage', kind: 'client', parent: tts.spanId, depth: 2, start: tc, duration: between(140, 480), attributes: { 'server.address': 'storage.googleapis.com', 'wg.bytes': Math.round(u.characters * between(70, 95)) } });
       tc = up.start + up.duration + 0.5;
     }
-    tts.duration = r2(tc - after);
+    tts.duration = r2(tc - ttsStart);
 
-    const end = Math.max(photos.start + photos.duration, tts.start + tts.duration) + 0.5;
+    const end = Math.max(written, photos.start + photos.duration, tts.start + tts.duration) + 0.5;
+    if (b.fast) {
+      b.t.milestones = {
+        firstWordsMs: stream ? r2(llm.start + ttfc) : r2(end), photosMs: r2(photos.start + photos.duration),
+        firstAudioMs: firstAudio === null ? null : r2(firstAudio), guideMs: r2(end),
+      };
+    }
     const set = b.add({ name: 'firestore.set places', step: 'cache', kind: 'client', start: end, duration: between(12, 40), attributes: { 'db.system.name': 'firestore', 'db.collection.name': 'places' } });
     finish(b, set.start + set.duration + 0.3);
 
@@ -241,8 +290,7 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
       const when = at + int(1, 20 * 24) * 3600_000;
       if (when >= now) continue;
       const h = trace({ at: new Date(when), uid: pick(uids), placeId: u.place_id, stream: rand() < 0.72 });
-      meter(h, 'request');
-      cacheGet(h, true);
+      open(h, true);
       finish(h, h.at() + between(1, 6));
     }
   }
@@ -254,9 +302,7 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
     const when = inIncident ? incidentStart + rand() * (incidentEnd - incidentStart) : now - rand() * days * 86_400_000;
     const stream = rand() < 0.72;
     const b = trace({ at: new Date(when), uid: pick(uids), placeId: `ChIJ${hex(rand, 11)}`, stream });
-    meter(b, 'request');
-    cacheGet(b, false);
-    meter(b, 'generation');
+    open(b, false);
     const places = http(b, 'places', 'places.googleapis.com', '/v1/places/{placeId}', between(110, 340));
     b.move(places.start + places.duration + 0.5);
     const wiki = b.add({ name: 'wikipedia.grounding', step: 'wikipedia', duration: between(220, 880) });
@@ -276,7 +322,7 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
   for (let i = 0; i < Math.round(requests.length * 0.03); i++) {
     const b = trace({ at: new Date(now - rand() * days * 86_400_000), uid: pick(uids), placeId: `ChIJ${hex(rand, 11)}`, stream: rand() < 0.72 });
     const code = rand() < 0.6 ? 429 : 402;
-    const m = b.add({ name: 'metering.request', step: 'metering', duration: between(18, 55), attributes: { 'wg.rejected': code === 429 ? 'rate_limited' : 'free_limit_reached', 'wg.subscribed': false } });
+    const m = b.add({ name: b.fast ? 'metering' : 'metering.request', step: 'metering', duration: between(18, 55), attributes: { 'wg.rejected': code === 429 ? 'rate_limited' : 'free_limit_reached', 'wg.subscribed': false } });
     b.firestoreInternals(m, true);
     finish(b, m.start + m.duration + 0.5, code);
   }
@@ -288,17 +334,26 @@ export function buildDemoTraces(requests: UsageRequest[], uids: string[], rand: 
 export async function insertDemoTraces(db: Pool | PoolClient, traces: GenTrace[]) {
   for (let i = 0; i < traces.length; i += 1000) {
     const batch = traces.slice(i, i + 1000);
+    const marks = batch.map((t) =>
+      milestonesOf({
+        id: t.id, occurredAt: t.at.toISOString(), name: t.route, route: t.route, status: t.status, durationMs: t.duration, cache: t.cache, milestones: t.milestones,
+        spans: t.spans.map((s) => ({ spanId: s.spanId, name: s.name, step: s.step, depth: s.depth, startOffsetMs: s.start, durationMs: s.duration, status: s.status, events: s.events })),
+      }),
+    );
     await db.query(
       `insert into traces (trace_id, occurred_at, name, route, status, status_code, duration_ms, uid, request_id, place_id, cache, tier, model,
-         span_count, error_count, service_revision)
+         span_count, error_count, service_revision, service_release, first_words_ms, photos_ms, first_audio_ms, complete_ms)
        select * from unnest($1::text[], $2::timestamptz[], $3::text[], $4::text[], $5::text[], $6::int[], $7::float8[], $8::text[], $9::text[],
-         $10::text[], $11::text[], $12::text[], $13::text[], $14::int[], $15::int[], $16::text[])
+         $10::text[], $11::text[], $12::text[], $13::text[], $14::int[], $15::int[], $16::text[], $17::text[], $18::float8[], $19::float8[],
+         $20::float8[], $21::float8[])
        on conflict do nothing`,
       [
         batch.map((t) => t.id), batch.map((t) => t.at), batch.map((t) => `POST ${t.route}`), batch.map((t) => t.route), batch.map((t) => t.status),
         batch.map((t) => t.code), batch.map((t) => t.duration), batch.map((t) => t.uid), batch.map((t) => t.requestId), batch.map((t) => t.placeId),
         batch.map((t) => t.cache), batch.map((t) => t.tier), batch.map((t) => t.model), batch.map((t) => t.spans.length),
-        batch.map((t) => t.spans.filter((s) => s.status === 'error').length), batch.map(() => DEMO_REVISION),
+        batch.map((t) => t.spans.filter((s) => s.status === 'error').length),
+        batch.map((t) => (t.release ? 'api-00001-demo' : 'world-guide-functions-00042-demo')), batch.map((t) => t.release),
+        marks.map((m) => m.firstWords), marks.map((m) => m.photos), marks.map((m) => m.firstAudio), marks.map((m) => m.complete),
       ],
     );
     const spans = batch.flatMap((t) => t.spans.map((s) => ({ t: t.id, s })));

@@ -3,7 +3,7 @@
 import { one } from './db';
 import type { Settings } from './settings';
 
-/** Credits per character of eleven_multilingual_v2, at most. Some plans pay half. */
+/** Credits per character of eleven_multilingual_v2, at most. Some plans pay half, which the first count from ElevenLabs shows. */
 export const CREDITS_PER_CHARACTER = 1;
 
 /** The current credit month (UTC), for a plan that starts over on `resetDay`. */
@@ -19,7 +19,7 @@ export function creditPeriod(resetDay: number, now = new Date()): { since: Date;
 export interface CreditUse {
   credits: number;
   narrations: number;
-  /** How many of those have ElevenLabs' own count. The rest are estimated from their characters. */
+  /** How many of those have ElevenLabs' own count. The rest are estimated at the same rate per character. */
   counted: number;
   since: Date;
   until: Date;
@@ -28,8 +28,9 @@ export interface CreditUse {
 
 export async function elevenLabsCredits(plan: Settings['elevenlabs_credits'] | null): Promise<CreditUse> {
   const { since, until } = creditPeriod(plan?.resetDay ?? 1);
-  const row = await one<{ credits: number; narrations: number; counted: number }>(
-    `select coalesce(sum(coalesce(real.credits, u.characters * $2)), 0)::float8 as credits,
+  const row = await one<{ real: number; characters: number; rest: number; narrations: number; counted: number }>(
+    `select coalesce(sum(real.credits), 0)::float8 as real, coalesce(sum(u.characters) filter (where real.credits is not null), 0)::float8 as characters,
+            coalesce(sum(u.characters) filter (where real.credits is null), 0)::float8 as rest,
             count(distinct u.request_id)::int as narrations, count(distinct u.request_id) filter (where real.credits is not null)::int as counted
        from usage_events u
        left join lateral (
@@ -38,9 +39,11 @@ export async function elevenLabsCredits(plan: Settings['elevenlabs_credits'] | n
           where t.request_id = u.request_id and s.step = 'tts' and s.depth = 1 and jsonb_typeof(s.attributes->'wg.tts.credits') = 'number'
        ) real on true
       where u.provider = 'elevenlabs' and u.occurred_at >= $1`,
-    [since, CREDITS_PER_CHARACTER],
+    [since],
   );
-  return { credits: Math.round(row!.credits), narrations: row!.narrations, counted: row!.counted, since, until, limit: plan?.monthly ?? null };
+  const { real, characters, rest, narrations, counted } = row!;
+  const rate = characters ? real / characters : CREDITS_PER_CHARACTER;
+  return { credits: Math.round(real + rest * rate), narrations, counted, since, until, limit: plan?.monthly ?? null };
 }
 
 /** Credits used by the end of the period if the rest goes like the start. Null in the first two days, when a guess is worth nothing. */

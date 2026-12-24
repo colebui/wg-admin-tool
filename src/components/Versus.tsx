@@ -14,7 +14,8 @@ function VerdictNote({ v }: { v: Verdict | null }): ReactNode {
   return <span className="caption">{TARGET}x would be {duration(v.target)}, but Claude alone needs {duration(v.floor)} to {Claude[v.what]}</span>;
 }
 
-const amount = (f: number) => (f >= 10 ? f.toFixed(0) : f.toFixed(1));
+/** Cut, not rounded: 9.97 is "9.9x", because "10.0x" would claim the goal was reached. */
+const amount = (f: number) => (f >= 10 ? String(Math.floor(f)) : (Math.floor(f * 10) / 10).toFixed(1));
 
 /** Before and now, side by side. Each pair of bars has its own scale: the longer of the two fills it. */
 export function Versus({ rows }: { rows: Comparison[] }) {

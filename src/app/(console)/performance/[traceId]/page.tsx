@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { CSSProperties, ReactNode } from 'react';
-import { requirePagePermission, auditAs } from '@/lib/session';
+import { auditView, requirePagePermission } from '@/lib/session';
 import { getTrace, traceSpans, traceCost, nobodyLabel, routeLabel, spanLabel, type SpanRow } from '@/lib/traces';
 import { duration, dateTime, num, numCompact, usd } from '@/lib/format';
 import { operationLabel } from '@/lib/providers';
@@ -73,7 +73,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
   if (!trace) notFound();
   // A trace ties a person to a place and a time, so opening one is recorded like opening a user. Not whose it
   // was: the trace forgets that after 30 days, and the audit log never could.
-  await auditAs(session, { action: 'trace.view', targetType: 'trace', targetId: id, details: { masked: session.privacy } });
+  await auditView(session, { action: 'trace.view', targetType: 'trace', targetId: id, details: { masked: session.privacy } });
 
   const [spans, cost] = await Promise.all([traceSpans(id), trace.request_id ? traceCost(trace.request_id) : Promise.resolve([])]);
   const p = session.privacy;

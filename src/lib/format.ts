@@ -51,7 +51,8 @@ export function duration(msValue: number | null | undefined): string {
   if (msValue < 1) return '<1 ms';
   if (msValue < 1000) return `${Math.round(msValue)} ms`;
   if (msValue < 60_000) return `${(msValue / 1000).toFixed(msValue < 10_000 ? 2 : 1)} s`;
-  return `${Math.floor(msValue / 60_000)} m ${Math.round((msValue % 60_000) / 1000)} s`;
+  const s = Math.round(msValue / 1000);
+  return `${Math.floor(s / 60)} m ${s % 60} s`;
 }
 
 export const pct = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;

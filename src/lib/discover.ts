@@ -102,25 +102,30 @@ export function nextDate(e: Pick<LocalEvent, 'recurrence' | 'time_zone'>, now = 
 }
 
 export interface EventDay {
-  /** YYYY-MM-DD, or "later" for one-off events more than a week away. */
+  /** "today", "tomorrow", a date (YYYY-MM-DD) in the rest of the week, or "later". */
   day: string;
   events: (LocalEvent & { date: string })[];
 }
 
-/** Events grouped by the day they are next on, for the coming week, then everything after it. */
+/**
+ * Events grouped by the day they are next on, for the coming week, then everything after it. Today and
+ * tomorrow are the ones where the event is: on a Thursday evening in New York it is Friday in Tokyo, and
+ * what is on there on Friday is on today.
+ */
 export function upcoming(events: LocalEvent[], now = new Date()): EventDay[] {
-  const weekEnd = addDays(dayIn(null, now), 7);
   const groups = new Map<string, EventDay['events']>();
   for (const e of events) {
     const date = nextDate(e, now);
     if (!date) continue;
-    const key = date < weekEnd ? date : 'later';
-    groups.set(key, [...(groups.get(key) ?? []), { ...e, date }]);
+    const away = (Date.parse(date) - Date.parse(dayIn(e.time_zone, now))) / 86_400_000;
+    const day = away === 0 ? 'today' : away === 1 ? 'tomorrow' : away < 7 ? date : 'later';
+    groups.set(day, [...(groups.get(day) ?? []), { ...e, date }]);
   }
   const start = (e: LocalEvent) => e.recurrence.startTime ?? '99';
+  const order = (day: string) => ({ today: '0', tomorrow: '1', later: '9' })[day] ?? day;
   return [...groups]
     .map(([day, list]) => ({ day, events: list.sort((a, b) => a.date.localeCompare(b.date) || start(a).localeCompare(start(b)) || a.place_name.localeCompare(b.place_name)) }))
-    .sort((a, b) => (a.day === 'later' ? 1 : b.day === 'later' ? -1 : a.day.localeCompare(b.day)));
+    .sort((a, b) => order(a.day).localeCompare(order(b.day)));
 }
 
 /** "21:00" -> "9:00 PM" */
@@ -186,10 +191,15 @@ const add = (into: Record<string, number>, from: Record<string, number>) => {
 };
 const total = (r: Record<string, number>) => Object.values(r).reduce((a, n) => a + n, 0);
 
-/** Adds the days up. `phonesPerDay` is an average over days with anyone on, since phones can't be told apart between days. */
+/**
+ * Adds the days up. Phones can't be told apart between days, so one that is on for three days counts three
+ * times in `phoneDays` (and in the settings, which each phone reports once a day), and `phonesPerDay` is
+ * an average over the days with anyone on.
+ */
 export function alertTotals(rows: AlertDayRow[]) {
-  const sum = { sessions: 0, minutes: 0, muted: 0, sent: {} as Record<string, number>, opened: {} as Record<string, number>, ended: {} as Record<string, number>, settings: {} as Record<string, Record<string, number>> };
+  const sum = { phoneDays: 0, sessions: 0, minutes: 0, muted: 0, sent: {} as Record<string, number>, opened: {} as Record<string, number>, ended: {} as Record<string, number>, settings: {} as Record<string, Record<string, number>> };
   for (const r of rows) {
+    sum.phoneDays += r.users_on;
     sum.sessions += r.sessions;
     sum.minutes += r.minutes_on;
     sum.muted += r.muted;
@@ -198,13 +208,13 @@ export function alertTotals(rows: AlertDayRow[]) {
     add(sum.ended, r.ended);
     for (const [k, v] of Object.entries(r.settings)) add((sum.settings[k] ??= {}), v);
   }
-  const active = rows.filter((r) => r.users_on > 0);
+  const daysOn = rows.filter((r) => r.users_on > 0).length;
   return {
     ...sum,
     sentTotal: total(sum.sent),
     openedTotal: total(sum.opened),
-    daysOn: active.length,
-    phonesPerDay: active.length ? active.reduce((a, r) => a + r.users_on, 0) / active.length : 0,
+    daysOn,
+    phonesPerDay: daysOn ? sum.phoneDays / daysOn : 0,
   };
 }
 

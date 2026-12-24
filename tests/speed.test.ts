@@ -52,6 +52,16 @@ describe('measured from real requests', () => {
     expect(row('new_photos')).toMatchObject({ before: null, factor: null, verdict: null }); // no old guide here had photos
   });
 
+  it('keeps the old backend to compare with, however long ago it was replaced', async () => {
+    const old = await guideSpeed();
+    await query(`update traces set occurred_at = occurred_at - interval '200 days' where service_release is null`);
+    const later = await guideSpeed();
+    expect(later.rows.map((r) => [r.key, r.before, r.factor])).toEqual(old.rows.map((r) => [r.key, r.before, r.factor]));
+    // Of the new one, only what it does lately counts.
+    await query(`update traces set occurred_at = occurred_at - interval '91 days' where service_release is not null`);
+    expect((await guideSpeed()).rows.every((r) => r.now === null)).toBe(true);
+  });
+
   it('keeps what the phone already had apart from what it had to fetch', async () => {
     const timing = (id: string, release: string, durationMs: number, cache: string | null, hours: number) => ({ id, occurredAt: ago(hours), action: cache ? 'tap_to_first_words' : 'launch_to_pins', durationMs, release, cache, network: 'wifi' });
     const many = (prefix: string, ...rest: [string, number, string | null, number]) => Array.from({ length: 20 }, (_, i) => timing(`${prefix}${i}`, ...rest));
@@ -67,6 +77,16 @@ describe('measured from real requests', () => {
       ['Tap a place, first words', 'already on the phone', null, 40],
       ['Tap a place, first words', 'not on the phone yet', 900, 600],
     ]);
+  });
+
+  it('goes by the version of the app, not by who opened it last', async () => {
+    await query('truncate app_timings');
+    const timing = (release: string | null, hours: number) => ({ id: `${release}-${hours}`, occurredAt: ago(hours), action: 'launch_to_pins', durationMs: 800, release });
+    // One phone never got the update, and is the last to send anything.
+    await insertTimings(pool(), [timing('1.10.0', 5), timing('1.9.0', 1)]);
+    expect(await appSpeed()).toMatchObject({ release: '1.10.0', previous: '1.9.0' });
+    await insertTimings(pool(), [timing(null, 0)]);
+    expect(await appSpeed()).toMatchObject({ release: '1.10.0', previous: '' });
   });
 });
 

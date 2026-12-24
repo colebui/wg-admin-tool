@@ -152,8 +152,8 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   label="Typical guide generation"
                   total={typical.total}
                   rows={typical.rows.map((r) => ({
-                    id: `${r.step}-${r.name}`,
-                    label: spanLabel(r.name, r.step),
+                    id: `${r.step}-${r.name}-${r.nth}`,
+                    label: `${spanLabel(r.name, r.step)}${r.nth > 1 ? ' again' : ''}`,
                     caption: r.share < 0.95 ? `${Math.round(r.share * 100)}% of guides` : undefined,
                     depth: 1,
                     start: r.start,

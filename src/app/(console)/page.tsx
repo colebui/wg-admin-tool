@@ -27,7 +27,7 @@ const i = (n: number) => ({ '--i': n }) as CSSProperties;
 
 /** Whether everything World Guide depends on is working, one line per kind of service. */
 async function Services({ session }: { session: Session }) {
-  const { groups, found } = await session.cached('connections', connections);
+  const { groups, found } = await connections(session.cached);
   const failing = [...groups.flatMap((g) => g.items), ...found].filter((c) => c.health.state === 'failing');
   const seen = groups.flatMap((g) => {
     const working = g.items.filter((c) => c.health.state === 'ok').length;
@@ -77,7 +77,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
     cached('hot', () => hotPlaces()),
     cached('jobs', () => jobStatus()),
   ]);
-  // Background jobs (uid "system") cost money but aren't anyone's usage, so they stay out of the per-user figure.
+  // Background work and deleted accounts cost money, but nobody who is counted here spent it.
   const perUser = summary.activeUsers ? (summary.cost - summary.systemCost) / summary.activeUsers : 0;
   const prevPerUser = summary.prevActiveUsers ? (summary.prevCost - summary.prevSystemCost) / summary.prevActiveUsers : 0;
   const perGuide = summary.guides ? summary.guideCost / summary.guides : 0;

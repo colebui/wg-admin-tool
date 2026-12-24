@@ -27,10 +27,12 @@ export function ChartFrame({ legend, table, children }: { legend: ReactNode; tab
   );
 }
 
+/** The numbers of the day being read, beside it. The space before it gives way, so it never leaves the chart on a narrow screen. */
 export function Tooltip({ left, before, children }: { left: number; before: boolean; children: ReactNode }) {
   return (
-    <div className="tooltip" style={{ left: `${left * 100}%`, top: 8, transform: `translateX(${before ? 'calc(-100% - 14px)' : '14px'})` }}>
-      {children}
+    <div className="tooltip-row" style={{ flexDirection: before ? 'row-reverse' : 'row' }}>
+      <span style={{ flex: `0 1 calc(${(before ? 1 - left : left) * 100}% + 14px)` }} />
+      <div className="tooltip">{children}</div>
     </div>
   );
 }

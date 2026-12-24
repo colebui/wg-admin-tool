@@ -43,6 +43,8 @@ export function LatencyChart({ data, releases = [] }: { data: LatencyPoint[]; re
     });
     return d;
   };
+  // A day between two without new guides has no line to be on. It gets a dot, or it wouldn't be there at all.
+  const alone = (key: 'p50' | 'p95') => data.flatMap((p, i) => (p[key] !== null && (data[i - 1]?.[key] ?? null) === null && (data[i + 1]?.[key] ?? null) === null ? [{ i, v: p[key] }] : []));
   const read = day === null ? null : data[day]!;
   // The names at the right end keep a line's height between them, however close the lines come.
   const ends = SERIES.flatMap((s) => {
@@ -84,6 +86,7 @@ export function LatencyChart({ data, releases = [] }: { data: LatencyPoint[]; re
             </g>
           ))}
           {SERIES.map((s) => <path key={s.key} className={`line${s.dash ? '' : ' draw'}`} d={path(s.key)} stroke={s.color} strokeDasharray={s.dash} pathLength={s.dash ? undefined : 1} />)}
+          {SERIES.map((s) => alone(s.key).map((p) => <circle key={`${s.key}-${p.i}`} className="dot" cx={x(p.i)} cy={y(p.v)} r={4} fill={s.color} />))}
           {ends.map((e) => <text key={e.key} className="tick" x={e.x} y={e.y}>{e.label}</text>)}
           {read ? (
             <g>
@@ -92,14 +95,14 @@ export function LatencyChart({ data, releases = [] }: { data: LatencyPoint[]; re
             </g>
           ) : null}
         </svg>
-        {read ? (
+        <div role="status">{read ? (
           <Tooltip left={x(day!) / W} before={day! > data.length / 2}>
             <div className="headline" style={{ marginBottom: 6 }}>{dayLabel(read.day, true)}</div>
             <div className="row"><span className="muted">p95</span><strong className="num">{secs(read.p95)}</strong></div>
             <div className="row"><span className="muted">Median</span><strong className="num">{secs(read.p50)}</strong></div>
             <div className="row total"><span className="muted">Requests</span><strong className="num">{read.requests}{read.errors ? ` · ${read.errors} failed` : ''}</strong></div>
           </Tooltip>
-        ) : null}
+        ) : null}</div>
       </div>
     </ChartFrame>
   );

@@ -17,7 +17,7 @@ import { IconBell, IconCalendar, IconFlame } from '@/components/Icons';
 export const metadata = { title: 'Discover' };
 
 const VIEWS = {
-  trending: { label: 'Trending', about: 'Places gaining traction, with the same hot meter people see in the app. Open one to see why.' },
+  trending: { label: 'Trending', about: 'Places gaining traction, with the app’s hot meter as of the last time someone opened the area. Open one to see why, and when that was.' },
   events: { label: 'Events', about: 'What places do every week, and one-off events, read from their own pages and local listings. Hide one and it’s gone from the app.' },
   alerts: { label: 'Alerts', about: 'Walk mode: notifications about good places nearby. Counted per day, never per person or place.' },
 } as const;
@@ -89,16 +89,13 @@ async function Events({ session }: { session: Session }) {
   const events = await session.cached('events', localEvents);
   const days = upcoming(events);
   if (!days.length) return <Empty session={session} stream="events" icon={<IconCalendar />} title="No events yet" waiting={LOOKED_UP} />;
-  const today = new Date().toISOString().slice(0, 10);
-  const rows = days.map((d): EventDayRows => {
-    const n = d.day === 'later' ? 2 : Math.round((Date.parse(d.day) - Date.parse(today)) / DAY);
-    return {
-      key: d.day,
-      title: d.day === 'later' ? 'Later' : n <= 0 ? 'Today' : n === 1 ? 'Tomorrow' : dayName(d.day, { weekday: 'long' }),
-      note: d.day === 'later' ? 'more than a week away' : dayName(d.day, { month: 'long', day: 'numeric' }),
-      rows: d.events.map(eventRow),
-    };
-  });
+  const rows = days.map((d): EventDayRows => ({
+    key: d.day,
+    title: { today: 'Today', tomorrow: 'Tomorrow', later: 'Later' }[d.day] ?? dayName(d.day, { weekday: 'long' }),
+    // Today can be two dates at once, one on each side of the world.
+    note: d.day === 'later' ? 'a week or more away' : [...new Set(d.events.map((e) => e.date))].map((day) => dayName(day, { month: 'long', day: 'numeric' })).join(' and '),
+    rows: d.events.map(eventRow),
+  }));
   return (
     <div className="enter" style={i(1)}>
       <EventList days={rows} canHide={session.can('events:write')} />
@@ -161,13 +158,13 @@ async function AlertFigures({ session, days }: { session: Session; days: number 
 
       {settings.length ? (
         <section className="card section enter" style={i(6)}>
-          <div className="card-head"><h2 className="title-3">What people choose</h2><span className="footnote">Walk mode settings, share of walks</span></div>
+          <div className="card-head"><h2 className="title-3">What people choose</h2><span className="footnote">Walk mode settings, share of phones, counted once a day</span></div>
           <div className="picks">
             {settings.map((s) => {
               const counts = t.settings[s.key]!;
               const known = new Map<string, string>(s.options as readonly (readonly [string, string])[]);
-              // "About what" allows several answers, so its shares are of all walks. The others add up to 100%.
-              const whole = s.key === 'sources' ? t.sessions : Object.values(counts).reduce((a, n) => a + n, 0);
+              // "About what" allows several answers, so its shares are of all phones. The others add up to 100%.
+              const whole = s.key === 'sources' ? t.phoneDays : Object.values(counts).reduce((a, n) => a + n, 0);
               const options = [...known.keys(), ...Object.keys(counts).filter((k) => !known.has(k))];
               return (
                 <div key={s.key}>

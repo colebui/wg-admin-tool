@@ -65,11 +65,13 @@ function Group({ title, about, rows, icon, n }: { title: string; about: string; 
 
 export default async function ConnectionsPage() {
   const session = await requirePagePermission('connections:read', '/connections');
-  const { groups, found } = await session.cached('connections', connections);
+  const { groups, found } = await connections(session.cached);
   const all = [...groups.flatMap((g) => g.items), ...found];
   const measured = all.filter((c) => c.health.state === 'ok' || c.health.state === 'failing');
   const failing = all.filter((c) => c.health.state === 'failing');
   const cost = all.reduce((a, c) => a + (c.health.cost ?? 0), 0);
+  // App Check is asked in the same step as Firebase Authentication, which already counts it.
+  const calls = all.reduce((a, c) => a + (c.special === 'appCheck' ? 0 : c.health.calls), 0);
 
   return (
     <>
@@ -81,7 +83,7 @@ export default async function ConnectionsPage() {
           <span className="stat-label">Working</span><span className="stat-value">{measured.length - failing.length}</span>
           {failing.length ? <span className="stat-delta bad"><IconWarning width={13} height={13} /> {failing.map((c) => c.name).join(', ')} failing</span> : <span className="caption">none failing, of {measured.length} seen from here</span>}
         </div>
-        <div className="card stat enter" style={i(2)}><span className="stat-label">Calls, 30 days</span><span className="stat-value">{num(all.reduce((a, c) => a + c.health.calls, 0))}</span><span className="caption">that left a trace or a bill</span></div>
+        <div className="card stat enter" style={i(2)}><span className="stat-label">Calls, 30 days</span><span className="stat-value">{num(calls)}</span><span className="caption">that left a trace or a bill</span></div>
         <div className="card stat enter" style={i(2)}><span className="stat-label">Cost, 30 days</span><span className="stat-value">{usd(cost)}</span><FastLink href="/" className="caption accent">See it per day</FastLink></div>
       </section>
 

@@ -4,8 +4,11 @@ import { closePool, pool, query } from '@/lib/db';
 import { connections, CONNECTION_GROUPS, type ConnectionRow } from '@/lib/connections';
 import { creditPeriod, elevenLabsCredits, onPaceFor } from '@/lib/credits';
 import { DEMO_LIMITS, lastLimitNote, limitState, parseLimits, spendingLimits } from '@/lib/limits';
+import { recordAudit } from '@/lib/audit';
 import { getSetting, setSetting } from '@/lib/settings';
-import { spendSummary } from '@/lib/spend';
+import { createToken } from '@/lib/tokens';
+import { dailyLatency } from '@/lib/traces';
+import { byModel, dailySpend, spendSummary, topUsers, userTotals, windows } from '@/lib/spend';
 import { insertAppAudit, insertTraces, type ApiTrace } from '@/lib/worldguide';
 import { insertUsageRows, type UsageRow } from '../scripts/usage-gen';
 
@@ -19,6 +22,7 @@ beforeEach(resetDb);
 afterEach(() => {
   process.env = { ...saved };
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 afterAll(closePool);
 
@@ -31,6 +35,59 @@ describe('what a guide costs', () => {
     const s = await spendSummary(7);
     expect(s).toMatchObject({ guides: 1, activeUsers: 1 });
     expect([s.cost, s.guideCost, s.systemCost].map((n) => Math.round(n * 100) / 100)).toEqual([0.97, 0.07, 0.5]);
+    // The same on a person's own page.
+    expect(await userTotals('u1')).toMatchObject({ guides: 1, guide_cost: expect.closeTo(0.07, 6), lifetime: expect.closeTo(0.47, 6) });
+  });
+});
+
+describe('the days a figure covers', () => {
+  const daysAgo = (n: number, ms = 0) => new Date(windows(1).start.getTime() - n * 86_400_000 + ms);
+
+  it('are the same for every figure and chart: whole days, today included', async () => {
+    await query(`insert into app_users (uid) values ('u1')`);
+    await insertUsageRows(pool(), [
+      call({ at: daysAgo(6), cost: 1 }), // the first moment of a 7-day range
+      call({ at: daysAgo(6, -1), cost: 10 }), // and the last one before it
+      call({ at: new Date(), cost: 2 }),
+    ]);
+    const daily = await dailySpend(7);
+    expect(daily.map((d) => d.total)).toEqual([1, 0, 0, 0, 0, 0, 2]);
+    expect((await spendSummary(7)).cost).toBeCloseTo(3);
+    expect((await byModel(7)).reduce((a, m) => a + m.cost, 0)).toBeCloseTo(3);
+    expect((await topUsers(7))[0]!.cost).toBeCloseTo(3);
+  });
+
+  it('are compared up to this time of day, so today is not held against a full one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T07:55:00Z') });
+    const at = (time: string, cost: number) => call({ at: new Date(`${time}:00Z`), cost });
+    await insertUsageRows(pool(), [at('2026-12-24T07:50', 2), at('2026-12-17T07:50', 3), at('2026-12-17T08:00', 50)]);
+    expect(await spendSummary(7)).toMatchObject({ cost: 2, prevCost: 3 });
+  });
+
+  it('counts what a deleted account cost apart from the people who are still there', async () => {
+    await insertUsageRows(pool(), ['u1', 'u2', 'deleted'].map((uid) => call({ uid, cost: 2 })));
+    expect(await spendSummary(7)).toMatchObject({ cost: 6, systemCost: 2, activeUsers: 2 });
+  });
+
+  it('come out right in a database whose own clock changes between summer and winter', async () => {
+    await closePool();
+    process.env.PGOPTIONS = '-c TimeZone=America/Los_Angeles';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (const now of ['2027-03-20T12:00:00Z', '2026-11-20T03:00:00Z']) {
+        vi.setSystemTime(now);
+        expect(await query('show timezone')).toEqual([{ TimeZone: 'America/Los_Angeles' }]);
+        await query('truncate usage_events');
+        await insertUsageRows(pool(), [call({ at: new Date(), cost: 6.5 })]);
+        const daily = await dailySpend(30);
+        const expected = Array.from({ length: 30 }, (_, i) => new Date(Date.parse(`${now.slice(0, 10)}T00:00:00Z`) - (29 - i) * 86_400_000).toISOString().slice(0, 10));
+        expect(daily.map((d) => d.day)).toEqual(expected);
+        expect(daily.at(-1)!.total).toBe(6.5);
+        expect((await dailyLatency(30)).map((d) => d.day)).toEqual(expected);
+      }
+    } finally {
+      await closePool(); // the next test connects without it
+    }
   });
 });
 
@@ -54,8 +111,11 @@ describe('ElevenLabs credits', () => {
     const narration = (requestId: string, characters: number) => call({ requestId, provider: 'elevenlabs', model: 'eleven_multilingual_v2', operation: 'tts', characters, at: new Date() });
     await insertUsageRows(pool(), [narration('r1', 1000), narration('r2', 800), call({ provider: 'openai', operation: 'tts', characters: 5000 })]);
     await insertTraces(pool(), [trace('t1', { requestId: 'r1', cache: 'miss', spans: [span('a', 'tts', { 'wg.tts.credits': 500 })] }), trace('t2', { requestId: 'r2', cache: 'miss', spans: [span('b', 'tts', {})] })]);
-    expect(await elevenLabsCredits({ monthly: 100_000, resetDay: 1 })).toMatchObject({ credits: 1300, narrations: 2, counted: 1, limit: 100_000 });
-    expect(await elevenLabsCredits(null)).toMatchObject({ credits: 1300, limit: null });
+    // This plan pays half a credit per character, so the other 800 most likely cost 400.
+    expect(await elevenLabsCredits({ monthly: 100_000, resetDay: 1 })).toMatchObject({ credits: 900, narrations: 2, counted: 1, limit: 100_000 });
+    // Until ElevenLabs has said so once, it's a credit per character.
+    await query(`update trace_spans set attributes = '{}'`);
+    expect(await elevenLabsCredits(null)).toMatchObject({ credits: 1800, counted: 0, limit: null });
   });
 });
 
@@ -130,7 +190,7 @@ describe('spending limits', () => {
 
 describe('connections', () => {
   const all = async () => {
-    const { groups, found } = await connections();
+    const { groups, found } = await connections((_, load) => load());
     return { found, of: (id: string): ConnectionRow => groups.flatMap((g) => g.items).find((c) => c.id === id)! };
   };
 
@@ -177,6 +237,24 @@ describe('connections', () => {
     expect((await all()).of('admin-api').health.state).toBe('ok');
     await stream('users', minutesAgo(90).toISOString(), 'World Guide API GET /users failed: 500');
     expect((await all()).of('admin-api').health.state).toBe('failing');
+  });
+
+  it('doesn’t call something working that has long been quiet', async () => {
+    const long = minutesAgo(40 * 1440);
+    await query(`insert into sync_state (stream, last_run_at, last_ok_at) values ('usage', $1, $1)`, [long]);
+    await recordAudit({ actorType: 'admin', action: 'auth.login', details: { method: 'entra_oidc' }, occurredAt: long });
+    const { id } = await createToken('scim', 'Entra', null);
+    await query('update api_tokens set last_used_at = $2 where id = $1', [id, long]);
+    const quiet = await all();
+    expect(quiet.of('admin-api').health).toMatchObject({ state: 'failing', note: expect.stringMatching(/^No sync since /) });
+    expect(['entra', 'entra-scim'].map((c) => quiet.of(c).health.state)).toEqual(['idle', 'idle']);
+
+    await query('update sync_state set last_run_at = now(), last_ok_at = now()');
+    await recordAudit({ actorType: 'admin', action: 'auth.login', details: { method: 'entra_oidc' } });
+    await query('update api_tokens set last_used_at = now()');
+    const busy = await all();
+    expect(['admin-api', 'entra', 'entra-scim'].map((c) => busy.of(c).health.state)).toEqual(['ok', 'ok', 'ok']);
+    expect(busy.of('entra').health.calls).toBe(1); // of the last 30 days
   });
 });
 

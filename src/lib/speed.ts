@@ -83,6 +83,10 @@ export interface GuideSpeed {
   claude: { firstToken: number | null; writing: number | null };
 }
 
+/**
+ * The newest release over the last `days` days, against everything the backend before it left behind. That
+ * one has no date limit: it is gone, and a sliding window would lose a little more of it every day.
+ */
 export async function guideSpeed(days = 90): Promise<GuideSpeed> {
   const [newest] = await query<{ release: string; since: Date }>(
     `select service_release as release, min(occurred_at) as since from traces
@@ -101,8 +105,8 @@ export async function guideSpeed(days = 90): Promise<GuideSpeed> {
            ('new_complete', case when t.cache = 'miss' then t.complete_ms end),
            ('new_everything', case when t.cache = 'miss' then t.duration_ms end)
          ) as m (measure, ms)
-        where t.status = 'ok' and m.ms is not null and t.occurred_at >= now() - make_interval(days => $1)
-          and (t.service_release is null or t.service_release = $2)
+        where t.status = 'ok' and m.ms is not null
+          and (t.service_release is null or (t.service_release = $2 and t.occurred_at >= now() - make_interval(days => $1)))
         group by 1, 2`,
       [days, release],
     ),
@@ -138,14 +142,15 @@ export interface AppSpeed {
 
 /** The phone's own timings: the newest app release against the oldest one that sent any. */
 export async function appSpeed(days = 90): Promise<AppSpeed> {
-  const releases = await query<{ release: string }>(
-    `select coalesce(release, '') as release from app_timings where occurred_at >= now() - make_interval(days => $1)
-      group by 1 order by min(occurred_at)`,
+  const rows = await query<{ release: string }>(
+    `select distinct coalesce(release, '') as release from app_timings where occurred_at >= now() - make_interval(days => $1)`,
     [days],
   );
-  if (!releases.length) return { release: null, previous: null, rows: [] };
-  const newest = releases.at(-1)!.release;
-  const oldest = releases.length > 1 ? releases[0]!.release : null;
+  if (!rows.length) return { release: null, previous: null, rows: [] };
+  // By version, with "" (before releases were recorded) first. By date, one old phone would make its version the newest.
+  const releases = rows.map((r) => r.release).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const newest = releases.at(-1)!;
+  const oldest = releases.length > 1 ? releases[0]! : null;
   // Compared apart: what the phone had fetched before the tap, and what it had to ask for. Mixed, a week
   // with more of the first would look like faster code.
   const stats = await query<Stat & { release: string; key: string; action: string; cache: string | null }>(

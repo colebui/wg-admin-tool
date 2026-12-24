@@ -13,9 +13,11 @@ export type StackedDay = { day: string } & Record<string, number | string>;
 const PAD = { top: 10, right: 8, bottom: 26, left: 44 };
 const GAP = 2; // of the surface, between the parts of a bar
 
+/** Digits after the point that a step needs: 2 for $0.05, 3 for $0.025. */
+const decimals = (step: number) => [2, 3, 4, 5].find((d) => Math.abs(step * 10 ** d - Math.round(step * 10 ** d)) < 1e-6) ?? 6;
 const compact = (n: number) => (n >= 10_000 ? `${n / 1000}K` : num(n));
 const UNIT = {
-  usd: { value: (n: number) => usd(n), tick: (n: number, step: number) => (n >= 10_000 ? `$${n / 1000}K` : `$${step < 1 && n ? n.toFixed(2) : num(n)}`), fallback: 1 },
+  usd: { value: (n: number) => usd(n), tick: (n: number, step: number) => (n >= 10_000 ? `$${n / 1000}K` : `$${step < 1 && n ? n.toFixed(decimals(step)) : num(n)}`), fallback: 1 },
   count: { value: (n: number) => num(n), tick: compact, fallback: 4 },
 };
 
@@ -51,9 +53,9 @@ export function StackedChart({ data, series, unit, title }: { data: StackedDay[]
       let base = PAD.top + innerH;
       parts.forEach((s, j) => {
         const h = y(at(data[i]!, s.key));
-        const height = h - (j ? GAP : 0);
+        const height = j && h > 2 * GAP ? h - GAP : h; // a part too thin for the gap goes without, rather than missing
         base -= h;
-        if (height > 0) d.set(s.key, d.get(s.key) + bar(x, Math.round(base * 10) / 10, Math.round(barW * 10) / 10, Math.round(height * 10) / 10, j === parts.length - 1));
+        d.set(s.key, d.get(s.key) + bar(x, Math.round(base * 10) / 10, Math.round(barW * 10) / 10, Math.round(height * 10) / 10, j === parts.length - 1));
       });
     }
     return series.map((s) => (d.get(s.key) ? <path key={s.key} d={d.get(s.key)} fill={s.color} /> : null));
@@ -82,7 +84,7 @@ export function StackedChart({ data, series, unit, title }: { data: StackedDay[]
           {data.map((d, i) => (i % labelEvery === 0 ? <text key={d.day} className="tick" x={PAD.left + i * band + band / 2} y={H - 6} textAnchor="middle">{dayLabel(d.day)}</text> : null))}
           <rect className="col-hit" x={PAD.left} y={PAD.top} width={innerW} height={innerH} />
         </svg>
-        {read ? (
+        <div role="status">{read ? (
           <Tooltip left={(PAD.left + (day! + 0.5) * band) / W} before={day! > data.length / 2}>
             <div className="headline" style={{ marginBottom: 6 }}>{dayLabel(read.day, true)}</div>
             {series.toReversed().map((s) => (
@@ -93,7 +95,7 @@ export function StackedChart({ data, series, unit, title }: { data: StackedDay[]
             ))}
             {series.length > 1 ? <div className="row total"><span>Total</span><strong className="num">{f.value(total(read))}</strong></div> : null}
           </Tooltip>
-        ) : null}
+        ) : null}</div>
       </div>
     </ChartFrame>
   );

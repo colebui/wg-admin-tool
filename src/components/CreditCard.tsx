@@ -8,7 +8,7 @@ const shortDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', d
 
 const howCounted = ({ counted, narrations }: CreditUse) =>
   counted && counted === narrations ? 'What ElevenLabs says it charged World Guide.'
-  : counted ? `ElevenLabs’ own count for ${num(counted)} of them, one credit per character for the rest.`
+  : counted ? `ElevenLabs’ own count for ${num(counted)} of them, the rest at the same rate per character.`
   : 'Estimated at one credit per character of World Guide’s own calls.';
 
 /** ElevenLabs credits used in the current month of the plan, against what the plan allows. */

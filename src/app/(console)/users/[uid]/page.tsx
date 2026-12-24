@@ -1,17 +1,17 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ViewTransition, type CSSProperties } from 'react';
-import { requirePagePermission, auditAs } from '@/lib/session';
+import { auditView, requirePagePermission } from '@/lib/session';
 import { getAppUser, userTotals, dailySpend, byModel, recentEvents, appAuditFor } from '@/lib/spend';
 import { operationLabel, providerColor } from '@/lib/providers';
 import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
 import { routeLabel, userPerf, slowTraces } from '@/lib/traces';
 import { TraceStatus } from '@/components/TraceStatus';
-import { maskJson } from '@/lib/mask';
+import { maskDetails } from '@/lib/mask';
 import { SpendChart } from '@/components/SpendChart';
 import { ModelBars } from '@/components/ModelBars';
 import { Sensitive } from '@/components/Sensitive';
-import { PersonAvatar } from '@/components/Person';
+import { PersonAvatar, PersonName } from '@/components/Person';
 import { FastLink } from '@/components/FastLink';
 import { BudgetForm, ResetTrialButton, Locked } from '@/components/ActionForms';
 import { IconBack } from '@/components/Icons';
@@ -20,23 +20,25 @@ export const metadata = { title: 'User' };
 
 const TRIAL_DAYS = 5;
 
+/** How many paid calls the table lists. */
+const LATEST = 40;
+
 export default async function UserDetail({ params }: { params: Promise<{ uid: string }> }) {
   const session = await requirePagePermission('appusers:read', '/users/[uid]');
   const uid = decodeURIComponent((await params).uid);
   const user = await getAppUser(uid);
   if (!user) notFound();
   // Opening an individual's record is a data access worth recording (who looked at whom, and whether unmasked).
-  await auditAs(session, { action: 'appuser.view', targetType: 'app_user', targetId: uid, details: { masked: session.privacy } });
+  await auditView(session, { action: 'appuser.view', targetType: 'app_user', targetId: uid, details: { masked: session.privacy } });
 
   const canTraces = session.can('traces:read');
   const [totals, daily, models, events, appAudit, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
     Promise.all([
-      userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, 40), appAuditFor(uid),
+      userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, LATEST), appAuditFor(uid),
       canTraces ? userPerf(uid, 30) : null, canTraces ? slowTraces(30, { uid, limit: 4 }) : [],
     ]),
   );
   const p = session.privacy;
-  const shownName = user.auth_deleted && !user.display_name ? 'Deleted account' : user.is_anonymous ? 'Guest user' : null;
   const budgetPct = user.monthly_budget_usd ? totals.month / user.monthly_budget_usd : null;
   const canWrite = session.can('appusers:write');
 
@@ -47,7 +49,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
       <section className="card enter" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
         <ViewTransition name={`avatar-${uid}`} share="auto" default="none"><PersonAvatar user={user} session={session} size="lg" /></ViewTransition>
         <div style={{ flex: 1, minWidth: 220 }}>
-          <h1 className="title-2">{shownName ?? <Sensitive value={user.display_name} kind="name" privacy={p} />}</h1>
+          <h1 className="title-2"><PersonName user={user} session={session} /></h1>
           <p className="subhead"><Sensitive value={user.email} kind="email" privacy={p} fallback="No email (anonymous sign-in)" /></p>
           <p className="caption" style={{ marginTop: 4 }}>
             uid <span className="mono"><Sensitive value={uid} kind="id" privacy={p} /></span> · joined {date(user.created_at)} · last sign-in {ago(user.last_sign_in_at)}
@@ -64,8 +66,8 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
         <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}><span className="stat-label">This month</span><span className="stat-value">{usd(totals.month)}</span>
           {budgetPct !== null ? <span className="caption">of {usd(user.monthly_budget_usd!)} budget</span> : <span className="caption">No budget set</span>}</div>
         <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}><span className="stat-label">Lifetime</span><span className="stat-value">{usd(totals.lifetime)}</span><span className="caption">since {date(totals.first_at)}</span></div>
-        <div className="card stat enter" style={{ '--i': 3 } as CSSProperties}><span className="stat-label">Guides generated</span><span className="stat-value">{num(totals.guides)}</span><span className="caption">last {ago(totals.last_at)}</span></div>
-        <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}><span className="stat-label">Avg per guide</span><span className="stat-value">{usd(totals.guides ? totals.lifetime / totals.guides : 0, true)}</span><span className="caption">all providers</span></div>
+        <div className="card stat enter" style={{ '--i': 3 } as CSSProperties}><span className="stat-label">Guides generated</span><span className="stat-value">{num(totals.guides)}</span><span className="caption">{totals.last_guide_at ? `last ${ago(totals.last_guide_at)}` : 'none yet'}</span></div>
+        <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}><span className="stat-label">Avg per guide</span><span className="stat-value">{usd(totals.guides ? totals.guide_cost / totals.guides : 0, true)}</span><span className="caption">text, narration and place details</span></div>
       </section>
 
       <section className="grid grid-main section">
@@ -127,7 +129,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
                 {appAudit.map((e) => (
                   <div key={e.id}>
                     <div className="row" style={{ justifyContent: 'space-between' }}><strong className="strong">{e.action}</strong><span className="caption">{ago(e.occurred_at)}</span></div>
-                    <p className="caption">by {e.actor_type}{e.actor_email ? <> (<Sensitive value={e.actor_email} kind="email" privacy={p} />)</> : null} via {e.source} · <span className="mono" style={{ overflowWrap: 'anywhere' }}>{JSON.stringify(maskJson(e.details, p))}</span></p>
+                    <p className="caption">by {e.actor_type}{e.actor_email ? <> (<Sensitive value={e.actor_email} kind="email" privacy={p} />)</> : null} via {e.source} · <span className="mono" style={{ overflowWrap: 'anywhere' }}>{JSON.stringify(maskDetails(e.action, e.details, p))}</span></p>
                   </div>
                 ))}
               </div>
@@ -137,7 +139,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
       </section>
 
       <section className="card section enter" style={{ '--i': 6 } as CSSProperties}>
-        <div className="card-head"><h2 className="title-3">Recent calls</h2><span className="footnote">every paid API call, newest first</span></div>
+        <div className="card-head"><h2 className="title-3">Recent calls</h2><span className="footnote">{events.length < LATEST ? 'every paid call' : `the latest ${LATEST} paid calls`}</span></div>
         <div className="table-wrap">
           <table className="table">
             <thead><tr><th>Time</th><th>Call</th><th>Model</th><th className="r">Input tok</th><th className="r">Cached</th><th className="r">Output tok</th><th className="r">Chars</th><th className="r">Cost</th></tr></thead>

@@ -44,7 +44,17 @@ describe('when events are next on', () => {
       event('late', { ...thursdays, startTime: '22:00' }), event('no time', thursdays), event('early', { ...thursdays, startTime: '19:00' }),
       event('sunday', { kind: 'weekly', weekday: 0 }),
     ], now);
-    expect(days.map((d) => [d.day, d.events.map((e) => e.id)])).toEqual([['2026-12-24', ['early', 'late', 'no time']], ['2026-12-27', ['sunday']], ['later', ['new year']]]);
+    expect(days.map((d) => [d.day, d.events.map((e) => e.id)])).toEqual([['today', ['early', 'late', 'no time']], ['2026-12-27', ['sunday']], ['later', ['new year']]]);
+  });
+  it('calls a day today, tomorrow or later by the calendar where the event is', () => {
+    const fridays = { kind: 'weekly', weekday: 5 } as const;
+    const days = upcoming([
+      event('jazz', fridays), event('ramen', fridays, 'Asia/Tokyo'), event('karaoke', thursdays), // Friday has begun in Tokyo only
+      event('six days', { kind: 'once', date: '2026-12-31' }, 'Asia/Tokyo'), event('a week', { kind: 'once', date: '2026-12-31' }),
+    ], now);
+    expect(days.map((d) => [d.day, d.events.map((e) => `${e.id} ${e.date}`)])).toEqual([
+      ['today', ['karaoke 2026-12-24', 'ramen 2026-12-25']], ['tomorrow', ['jazz 2026-12-25']], ['2026-12-31', ['six days 2026-12-31']], ['later', ['a week 2026-12-31']],
+    ]);
   });
   it('writes times and certainty in words', () => {
     expect(['00:05', '12:00', '21:00', null].map(clock)).toEqual(['12:05 AM', '12:00 PM', '9:00 PM', null]);
@@ -86,7 +96,7 @@ describe('Discover queries', () => {
     const rows = await alertDays(7);
     expect(rows).toHaveLength(7);
     expect(rows.map((r) => r.users_on)).toEqual([0, 0, 0, 0, 4, 0, 0]);
-    expect(alertTotals(rows)).toMatchObject({ sentTotal: 5, openedTotal: 1, daysOn: 1, phonesPerDay: 4, minutes: 200, settings: { distance: { near: 4 } } });
+    expect(alertTotals(rows)).toMatchObject({ sentTotal: 5, openedTotal: 1, daysOn: 1, phoneDays: 4, phonesPerDay: 4, minutes: 200, settings: { distance: { near: 4 } } });
     expect(alertTotals([] as AlertDayRow[])).toMatchObject({ sentTotal: 0, phonesPerDay: 0 });
   });
 });

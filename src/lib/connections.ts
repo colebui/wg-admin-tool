@@ -5,8 +5,11 @@
 // service that starts failing shows up here by itself, and so does one nobody has described yet.
 //
 // This repository is public: names of settings only, never a value, an address or an account id.
+import type { Cached } from './cache';
 import { one, query } from './db';
+import { date } from './format';
 import { providerLabel } from './providers';
+import { windows } from './spend';
 
 export type Caller = 'Phone' | 'Backend' | 'Dashboard' | 'Claude';
 
@@ -156,11 +159,14 @@ export interface ConnectionRow extends Connection {
   health: Health;
 }
 
-export async function connections(): Promise<{ groups: { title: string; about: string; items: ConnectionRow[] }[]; found: ConnectionRow[] }> {
-  const [paid, seen, app, backend, pg, sync, sso, scim] = await Promise.all([
+/** What the traces, paid calls and syncs say. Everything in it raises data_version when it changes, so it can be kept until then. */
+function measured() {
+  const { start } = windows(30);
+  return Promise.all([
     query<Paid>(
       `select provider, model, sum(greatest(requests, 1))::int as calls, sum(cost_usd)::float8 as cost, max(occurred_at) as last_at
-         from usage_events where occurred_at >= now() - interval '30 days' group by provider, model`,
+         from usage_events where occurred_at >= $1 group by provider, model`,
+      [start],
     ),
     // A call is one span that names a host, a database, or the sign-in step.
     query<Seen & { kind: 'host' | 'db' | 'step' }>(
@@ -172,34 +178,49 @@ export async function connections(): Promise<{ groups: { title: string; about: s
                   coalesce(s.attributes->>'server.address', s.attributes->>'db.system.name', s.step) as key,
                   s.status = 'error' as failed, s.duration_ms as ms, t.occurred_at as at, t.occurred_at >= now() - interval '7 days' as recent
              from trace_spans s join traces t using (trace_id)
-            where t.occurred_at >= now() - interval '30 days'
+            where t.occurred_at >= $1
               and (s.attributes ? 'server.address' or s.attributes ? 'db.system.name' or (s.step = 'auth' and s.depth = 1))
          ) x group by 1, 2`,
+      [start],
     ),
     // How many requests came with Apple's word for the app (wg.app_check on the sign-in check).
     one<{ calls: number; week: number; valid: number; last_at: Date | null }>(
       `select count(*)::int as calls, count(*) filter (where recent)::int as week, count(*) filter (where recent and result = 'valid')::int as valid, max(at) as last_at
          from (select s.attributes->>'wg.app_check' as result, t.occurred_at as at, t.occurred_at >= now() - interval '7 days' as recent
                  from trace_spans s join traces t using (trace_id)
-                where t.occurred_at >= now() - interval '30 days' and s.step = 'auth' and s.depth = 1 and s.attributes ? 'wg.app_check') x`,
+                where t.occurred_at >= $1 and s.step = 'auth' and s.depth = 1 and s.attributes ? 'wg.app_check') x`,
+      [start],
     ),
     // The backend itself: every request that reached it.
     query<Seen>(
       `select 'backend' as key, count(*)::int as calls, count(*) filter (where recent)::int as recent, count(*) filter (where recent and status = 'error')::int as recent_errors,
               percentile_cont(0.5) within group (order by duration_ms) filter (where status = 'ok') as p50, max(occurred_at) as last_at
-         from (select status, duration_ms, occurred_at, occurred_at >= now() - interval '7 days' as recent from traces where occurred_at >= now() - interval '30 days') x
+         from (select status, duration_ms, occurred_at, occurred_at >= now() - interval '7 days' as recent from traces where occurred_at >= $1) x
        having count(*) > 0`,
+      [start],
     ),
     one<{ size: number }>(`select pg_database_size(current_database()) as size`),
     one<{ last_at: Date | null; failing: number }>(
       `select max(last_ok_at) as last_at, count(*) filter (where last_error is not null and (last_ok_at is null or last_run_at > last_ok_at) and last_error not like 'Not in the deployed%')::int as failing
          from sync_state`,
     ),
+  ]);
+}
+
+/** A sync that nobody starts anymore leaves no error behind. After this long without one, something is wrong. */
+const SYNC_STOPPED_MS = 86_400_000;
+
+/** `cached` keeps what is counted from traces and paid calls. Sign-ins and SCIM aren't part of the data, so they are asked every time. */
+export async function connections(cached: Cached): Promise<{ groups: { title: string; about: string; items: ConnectionRow[] }[]; found: ConnectionRow[] }> {
+  const { start } = windows(30);
+  const [[paid, seen, app, backend, pg, sync], sso, scim] = await Promise.all([
+    cached('connections', measured),
     one<{ last_at: Date | null; calls: number }>(
       `select max(occurred_at) as last_at, count(*)::int as calls from audit_log
-        where action = 'auth.login' and outcome = 'success' and details->>'method' = 'entra_oidc'`,
+        where action = 'auth.login' and outcome = 'success' and details->>'method' = 'entra_oidc' and occurred_at >= $1`,
+      [start],
     ),
-    one<{ last_at: Date | null; tokens: number }>(`select max(last_used_at) as last_at, count(*) filter (where revoked_at is null)::int as tokens from api_tokens where kind = 'scim'`),
+    one<{ last_at: Date | null }>(`select max(last_used_at) as last_at from api_tokens where kind = 'scim' and last_used_at >= $1`, [start]),
   ]);
 
   const usedHosts = new Set<string>();
@@ -213,7 +234,11 @@ export async function connections(): Promise<{ groups: { title: string; about: s
     if (c.off) return { ...blank, state: 'off', note: c.off };
     if (c.special === 'postgres') return { ...blank, state: 'ok', lastAt: new Date(), note: `${Math.round((pg?.size ?? 0) / 1_048_576)} MB` };
     if (c.special === 'backend') return healthOf(backend, []);
-    if (c.special === 'adminApi') return sync?.last_at ? { ...blank, state: sync.failing ? 'failing' : 'ok', lastAt: sync.last_at, note: sync.failing ? 'The last sync had an error. See Settings' : undefined } : { ...blank, state: 'idle' };
+    if (c.special === 'adminApi') {
+      if (!sync?.last_at) return { ...blank, state: 'idle' };
+      const stopped = Date.now() - sync.last_at.getTime() > SYNC_STOPPED_MS;
+      return { ...blank, state: sync.failing || stopped ? 'failing' : 'ok', lastAt: sync.last_at, note: sync.failing ? 'The last sync had an error. See Settings' : stopped ? `No sync since ${date(sync.last_at)}. See Settings` : undefined };
+    }
     if (c.special === 'entra') return sso?.last_at ? { ...blank, state: 'ok', calls: sso.calls, lastAt: sso.last_at } : { ...blank, state: 'idle' };
     if (c.special === 'appCheck') return app?.last_at ? { ...blank, state: 'ok', calls: app.calls, lastAt: app.last_at, note: app.week ? `${Math.floor((app.valid / app.week) * 1000) / 10}% of this week’s came from the app` : undefined } : blank;
     if (c.special === 'scim') return scim?.last_at ? { ...blank, state: 'ok', lastAt: scim.last_at } : { ...blank, state: 'idle' };

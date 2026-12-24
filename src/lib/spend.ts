@@ -1,5 +1,6 @@
 import { one, query } from './db';
 import { NOT_PEOPLE, PROVIDERS } from './providers';
+import { containing } from './text';
 
 export const RANGES = { '7d': 7, '30d': 30, '90d': 90 } as const;
 export type RangeKey = keyof typeof RANGES;
@@ -7,13 +8,16 @@ export const parseRange = (v: string | undefined): RangeKey => (v && Object.hasO
 /** The date range control's options, each leading to the same page with another range. */
 export const rangeOptions = (href: (k: RangeKey) => string) => (Object.keys(RANGES) as RangeKey[]).map((k) => ({ value: k, label: `${RANGES[k]} days`, href: href(k) }));
 
-/** Window [start, end) ending at the end of today (UTC), and the window before it. */
-function windows(days: number) {
-  const end = new Date();
+/**
+ * The last `days` days as every figure and chart counts them: whole UTC days, today included. The window
+ * before it stops at this time of day, so a day that isn't over yet is never held against a full one.
+ */
+export function windows(days: number, now = new Date()) {
+  const length = days * 86_400_000;
+  const end = new Date(now);
   end.setUTCHours(24, 0, 0, 0);
-  const start = new Date(end.getTime() - days * 86_400_000);
-  const prevStart = new Date(start.getTime() - days * 86_400_000);
-  return { start, end, prevStart };
+  const start = new Date(end.getTime() - length);
+  return { start, end, prevStart: new Date(start.getTime() - length), prevEnd: new Date(now.getTime() - length) };
 }
 
 /** What it takes to make one guide. Trip planning, events and trends are paid calls too, but not a guide's. */
@@ -25,7 +29,7 @@ const NOT_PEOPLE_SQL = NOT_PEOPLE.map((u) => `'${u}'`).join(', ');
 export interface SpendSummary {
   cost: number;
   prevCost: number;
-  /** The part of `cost` spent in the background rather than by someone using the app. */
+  /** The part of `cost` that none of the active users caused: background work, and accounts deleted since. */
   systemCost: number;
   prevSystemCost: number;
   /** The part of `cost` that made guides: the text, the narration and looking the place up. */
@@ -41,24 +45,24 @@ export interface SpendSummary {
 }
 
 export async function spendSummary(days: number): Promise<SpendSummary> {
-  const { start, end, prevStart } = windows(days);
+  const { start, end, prevStart, prevEnd } = windows(days);
   const row = await one<SpendSummary>(
     `select
        coalesce(sum(cost_usd) filter (where occurred_at >= $2), 0)::float8 as "cost",
-       coalesce(sum(cost_usd) filter (where occurred_at < $2), 0)::float8 as "prevCost",
-       coalesce(sum(cost_usd) filter (where occurred_at >= $2 and uid = 'system'), 0)::float8 as "systemCost",
-       coalesce(sum(cost_usd) filter (where occurred_at < $2 and uid = 'system'), 0)::float8 as "prevSystemCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $5), 0)::float8 as "prevCost",
+       coalesce(sum(cost_usd) filter (where occurred_at >= $2 and uid in (${NOT_PEOPLE_SQL})), 0)::float8 as "systemCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $5 and uid in (${NOT_PEOPLE_SQL})), 0)::float8 as "prevSystemCost",
        coalesce(sum(cost_usd) filter (where occurred_at >= $2 and operation = any($4::text[]) and uid <> 'system'), 0)::float8 as "guideCost",
-       coalesce(sum(cost_usd) filter (where occurred_at < $2 and operation = any($4::text[]) and uid <> 'system'), 0)::float8 as "prevGuideCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $5 and operation = any($4::text[]) and uid <> 'system'), 0)::float8 as "prevGuideCost",
        count(distinct uid) filter (where occurred_at >= $2 and uid not in (${NOT_PEOPLE_SQL}))::int as "activeUsers",
-       count(distinct uid) filter (where occurred_at < $2 and uid not in (${NOT_PEOPLE_SQL}))::int as "prevActiveUsers",
+       count(distinct uid) filter (where occurred_at < $5 and uid not in (${NOT_PEOPLE_SQL}))::int as "prevActiveUsers",
        count(distinct request_id) filter (where occurred_at >= $2 and operation = 'place_content')::int as "guides",
-       count(distinct request_id) filter (where occurred_at < $2 and operation = 'place_content')::int as "prevGuides",
+       count(distinct request_id) filter (where occurred_at < $5 and operation = 'place_content')::int as "prevGuides",
        coalesce(sum(input_tokens) filter (where occurred_at >= $2), 0)::int8 as "inputTokens",
        coalesce(sum(output_tokens) filter (where occurred_at >= $2), 0)::int8 as "outputTokens",
        coalesce(sum(characters) filter (where occurred_at >= $2), 0)::int8 as "characters"
      from usage_events where occurred_at >= $1 and occurred_at < $3`,
-    [prevStart, start, end, GUIDE_OPERATIONS],
+    [prevStart, start, end, GUIDE_OPERATIONS, prevEnd],
   );
   return row!;
 }
@@ -74,10 +78,11 @@ export type DailyPoint = {
   total: number;
 };
 
+/** One point per UTC day. Steps of 24 hours, because "1 day" is 23 or 25 of them when the database's own time zone changes its clocks. */
 export async function dailySpend(days: number, uid?: string): Promise<DailyPoint[]> {
   const { start, end } = windows(days);
   return query<DailyPoint>(
-    `with d as (select generate_series($1::timestamptz, $2::timestamptz - interval '1 day', interval '1 day') as day)
+    `with d as (select generate_series($1::timestamptz, $2::timestamptz - interval '24 hours', interval '24 hours') as day)
      select to_char(d.day at time zone 'UTC', 'YYYY-MM-DD') as day,
             coalesce(sum(e.cost_usd) filter (where e.provider = 'openai'), 0)::float8 as openai,
             coalesce(sum(e.cost_usd) filter (where e.provider = 'elevenlabs'), 0)::float8 as elevenlabs,
@@ -86,7 +91,7 @@ export async function dailySpend(days: number, uid?: string): Promise<DailyPoint
             coalesce(sum(e.cost_usd) filter (where e.provider <> all($4::text[])), 0)::float8 as other,
             coalesce(sum(e.cost_usd), 0)::float8 as total
        from d left join usage_events e
-         on e.occurred_at >= d.day and e.occurred_at < d.day + interval '1 day'
+         on e.occurred_at >= d.day and e.occurred_at < d.day + interval '24 hours'
         and ($3::text is null or e.uid = $3)
       group by d.day order by d.day`,
     [start, end, uid ?? null, [...PROVIDERS]],
@@ -123,6 +128,7 @@ export interface UserSpendRow {
   display_name: string | null;
   plan: string;
   is_anonymous: boolean;
+  auth_deleted: boolean;
   monthly_budget_usd: number | null;
   cost: number;
   guides: number;
@@ -135,13 +141,13 @@ export async function topUsers(days: number, opts: { q?: string; idOnly?: boolea
   const params: unknown[] = [start, end];
   let where = '';
   if (opts.q) {
-    params.push(`%${opts.q}%`);
+    params.push(containing(opts.q));
     const p = `$${params.length}`;
     where = opts.idOnly ? `where u.uid ilike ${p}` : `where (u.email ilike ${p} or u.display_name ilike ${p} or u.uid ilike ${p})`;
   }
   params.push(opts.limit ?? 50);
   return query<UserSpendRow>(
-    `select u.uid, u.email, u.display_name, u.plan, u.is_anonymous, u.monthly_budget_usd,
+    `select u.uid, u.email, u.display_name, u.plan, u.is_anonymous, u.auth_deleted, u.monthly_budget_usd,
             coalesce(s.cost, 0)::float8 as cost, coalesce(s.guides, 0)::int as guides, s.last_at,
             coalesce(m.cost, 0)::float8 as month_cost
        from app_users u
@@ -179,13 +185,14 @@ export interface AppUserRow {
 export const getAppUser = (uid: string) => one<AppUserRow>('select * from app_users where uid = $1', [uid]);
 
 export async function userTotals(uid: string) {
-  return (await one<{ lifetime: number; month: number; guides: number; first_at: Date | null; last_at: Date | null }>(
+  return (await one<{ lifetime: number; month: number; guides: number; guide_cost: number; first_at: Date | null; last_guide_at: Date | null }>(
     `select coalesce(sum(cost_usd), 0)::float8 as lifetime,
             coalesce(sum(cost_usd) filter (where occurred_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'), 0)::float8 as month,
             count(distinct request_id) filter (where operation = 'place_content')::int as guides,
-            min(occurred_at) as first_at, max(occurred_at) as last_at
+            coalesce(sum(cost_usd) filter (where operation = any($2::text[])), 0)::float8 as guide_cost,
+            min(occurred_at) as first_at, max(occurred_at) filter (where operation = 'place_content') as last_guide_at
        from usage_events where uid = $1`,
-    [uid],
+    [uid, GUIDE_OPERATIONS],
   ))!;
 }
 
@@ -231,5 +238,5 @@ export const appAuditLog = (f: { q?: string; action?: string; before?: Date; lim
       where ($1::text is null or action like $1 || '%') and ($2::timestamptz is null or occurred_at < $2)
         and ($3::text is null or action ilike $3 or target_uid ilike $3 or details->>'title' ilike $3)
       order by occurred_at desc, id limit $4`,
-    [f.action ?? null, f.before ?? null, f.q ? `%${f.q.replace(/[\\%_]/g, '\\$&')}%` : null, f.limit],
+    [f.action ?? null, f.before ?? null, f.q ? containing(f.q) : null, f.limit],
   );

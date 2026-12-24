@@ -42,7 +42,16 @@ export function useSize(width: number, height: number) {
 
 /** The day being read, from the pointer (by position, so nobody has to hit a thin mark) or the arrow keys. */
 export function useDay(count: number, dayAt: (x: number) => number, width: number) {
+  const chart = useRef<SVGSVGElement>(null);
   const [day, setDay] = useState<number | null>(null);
+  const reading = day !== null;
+  // After a tap the numbers stay, to be read without a finger in the way, until the next tap somewhere else.
+  useEffect(() => {
+    if (!reading) return;
+    const elsewhere = (e: Event) => !chart.current?.contains(e.target as Node) && setDay(null);
+    document.addEventListener('pointerdown', elsewhere);
+    return () => document.removeEventListener('pointerdown', elsewhere);
+  }, [reading]);
   const clamp = (i: number) => Math.max(0, Math.min(count - 1, i));
   const point = (e: PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -51,10 +60,12 @@ export function useDay(count: number, dayAt: (x: number) => number, width: numbe
   return {
     day: day === null || day >= count ? null : day,
     on: {
+      ref: chart,
       tabIndex: 0,
       onPointerMove: point,
       onPointerDown: point,
-      onPointerLeave: () => setDay(null),
+      onPointerLeave: (e: PointerEvent<SVGSVGElement>) => e.pointerType === 'mouse' && setDay(null), // a finger "leaves" when it lifts
+      onPointerCancel: () => setDay(null), // the finger went on to scroll the page
       onFocus: (e: { currentTarget: SVGSVGElement }) => e.currentTarget.matches(':focus-visible') && setDay(count - 1),
       onBlur: () => setDay(null),
       onKeyDown: (e: KeyboardEvent<SVGSVGElement>) => {

@@ -112,6 +112,9 @@ alter table traces add column complete_ms double precision;     -- all the text
 -- Console: when it took the person and the place out of a trace, 30 days after the request.
 alter table traces add column forgotten_at timestamptz;
 
+-- Turned away (out of free days, too fast, not signed in), so no guide was read or made.
+update traces set cache = null where status_code between 400 and 499;
+
 -- Traces stored before this migration: work the same numbers out from their spans, by the same rules
 -- as milestonesOf() in src/lib/worldguide.ts.
 with marks as (
@@ -132,6 +135,9 @@ update traces t set
   photos_ms      = case when m.cache = 'miss' and m.photos then m.duration_ms end,
   first_audio_ms = case when m.cache = 'miss' and m.audio then m.duration_ms end
 from marks m where m.trace_id = t.trace_id;
+
+-- Read the last 30 days of traces once more: the release that served them wasn't kept until now.
+update sync_state set cursor = null where stream = 'traces';
 
 -- Console: how long its own pages take for the people using it. Page pattern and time only, no admin.
 create table page_timings (
@@ -159,7 +165,8 @@ create table data_version (
   only_row  boolean primary key default true check (only_row),
   version   bigint not null default 1
 );
-insert into data_version default values;
+-- It starts at the clock, so a database that was reset while the console runs never repeats a number.
+insert into data_version (version) values ((extract(epoch from now()) * 1000)::bigint);
 
 create function bump_data_version() returns trigger language plpgsql as $$
 begin

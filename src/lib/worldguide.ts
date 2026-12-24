@@ -5,10 +5,11 @@
 // Adding one means adding an entry and its table. Two rules keep an older console working with a newer
 // backend and the other way round: fields the console doesn't know are ignored, and a stream the backend
 // doesn't have yet (404) is noted as "not deployed" without failing the rest.
-import { one, query, tx, type Queryable } from './db';
+import { changeData, one, query, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
 import { setSetting } from './settings';
+import { cut, storable, storableJson } from './text';
 
 type Fetch = typeof fetch;
 
@@ -209,7 +210,8 @@ export class WorldGuideApi {
       const body = await res.text().catch(() => '');
       throw new WorldGuideApiError(`World Guide API ${what} failed: ${res.status} ${body.slice(0, 200)}`, res.status);
     }
-    return (await res.json()) as T;
+    // Cleaned here, once and for every stream, so no single text can stop the rows behind it.
+    return storableJson((await res.json()) as T);
   }
 
   async page(path: string, rowsKey: string, cursor: string | null, limit: number): Promise<{ rows: unknown[]; nextCursor: string | null }> {
@@ -258,8 +260,8 @@ const when = (v: string, id: string) => {
 };
 const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const numOrNull = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-const count = (v: unknown) => Math.max(0, Math.round(num(v)));
-const text = (v: unknown, max = 300) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+const count = (v: unknown) => clamp(Math.round(num(v)), 0, 2_147_483_647); // as much as an integer column holds
+const text = (v: unknown, max = 300) => (typeof v === 'string' && cut(storable(v).trim(), max)) || null;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 /** Links to event pages come from the open web, so only http(s) ones are kept: never javascript: or data:. */
@@ -281,6 +283,9 @@ export interface Milestones {
   complete: number | null;
 }
 
+/** Turned away before there was a guide: out of free days, too fast, not signed in. The backend looks for a saved guide first, so it says "miss". */
+const refused = (t: ApiTrace) => num(t.statusCode) >= 400 && num(t.statusCode) < 500;
+
 /**
  * When the reader got each part of a guide. The backend says so from release 2.1.0 on. For older traces
  * it is worked out from the spans (006_discover_and_speed.sql does the same for the ones stored before
@@ -289,7 +294,7 @@ export interface Milestones {
  */
 export function milestonesOf(t: ApiTrace): Milestones {
   const none = { firstWords: null, photos: null, firstAudio: null, complete: null };
-  if (t.status === 'error') return none;
+  if (t.status === 'error' || refused(t)) return none;
   if (t.milestones) {
     const m = t.milestones;
     return { firstWords: numOrNull(m.firstWordsMs), photos: numOrNull(m.photosMs), firstAudio: numOrNull(m.firstAudioMs), complete: numOrNull(m.guideMs) };
@@ -344,7 +349,7 @@ export async function insertUsage(db: Queryable, events: ApiUsageEvent[]) {
          output_tokens, characters, requests, cost_usd, place_id, request_id, tier, price_version, anonymized_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
        on conflict (id) do update set uid = excluded.uid, anonymized_at = excluded.anonymized_at
-         where usage_events.uid is distinct from excluded.uid`,
+         where excluded.uid = 'deleted' and usage_events.uid <> 'deleted'`, // never back to a real id
       [
         e.id, e.uid, when(e.occurredAt, e.id), e.provider || 'unknown', e.model, e.operation, e.inputTokens ?? 0, e.cachedInputTokens ?? 0,
         e.outputTokens ?? 0, e.characters ?? 0, e.requests ?? 0, e.costUsd ?? 0, e.placeId ?? null, e.requestId ?? null,
@@ -376,8 +381,9 @@ export async function insertAppAudit(db: Queryable, events: ApiAuditEvent[]) {
 }
 
 /**
- * Inserts new traces with their spans. A trace that is already here only has its uid updated
- * (the backend rewrites it to "deleted" on account deletion), like usage rows.
+ * Inserts new traces with their spans. One that is already here changes in two cases: the backend took
+ * the person out of it (uid "deleted"), as with paid calls, or it was stored by a version of this console
+ * that didn't know releases yet, and would count as the old backend's.
  */
 export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
   let inserted = 0;
@@ -388,13 +394,18 @@ export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
          cache, tier, model, span_count, error_count, service_revision, anonymized_at, service_release, first_words_ms, photos_ms,
          first_audio_ms, complete_ms)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
-       on conflict (trace_id) do update set uid = excluded.uid, anonymized_at = excluded.anonymized_at
-         where traces.uid is distinct from excluded.uid and traces.forgotten_at is null
+       on conflict (trace_id) do update set
+         uid = case when excluded.uid = 'deleted' then 'deleted' else traces.uid end,
+         anonymized_at = coalesce(traces.anonymized_at, excluded.anonymized_at),
+         cache = excluded.cache, service_release = excluded.service_release, first_words_ms = excluded.first_words_ms,
+         photos_ms = excluded.photos_ms, first_audio_ms = excluded.first_audio_ms, complete_ms = excluded.complete_ms
+         where traces.forgotten_at is null and ((excluded.uid = 'deleted' and traces.uid is distinct from 'deleted')
+           or (traces.service_release is null and excluded.service_release is not null))
        returning (xmax = 0) as inserted`,
       [
         t.id, when(t.occurredAt, t.id), t.name, t.route ?? null, t.status === 'error' ? 'error' : 'ok', t.statusCode ?? null,
         num(t.durationMs), t.uid ?? null, t.requestId ?? null, t.placeId ?? null,
-        t.cache === 'hit' || t.cache === 'miss' ? t.cache : null, t.tier ?? null, t.model ?? null,
+        !refused(t) && (t.cache === 'hit' || t.cache === 'miss') ? t.cache : null, t.tier ?? null, t.model ?? null,
         num(t.spanCount, t.spans?.length ?? 0), num(t.errorCount), t.service?.revision ?? null, isoOrNull(t.anonymizedAt),
         text(t.service?.release, 40), m.firstWords, m.photos, m.firstAudio, m.complete,
       ],
@@ -432,6 +443,19 @@ export async function anonymizeUser(db: Queryable, uid: string) {
   await db.query(`update app_users set email = null, display_name = null, auth_deleted = true where uid = $1`, [uid]);
 }
 
+/**
+ * A guide that was still being written when its reader deleted the account is stored after the backend
+ * took the id off everything else, so it arrives with the real one. A sign-in can outlive its account by
+ * an hour. Whatever that id did up to then loses it here.
+ */
+async function finishDeletions(db: Queryable) {
+  const late = `from app_audit_events d where d.action = 'account.delete' and d.target_uid = c.uid and c.occurred_at < d.occurred_at + interval '1 hour'`;
+  await db.query(`update usage_events c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late}`);
+  const { rows } = await db.query<{ id: string }>(`update traces c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late} returning c.trace_id as id`);
+  if (!rows.length) return;
+  await db.query(`update trace_spans set attributes = jsonb_set(attributes, '{user.id}', '"deleted"') where trace_id = any($1::text[]) and attributes ? 'user.id'`, [rows.map((r) => r.id)]);
+}
+
 // ---------- Forgetting ----------
 
 /** World Guide's privacy policy: the record of a request says who asked and for which place for 30 days. */
@@ -449,8 +473,9 @@ const KEPT_ATTRIBUTES = [
 
 /**
  * Takes the person and the place out of traces older than 30 days, along with the request id, which leads
- * to both through the paid calls. Times, steps and errors stay, so releases can still be compared.
- * The backend deletes its own copy at that age. Returns how many traces were changed.
+ * to the person through the paid calls. Times, steps and errors stay, so releases can still be compared.
+ * The backend deletes its own copy at that age. Paid calls keep who and when, because that is what a
+ * user's cost is counted from, and lose the place. Returns how many traces were changed.
  */
 export async function forgetOldTraces(db?: Queryable): Promise<number> {
   const row = await one<{ n: number }>(
@@ -462,6 +487,8 @@ export async function forgetOldTraces(db?: Queryable): Promise<number> {
               attributes = coalesce((select jsonb_object_agg(a.key, a.value) from jsonb_each(s.attributes) a where a.key = any($2::text[])), '{}'),
               events = coalesce((select jsonb_agg(jsonb_set(e.value, '{attributes}', '{}') order by e.ordinality) from jsonb_array_elements(s.events) with ordinality e), '[]')
          from old where s.trace_id = old.trace_id
+     ), paid as (
+       update usage_events set place_id = null where place_id is not null and occurred_at < now() - make_interval(days => $1)
      )
      select count(*)::int as n from old`,
     [TRACE_MEMORY_DAYS, KEPT_ATTRIBUTES],
@@ -507,7 +534,8 @@ export async function upsertHotPlaces(db: Queryable, places: ApiHotPlace[]) {
 }
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A day that exists, as YYYY-MM-DD. */
+const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && isoOrNull(v)?.toISOString().slice(0, 10) === v;
 
 export type Recurrence =
   | { kind: 'weekly'; weekday: number; startTime: string | null; endTime: string | null }
@@ -519,7 +547,7 @@ export function parseRecurrence(v: unknown): Recurrence | null {
   const time = (x: unknown) => (typeof x === 'string' && HHMM.test(x) ? x : null);
   const at = { startTime: time(r.startTime), endTime: time(r.endTime) };
   if (r.kind === 'weekly' && Number.isInteger(r.weekday) && Number(r.weekday) >= 0 && Number(r.weekday) <= 6) return { kind: 'weekly', weekday: Number(r.weekday), ...at };
-  if (r.kind === 'once' && typeof r.date === 'string' && DAY.test(r.date)) return { kind: 'once', date: r.date, ...at };
+  if (r.kind === 'once' && isDay(r.date)) return { kind: 'once', date: r.date, ...at };
   return null;
 }
 
@@ -550,19 +578,17 @@ export async function upsertLocalEvents(db: Queryable, events: ApiLocalEvent[]) 
   return stored;
 }
 
-export async function insertJobRuns(db: Queryable, runs: ApiJobRun[]) {
-  let inserted = 0;
-  for (const r of runs) {
-    const at = isoOrNull(r.occurredAt);
-    if (!r.id || !r.job || !at) continue;
-    const res = await db.query(
-      `insert into job_runs (id, job, occurred_at, duration_ms, ok, items_read, items_written, cost_usd, error)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (id) do nothing`,
-      [r.id, r.job, at, num(r.durationMs), r.ok ?? !r.error, count(r.itemsRead), count(r.itemsWritten), Math.max(0, num(r.costUsd)), text(r.error, 500)],
-    );
-    inserted += res.rowCount ?? 0;
-  }
-  return inserted;
+export async function insertJobRuns(db: Queryable, rows: ApiJobRun[]) {
+  const runs = rows.filter((r) => r.id && r.job && isoOrNull(r.occurredAt));
+  if (!runs.length) return 0;
+  const res = await db.query(
+    `insert into job_runs (id, job, occurred_at, duration_ms, ok, items_read, items_written, cost_usd, error)
+     select * from unnest($1::text[], $2::text[], $3::timestamptz[], $4::float8[], $5::bool[], $6::int[], $7::int[], $8::numeric[], $9::text[])
+     on conflict (id) do nothing`,
+    [runs.map((r) => r.id), runs.map((r) => r.job), runs.map((r) => isoOrNull(r.occurredAt)), runs.map((r) => num(r.durationMs)), runs.map((r) => r.ok ?? !r.error),
+      runs.map((r) => count(r.itemsRead)), runs.map((r) => count(r.itemsWritten)), runs.map((r) => Math.max(0, num(r.costUsd))), runs.map((r) => text(r.error, 500))],
+  );
+  return res.rowCount ?? 0;
 }
 
 /** Keeps { key: count } pairs, dropping anything that isn't a number. */
@@ -573,7 +599,7 @@ const counts = (v: unknown): Record<string, number> =>
 export async function upsertAlertDays(db: Queryable, days: ApiAlertDay[]) {
   let stored = 0;
   for (const d of days) {
-    if (typeof d.day !== 'string' || !DAY.test(d.day)) continue;
+    if (!isDay(d.day)) continue;
     const settings = Object.fromEntries(Object.entries(d.settings ?? {}).map(([k, v]) => [k, counts(v)]));
     await db.query(
       `insert into alert_days (day, updated_at, users_on, sessions, minutes_on, muted, sent, opened, ended, settings, synced_at)
@@ -616,23 +642,23 @@ interface StreamDef {
    * days:    one row per day, from two days back, because the latest days are still filling up.
    */
   mode: 'cursor' | 'all' | 'replace' | 'days';
-  /** Table and key column, for `replace`. */
-  table?: 'hot_places' | 'local_events';
+  /** Where its rows are kept. */
+  table: string;
   write: (db: Queryable, rows: never[]) => Promise<number>;
   /** Added after the first backend release: 404 means "not deployed yet". */
   optional?: boolean;
 }
 
 export const STREAMS = {
-  users: { label: 'Users', path: '/users', rows: 'users', pageSize: 100, mode: 'all', write: upsertUsers },
-  usage: { label: 'Paid calls', path: '/usage', rows: 'events', pageSize: 500, mode: 'cursor', write: insertUsage },
-  audit: { label: 'Account events', path: '/audit', rows: 'events', pageSize: 500, mode: 'cursor', write: insertAppAudit },
-  traces: { label: 'Traces', path: '/traces', rows: 'events', pageSize: 100, mode: 'cursor', write: insertTraces, optional: true },
-  jobs: { label: 'Background jobs', path: '/jobs', rows: 'events', pageSize: 200, mode: 'cursor', write: insertJobRuns, optional: true },
+  users: { label: 'Users', path: '/users', rows: 'users', pageSize: 100, mode: 'all', table: 'app_users', write: upsertUsers },
+  usage: { label: 'Paid calls', path: '/usage', rows: 'events', pageSize: 500, mode: 'cursor', table: 'usage_events', write: insertUsage },
+  audit: { label: 'Account events', path: '/audit', rows: 'events', pageSize: 500, mode: 'cursor', table: 'app_audit_events', write: insertAppAudit },
+  traces: { label: 'Traces', path: '/traces', rows: 'events', pageSize: 100, mode: 'cursor', table: 'traces', write: insertTraces, optional: true },
+  jobs: { label: 'Background jobs', path: '/jobs', rows: 'events', pageSize: 200, mode: 'cursor', table: 'job_runs', write: insertJobRuns, optional: true },
   hot: { label: 'Trending places', path: '/hot', rows: 'places', pageSize: 200, mode: 'replace', table: 'hot_places', write: upsertHotPlaces, optional: true },
   events: { label: 'Local events', path: '/local-events', rows: 'events', pageSize: 200, mode: 'replace', table: 'local_events', write: upsertLocalEvents, optional: true },
-  alerts: { label: 'Walking alerts', path: '/alert-stats', rows: 'days', pageSize: 100, mode: 'days', write: upsertAlertDays, optional: true },
-  timings: { label: 'App speed', path: '/timings', rows: 'events', pageSize: 500, mode: 'cursor', write: insertTimings, optional: true },
+  alerts: { label: 'Walking alerts', path: '/alert-stats', rows: 'days', pageSize: 100, mode: 'days', table: 'alert_days', write: upsertAlertDays, optional: true },
+  timings: { label: 'App speed', path: '/timings', rows: 'events', pageSize: 500, mode: 'cursor', table: 'app_timings', write: insertTimings, optional: true },
 } as const satisfies Record<string, StreamDef>;
 
 export type Stream = keyof typeof STREAMS;
@@ -643,6 +669,13 @@ export const NOT_DEPLOYED = 'Not in the deployed World Guide backend yet.';
 
 /** Rows stored per stream. Streams the backend doesn't have yet are left out. */
 export type SyncResult = Partial<Record<Stream, number>> & { error?: string };
+
+/**
+ * Rows are in the order things started, and are written when they finish: a guide that takes a minute
+ * arrives behind quicker ones that began after it. Longer than anything takes, so a cursor older than
+ * this has nothing left to come before it.
+ */
+const SETTLED_MS = 10 * 60_000;
 
 const daysBefore = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
@@ -657,17 +690,18 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
   const seen: string[] = [];
   for (let i = 0; i < maxPages; i++) {
     const page = await api.page(def.path, def.rows, cursor, def.pageSize);
-    stored += await tx(async (db) => {
+    stored += await changeData(async (db) => {
       // From the first real row on, this is no longer a demo, and its personas can't sign in anymore.
       if (page.rows.length) await setSetting('demo_data', null, db);
       return def.write(db, page.rows as never[]);
     });
     if (def.mode === 'replace') seen.push(...(page.rows as { id?: unknown }[]).map((r) => String(r?.id ?? '')));
     if (def.mode === 'days') {
-      const last = (page.rows as ApiAlertDay[]).map((d) => d.day).filter((d) => DAY.test(d)).sort().at(-1);
+      const last = (page.rows as ApiAlertDay[]).map((d) => d.day).filter(isDay).sort().at(-1);
       if (last && (!lastGood || last > lastGood)) lastGood = last;
     } else if (page.nextCursor) {
-      lastGood = page.nextCursor;
+      const last = isoOrNull((page.rows.at(-1) as { occurredAt?: string } | undefined)?.occurredAt);
+      if (!last || last.getTime() < Date.now() - SETTLED_MS) lastGood = page.nextCursor;
     }
     if (!page.nextCursor || page.rows.length === 0) {
       complete = true;
@@ -676,14 +710,13 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
     cursor = page.nextCursor;
   }
   // Only after reading the whole list: a cut-off read must not look like places having gone.
-  if (def.table && complete) await query(`delete from ${def.table} where not (id = any($1::text[]))`, [seen]);
+  if (def.mode === 'replace' && complete) await query(`delete from ${def.table} where not (id = any($1::text[]))`, [seen]);
   if (stream === 'hot' && complete) await query(`delete from hot_place_days where day < (now() at time zone 'UTC')::date - 90`);
   await query(
     `insert into sync_state (stream, cursor, last_run_at, last_ok_at, last_error, rows_total)
-     values ($1, $2, now(), now(), null, $3)
-     on conflict (stream) do update set cursor = excluded.cursor, last_run_at = now(), last_ok_at = now(), last_error = null,
-       rows_total = case when $4 then sync_state.rows_total + excluded.rows_total else excluded.rows_total end`,
-    [stream, resumes ? lastGood : null, stored, def.mode === 'cursor'],
+     values ($1, $2, now(), now(), null, (select count(*) from ${def.table}))
+     on conflict (stream) do update set cursor = excluded.cursor, last_run_at = now(), last_ok_at = now(), last_error = null, rows_total = excluded.rows_total`,
+    [stream, resumes ? lastGood : null],
   );
   return stored;
 }
@@ -703,11 +736,14 @@ export async function syncWorldGuide(
 ): Promise<SyncResult> {
   const result: SyncResult = {};
   const errors: string[] = [];
+  let answered = false;
   for (const stream of STREAM_NAMES) {
     try {
       result[stream] = await pullStream(api, stream, opts.maxPages ?? 200);
+      answered = true;
     } catch (err) {
       const status = err instanceof WorldGuideApiError ? err.status : null;
+      answered ||= status !== 0;
       if (status === 404 && (STREAMS[stream] as StreamDef).optional) {
         await noteError(stream, NOT_DEPLOYED);
         continue;
@@ -715,13 +751,17 @@ export async function syncWorldGuide(
       const message = err instanceof Error ? err.message : String(err);
       errors.push(message);
       await noteError(stream, message);
-      // A refused key or an unreachable backend is the same for every stream: stop asking.
-      if (status === 0 || status === 401 || status === 403) break;
+      // A refused key or an unreachable backend is the same for every stream: stop asking. Once something
+      // has answered, silence is this stream being slow, and the ones after it still get their turn.
+      if (status === 401 || status === 403 || !answered) break;
     }
   }
   if (errors.length) result.error = errors.join(' · ');
   // Whatever the backend answered: what is due to be forgotten doesn't wait for it.
-  const forgotten = await forgetOldTraces();
+  const forgotten = await changeData(async (db) => {
+    await finishDeletions(db);
+    return forgetOldTraces(db);
+  });
   await query('delete from app_timings where occurred_at < now() - make_interval(days => $1)', [TIMING_DAYS]);
   await recordAudit({
     ...actor,

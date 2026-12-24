@@ -44,7 +44,7 @@ function fakeApi(data: { users: unknown[]; usage: unknown[]; audit: unknown[] } 
     const next = !more ? null : stream === 'alerts' ? (rows.at(-1) as { day: string }).day : String(start + 2);
     return Response.json({ [def.rows]: rows, nextCursor: next });
   }) as typeof fetch;
-  return { api: new WorldGuideApi('https://fn.example/adminApi', 'k', fetchImpl), calls, bodies, data };
+  return { api: new WorldGuideApi('https://fn.example/adminApi', 'k', fetchImpl), fetch: fetchImpl, calls, bodies, data };
 }
 
 describe('World Guide sync', () => {
@@ -289,6 +289,28 @@ describe('Discover and speed streams', () => {
     expect(calls).toBe(1);
   });
 
+  it('gives the streams after a slow one their turn', async () => {
+    const f = fakeApi({ ...none, jobs: [{ id: 'after-slow', job: 'hot_scores', occurredAt: morning(1) }] });
+    const slow = new WorldGuideApi('https://fn.example/adminApi', 'k', (async (input: string, init?: RequestInit) => {
+      if (String(input).includes('/traces')) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      return f.fetch(input, init);
+    }) as unknown as typeof fetch);
+    const r = await syncWorldGuide(slow, system);
+    expect(r).toMatchObject({ jobs: 1 });
+    expect(r.error).toMatch(/GET \/traces got no answer/);
+  });
+
+  it('counts what is stored, however often a stream is read again', async () => {
+    const f = fakeApi({ ...none, users: [{ uid: 'u1' }, { uid: 'u2' }], alerts: [alertDay(day(2), 1), alertDay(day(1), 2)] });
+    await syncWorldGuide(f.api, system);
+    f.data.alerts = [alertDay(day(2), 1), alertDay(day(1), 2), alertDay(day(0), 3)];
+    await syncWorldGuide(f.api, system);
+    for (const stream of ['users', 'alerts', 'jobs', 'hot'] as const) {
+      const [row] = await query(`select rows_total, (select count(*) from ${STREAMS[stream].table}) as stored from sync_state where stream = $1`, [stream]);
+      expect(row!.rows_total, stream).toBe(row!.stored);
+    }
+  });
+
   it('changes the data version only when data changes', async () => {
     const version = async () => (await one<{ version: number }>('select version from data_version'))!.version;
     const before = await version();
@@ -339,6 +361,20 @@ describe('forgetting', () => {
     expect(await stored('new')).toMatchObject({ uid: null, place_id: null, forgotten: true });
   });
 
+  it('takes the place out of paid calls at the same age, and keeps what they cost whom', async () => {
+    const f = fakeApi({ ...none, usage: [ev('old-call', 'u5', 0.5, morning(31)), ev('new-call', 'u5', 0.25, morning(29))] });
+    await syncWorldGuide(f.api, system);
+    const calls = () => query(`select id, uid, place_id, request_id, cost_usd from usage_events where uid = 'u5' order by cost_usd desc`);
+    const forgotten = [
+      { id: 'old-call', uid: 'u5', place_id: null, request_id: 'r-old-call', cost_usd: 0.5 },
+      { id: 'new-call', uid: 'u5', place_id: 'ChIJx', request_id: 'r-new-call', cost_usd: 0.25 },
+    ];
+    expect(await calls()).toEqual(forgotten);
+    await query(`delete from sync_state where stream = 'usage'`); // the backend sends both again
+    await syncWorldGuide(f.api, system);
+    expect(await calls()).toEqual(forgotten);
+  });
+
   it('drops what phones measured after 90 days', async () => {
     const timing = (id: string, ago: number) => ({ id, occurredAt: morning(ago), action: 'tap_to_first_words', durationMs: 800 });
     await syncWorldGuide(fakeApi({ ...none, timings: [timing('old', 92), timing('new', 88)] }).api, system);
@@ -351,6 +387,105 @@ describe('forgetting', () => {
     expect(await getSetting('demo_data')).toBe(true); // connected, but nothing real in it yet
     await syncWorldGuide(fakeApi({ ...none, users: [{ uid: 'u9' }] }).api, system);
     expect(await getSetting('demo_data')).toBeNull();
+  });
+});
+
+describe('text that Postgres refuses', () => {
+  beforeAll(resetDb);
+
+  it('doesn’t stop the rows behind it, least of all a deleted account', async () => {
+    const r = await syncWorldGuide(fakeApi({
+      users: [{ uid: 'u1', email: 'one@x.example', displayName: 'One\0 Person' }],
+      usage: [{ ...ev('e1', 'u1', 0.02, morning(1)), placeId: 'ChIJ\0x' }],
+      audit: [
+        { id: 'a1', occurredAt: morning(1), action: 'trial.reset', targetUid: 'u1', details: { reason: 'half \uD83D an emoji', 'na\0me': ['\0'] } },
+        { id: 'a2', occurredAt: morning(0), action: 'account.delete', targetUid: 'u1', details: {} },
+      ],
+      traces: [],
+      // The emoji sits across the 80th character, where the text is cut.
+      hot: [hot('a', 82, { signals: [{ label: 'Quote', value: `${'x'.repeat(79)}🎉 and more` }] })],
+    }).api, system);
+    expect(r.error).toBeUndefined();
+    expect(await query('select uid, email, display_name from app_users')).toEqual([{ uid: 'u1', email: null, display_name: null }]);
+    expect(await query('select uid, place_id from usage_events')).toEqual([{ uid: 'deleted', place_id: 'ChIJx' }]);
+    expect(await one(`select details from app_audit_events where id = 'a1'`)).toEqual({ details: { reason: 'half \uFFFD an emoji', name: [''] } });
+    expect(await one(`select signals->0->>'value' as value from hot_places`)).toEqual({ value: 'x'.repeat(79) });
+  });
+});
+
+describe('an account that is deleted while something of it is still being written', () => {
+  beforeAll(resetDb);
+  const uid = 'uid-leaving';
+  const deleted = { id: 'gone', occurredAt: morning(1), action: 'account.delete', targetUid: uid, details: {} };
+  const minutes = (n: number) => new Date(Date.parse(morning(1)) + n * 60_000).toISOString();
+  const guide = (id: string, at: string, who = uid): ApiTrace => ({
+    id, occurredAt: at, name: 'POST /streamPlaceContent', route: '/streamPlaceContent', status: 'ok', durationMs: 30_000, uid: who, requestId: `r-${id}`, cache: 'miss',
+    spans: [{ spanId: 's', name: 'root', depth: 0, step: 'request', attributes: { 'user.id': who } }],
+  });
+
+  it('loses its id there too, and never gets it back', async () => {
+    const f = fakeApi({
+      users: [], audit: [deleted],
+      usage: [ev('before', uid, 0.1, minutes(-60)), ev('during', uid, 0.1, minutes(1)), ev('someone', 'u2', 0.1, minutes(1))],
+      traces: [guide('t-during', minutes(-1)), guide('t-someone', minutes(-1), 'u2')],
+    });
+    const uids = async () => ({
+      paid: await query('select id, uid, anonymized_at is not null as anonymous from usage_events order by id'),
+      traces: await query(`select t.trace_id as id, t.uid, s.attributes->>'user.id' as span from traces t join trace_spans s using (trace_id) order by 1`),
+    });
+    const expected = {
+      paid: [{ id: 'before', uid: 'deleted', anonymous: true }, { id: 'during', uid: 'deleted', anonymous: true }, { id: 'someone', uid: 'u2', anonymous: false }],
+      traces: [{ id: 't-during', uid: 'deleted', span: 'deleted' }, { id: 't-someone', uid: 'u2', span: 'u2' }],
+    };
+    await syncWorldGuide(f.api, system);
+    expect(await uids()).toEqual(expected);
+    // The end of the list is read again on every sync, and here the backend never took the id out of its own copy.
+    await query('delete from sync_state');
+    await syncWorldGuide(f.api, system);
+    expect(await uids()).toEqual(expected);
+  });
+});
+
+describe('rows that arrive late', () => {
+  beforeAll(resetDb);
+
+  it('are still picked up when quicker ones that began after them came first', async () => {
+    const run = (id: string, minutesAgo: number) => ({ id, job: 'area', occurredAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
+    const f = fakeApi({ ...none, jobs: [run('a', 60), run('b', 40), run('c', 4), run('d', 2), run('e', 1)] });
+    expect(await syncWorldGuide(f.api, system)).toMatchObject({ jobs: 5 });
+    // It began five minutes ago and has only just finished.
+    f.data.jobs = [run('a', 60), run('b', 40), run('slow', 5), run('c', 4), run('d', 2), run('e', 1)];
+    expect(await syncWorldGuide(f.api, system)).toMatchObject({ jobs: 1 });
+    expect(f.calls.filter((c) => c.includes('/jobs') && !c.includes('cursor'))).toHaveLength(1); // and what is long done isn't read again
+    expect(await one('select count(*)::int as n from job_runs')).toEqual({ n: 6 });
+  });
+});
+
+describe('what a request says about itself', () => {
+  beforeAll(resetDb);
+  const guide = (patch: Partial<ApiTrace>): ApiTrace => ({ id: 't1', occurredAt: morning(1), name: 'POST /streamPlaceContent', route: '/streamPlaceContent', status: 'ok', statusCode: 200, durationMs: 9000, uid: 'u1', cache: 'miss', spans: [], ...patch });
+  const row = (id: string) => one('select uid, cache, service_release, first_words_ms, photos_ms, complete_ms from traces where trace_id = $1', [id]);
+
+  it('one that was refused is no guide, whatever it says about a saved one', async () => {
+    for (const statusCode of [401, 402, 429]) {
+      const refused = guide({ id: `no-${statusCode}`, statusCode, durationMs: 120, service: { release: '2.1.0' }, milestones: null });
+      expect(milestonesOf(refused)).toEqual({ firstWords: null, photos: null, firstAudio: null, complete: null });
+      await insertTraces(pool(), [refused]);
+      expect(await row(refused.id)).toMatchObject({ cache: null, first_words_ms: null, complete_ms: null });
+    }
+  });
+
+  it('one stored before the console knew releases gets its release and its times later', async () => {
+    const now = { service: { release: '2.1.0' }, milestones: { firstWordsMs: 900, photosMs: 500, firstAudioMs: 2000, guideMs: 4000 } };
+    expect(await insertTraces(pool(), [guide({})])).toBe(1);
+    expect(await row('t1')).toMatchObject({ service_release: null, first_words_ms: 9000 });
+    expect(await insertTraces(pool(), [guide(now)])).toBe(0); // changed, not new
+    const known = { uid: 'u1', cache: 'miss', service_release: '2.1.0', first_words_ms: 900, photos_ms: 500, complete_ms: 4000 };
+    expect(await row('t1')).toEqual(known);
+    // Neither an older answer nor a deleted account brings anything back.
+    await insertTraces(pool(), [guide({ uid: 'deleted' })]);
+    await insertTraces(pool(), [guide(now)]);
+    expect(await row('t1')).toMatchObject({ uid: 'deleted' });
   });
 });
 

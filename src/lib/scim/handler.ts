@@ -1,6 +1,7 @@
 import { tx, pool } from '../db';
 import { recordAudit } from '../audit';
 import { metaFromHeaders } from '../request';
+import { storableJson } from '../text';
 import { bearer, verifyToken } from '../tokens';
 import { config } from '../config';
 import { SCIM_CONTENT_TYPE, ScimError } from './errors';
@@ -31,7 +32,7 @@ function paging(url: URL) {
 
 async function readJson(req: Request): Promise<unknown> {
   try {
-    return await req.json();
+    return storableJson(await req.json());
   } catch {
     throw new ScimError(400, 'Body is not valid JSON', 'invalidSyntax');
   }

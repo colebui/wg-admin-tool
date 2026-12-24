@@ -1,5 +1,6 @@
 import { one, query, type Queryable } from './db';
 import { highestRole, type Role } from './rbac';
+import { getSetting } from './settings';
 
 export interface AdminRow {
   id: string;
@@ -34,9 +35,9 @@ const WITH_ROLE_SQL = `
     left join admin_groups g on g.id = m.group_id
 `;
 
-type RawWithRole = AdminRow & { group_names: string[]; group_roles: Role[] };
+export type RawWithRole = AdminRow & { group_names: string[]; group_roles: Role[] };
 
-function withEffectiveRole(row: RawWithRole): AdminWithRole {
+export function withEffectiveRole(row: RawWithRole): AdminWithRole {
   const { group_roles, ...rest } = row;
   return { ...rest, effective_role: row.active ? highestRole([row.role, ...group_roles]) : null };
 }
@@ -53,6 +54,12 @@ export async function listAdmins(db?: Queryable): Promise<AdminWithRole[]> {
     db,
   );
   return rows.map(withEffectiveRole);
+}
+
+/** Owners who can sign in. The demo's personas can't where the database isn't marked as a demo. */
+export async function ownersLeft(db?: Queryable): Promise<AdminWithRole[]> {
+  const demo = await getSetting('demo_data', db);
+  return (await listAdmins(db)).filter((a) => a.effective_role === 'owner' && (demo || a.source !== 'demo'));
 }
 
 export interface GroupRow {

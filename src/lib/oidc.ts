@@ -41,6 +41,16 @@ function unseal(raw: string | undefined): PendingLogin | null {
   return value.exp > Date.now() ? value : null;
 }
 
+/**
+ * Where to go after signing in: a page of this console, whatever the link said. Browsers read "/\\" and
+ * "/<tab>/" as "//", the start of another site's address, so what counts is where it leads in the end.
+ */
+export function returnAddress(to: string): string {
+  const home = new URL('/', config.appUrl);
+  const url = URL.parse(to, home);
+  return (url?.origin === home.origin ? url : home).href;
+}
+
 /** Builds the Entra authorize URL (auth code + PKCE S256 + state + nonce) and stores the secrets in a signed cookie. */
 export async function beginLogin(returnTo = '/'): Promise<URL> {
   const cfg = await entraConfig();
@@ -49,7 +59,7 @@ export async function beginLogin(returnTo = '/'): Promise<URL> {
     verifier,
     state: client.randomState(),
     nonce: client.randomNonce(),
-    returnTo: returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/',
+    returnTo: returnAddress(returnTo),
     exp: Date.now() + STATE_TTL_S * 1000,
   };
   (await cookies()).set(STATE_COOKIE, seal(pending), {
@@ -76,6 +86,7 @@ export interface VerifiedIdentity {
   objectId: string;
   email: string | null;
   name: string | null;
+  /** In full, and on this console (returnAddress). */
   returnTo: string;
 }
 

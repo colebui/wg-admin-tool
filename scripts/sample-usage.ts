@@ -10,7 +10,8 @@
 import './env';
 import { pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
-import { generateUsage, insertUsageCols, rng, type UsageUser } from './usage-gen';
+import { isMain } from './main';
+import { generateUsage, insertUsageRows, rng, type UsageUser } from './usage-gen';
 
 export const SAMPLE_PREFIX = 'sample-';
 
@@ -38,8 +39,7 @@ export async function addSampleUsage({ days = 90, now = Date.now() } = {}) {
     joined: Math.max(0, Math.min(days - 1, Math.floor((now - u.created_at.getTime()) / 86_400_000))),
     premiumShare: u.plan === 'subscriber' ? 0.45 : 0.2,
   }));
-  const cols = generateUsage(users, rand, { now, days, idPrefix: SAMPLE_PREFIX });
-  const inserted = await insertUsageCols(db, cols);
+  const inserted = await insertUsageRows(db, generateUsage(users, rand, { now, days, idPrefix: SAMPLE_PREFIX }));
   await recordAudit({
     actorType: 'system', actorName: 'sample-usage', action: 'system.bootstrap',
     details: { note: 'Sample usage added for existing app users', users: users.length, events: inserted, days },
@@ -47,7 +47,7 @@ export async function addSampleUsage({ days = 90, now = Date.now() } = {}) {
   return { users: users.length, events: inserted };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const daysArg = args.indexOf('--days');
   const days = daysArg >= 0 ? Number(args[daysArg + 1]) : 90;
@@ -56,5 +56,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     : (Number.isInteger(days) && days >= 2 && days <= 365
         ? addSampleUsage({ days }).then((r) => console.log(`added ${r.events} sample usage events for ${r.users} users`))
         : Promise.reject(new Error('--days must be a whole number from 2 to 365')));
-  run.catch((err) => { console.error(err.message ?? err); process.exitCode = 1; }).finally(closePool);
+  run.catch((err) => { console.error(err.message || err); process.exitCode = 1; }).finally(closePool);
 }

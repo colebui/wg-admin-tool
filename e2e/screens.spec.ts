@@ -1,0 +1,362 @@
+import { test, expect, type Page } from '@playwright/test';
+import { complaints, PAGES, signIn } from './helpers';
+
+test('Discover says why a place is trending, and filters by city', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.getByRole('link', { name: 'Discover' }).first().click();
+  const places = page.locator('details.hot');
+  await expect(places.first()).toBeVisible();
+  await places.first().locator('summary').click();
+  await expect(places.first().getByText('Why', { exact: true })).toBeVisible();
+
+  const city = page.getByRole('group', { name: 'Filter places' }).getByRole('button').nth(1);
+  const count = Number(await city.locator('span').textContent());
+  await city.click();
+  await expect(city).toHaveAttribute('aria-pressed', 'true');
+  await expect(places).toHaveCount(count);
+});
+
+test('an editor takes an event out of the app and brings it back, both on the record', async ({ page }) => {
+  await signIn(page, 'editor');
+  await page.goto('/discover?show=events');
+  const hide = page.getByRole('button', { name: /^Hide / }).first();
+  const title = (await hide.getAttribute('aria-label'))!.replace('Hide ', '');
+  const takeOut = async () => {
+    await page.getByRole('button', { name: `Hide ${title}` }).first().click();
+    await page.getByLabel('Reason').fill('The bar stopped doing this');
+    await page.getByRole('button', { name: 'Hide event' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+  const bringBack = page.getByRole('button', { name: /^Bring back / });
+  await takeOut();
+  await page.getByRole('button', { name: /^Hidden / }).click();
+  for (let n = await bringBack.count(); n > 0; n--) {
+    await expect(bringBack).toHaveCount(n);
+    await bringBack.first().click();
+  }
+  // With the last one back the list shows all of them again, and still does when the next one is hidden.
+  await expect(bringBack).toHaveCount(0);
+  const events = await page.locator('.event-row').count();
+  await takeOut();
+  await expect(bringBack).toHaveCount(1);
+  await expect(page.locator('.event-row')).toHaveCount(events);
+  await bringBack.click();
+  await expect(bringBack).toHaveCount(0);
+
+  await page.goto('/audit?action=event.');
+  const [back, hidden] = [page.locator('details.admin-row').nth(0), page.locator('details.admin-row').nth(1)];
+  await expect(back).toContainText('event.unhide');
+  await expect(hidden).toContainText('event.hide');
+  await hidden.locator('summary').click();
+  await expect(hidden).toContainText('The bar stopped doing this');
+
+  // World Guide's own log has it too, with the event's name.
+  await page.goto('/audit?log=app&action=event.');
+  await expect(page.locator('details.admin-row').nth(0)).toContainText(`event.unhide · ${title}`);
+  await expect(page.locator('details.admin-row').nth(1)).toContainText(`event.hide · ${title}`);
+});
+
+test('what went wrong with bringing an event back opens nothing later on', async ({ page, context }) => {
+  await signIn(page, 'editor');
+  await page.goto('/discover?show=events');
+  const titles = await page.getByRole('button', { name: /^Hide / }).evaluateAll((all) => [...new Set(all.map((b) => b.getAttribute('aria-label')!.replace('Hide ', '')))]);
+  const [first, second] = [titles[0]!, titles[1]!];
+  const button = (on: Page, what: 'Hide' | 'Bring back', title: string) => on.getByRole('button', { name: `${what} ${title}`, exact: true }).first();
+  const takeOut = async (title: string) => {
+    await button(page, 'Hide', title).click();
+    await page.getByRole('button', { name: 'Hide event' }).click();
+    await expect(button(page, 'Bring back', title)).toBeVisible();
+  };
+  await takeOut(first);
+  await page.route('**/*', (route) => (route.request().method() === 'POST' ? route.abort() : route.fallback()));
+  await button(page, 'Bring back', first).click();
+  await expect(page.getByText('The server didn’t answer')).toBeVisible();
+  await page.unroute('**/*');
+
+  // It comes back another way, and this page finds out with the next thing that is done here.
+  const other = await context.newPage();
+  await other.goto('/discover?show=events');
+  await button(other, 'Bring back', first).click();
+  await expect(button(other, 'Bring back', first)).toHaveCount(0);
+  await takeOut(second);
+  await expect(button(page, 'Hide', first)).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText('The server didn’t answer')).toHaveCount(0);
+  await button(page, 'Bring back', second).click();
+  await expect(button(page, 'Bring back', second)).toHaveCount(0);
+});
+
+test('the arrow keys go through every row of search, down and up', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  const rows = await page.getByRole('option').allTextContents();
+  const picked = page.locator('.finder-hit[data-active="true"]');
+  for (const key of ['ArrowDown', 'ArrowUp']) {
+    const seen: string[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      seen.push((await picked.textContent())!);
+      await page.keyboard.press(key);
+    }
+    expect(seen, key).toEqual(key === 'ArrowDown' ? rows : [rows[0], ...rows.slice(1).reverse()]);
+  }
+});
+
+test('search finds a place from the keyboard and opens it', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.keyboard.press('Control+k');
+  const box = page.getByRole('combobox', { name: 'Search' });
+  await expect(box).toBeFocused();
+  await box.fill('karaoke');
+  await expect(page.getByRole('option', { name: /Thursday karaoke/ })).toBeVisible();
+  await box.press('Enter');
+  await expect(page).toHaveURL(/\/discover#place-/);
+  await expect(page.locator('details.hot[open]')).toContainText('Karaoke');
+
+  // A viewer always sees masked data, so searching for a person by email finds nobody.
+  await page.keyboard.press('/');
+  await box.fill('mail.example');
+  await expect(page.getByText('Nothing matches “mail.example”.')).toBeVisible();
+});
+
+test('nothing typed into search is lost, and Return opens what the words on screen find', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.goto('/connections');
+  await page.waitForLoadState('networkidle');
+  // No pause between the shortcut and the first letter, on a page where search was never open.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('glasshouse');
+  const box = page.getByRole('combobox', { name: 'Search' });
+  await expect(box).toHaveValue('glasshouse');
+  await page.keyboard.press('Escape');
+
+  // On a slow connection, the results of the first two letters are still listed when Return is pressed.
+  await page.route('**/api/search', async (route) => {
+    await new Promise((done) => setTimeout(done, 300));
+    await route.fallback();
+  });
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('ra');
+  await expect(page.getByRole('option').filter({ hasNotText: 'Trending places' }).first()).toBeVisible();
+  const before = await page.getByRole('option').first().textContent();
+  await page.keyboard.type('men');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/discover#place-/);
+  await expect(page.locator('details.hot[open]')).toContainText('Ramen');
+  expect(before).not.toContain('Ramen');
+
+  // A row picked with the arrows is the one that opens, also while newer results are on their way.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('kar');
+  await expect(page.getByRole('option').nth(2)).toBeVisible();
+  await page.keyboard.type('aoke');
+  await page.keyboard.press('ArrowDown');
+  const picked = await page.locator('.finder-hit[data-active="true"]').getAttribute('href');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => location.pathname + location.search + location.hash)).toBe(picked);
+
+  await page.route('**/api/search', (route) => route.abort());
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('events');
+  await expect(page.getByText('Search didn’t answer.')).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Events at places' })).toBeVisible();
+});
+
+test('search opens a place or an event on the page that is already open', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.goto('/discover');
+  await page.waitForLoadState('networkidle');
+  const open = page.locator('details.hot[open]');
+  for (const place of ['Ninth Lantern', 'Glasshouse']) {
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type(place);
+    await expect(page.getByRole('option', { name: new RegExp(place) }).first()).toBeVisible();
+    if (place === 'Glasshouse') await page.getByRole('option', { name: new RegExp(place) }).first().click();
+    else await page.keyboard.press('Enter');
+    await expect(open).toHaveCount(1);
+    await expect(open).toContainText(place);
+  }
+  await page.goBack();
+  await expect(open).toContainText('Ninth Lantern');
+
+  await page.goto('/discover?show=events');
+  await page.waitForLoadState('networkidle');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('karaoke');
+  await page.getByRole('option', { name: /Thursday karaoke.*Thursday/ }).first().click();
+  await expect(page.locator('.event-row[data-target="true"]')).toContainText('karaoke');
+});
+
+test('a page someone comes back to after a minute is asked for again', async ({ page }) => {
+  await page.clock.install();
+  await signIn(page, 'viewer');
+  await page.goto('/users');
+  const asked: string[] = [];
+  page.on('request', (r) => new URL(r.url()).pathname === '/users' && asked.push(r.url()));
+  const leaveAndReturn = async () => {
+    await page.getByRole('link', { name: 'Connections' }).first().click();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'App users' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+  };
+  await leaveAndReturn();
+  expect(asked).toHaveLength(0);
+  await page.clock.fastForward('01:30');
+  await leaveAndReturn();
+  await expect.poll(() => asked.length).toBe(1);
+  await leaveAndReturn(); // the new copy is young again
+  expect(asked).toHaveLength(1);
+});
+
+test('without an answer from the server, a page someone comes back to stays as it is', async ({ page, context }) => {
+  await page.clock.install();
+  await signIn(page, 'viewer');
+  await page.goto('/users');
+  await page.getByRole('link', { name: 'Connections' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+  await page.clock.fastForward('01:30');
+  const stays = async (answer: Promise<unknown>) => {
+    await page.goBack();
+    await answer;
+    await page.waitForTimeout(300); // Next.js would be on its way to the browser's error page by now
+    await expect(page.getByRole('heading', { name: 'App users' })).toBeVisible();
+    await expect(page.locator('a.list-row').first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Overview' }).first()).toBeVisible();
+    await page.goForward();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+  };
+  await context.setOffline(true);
+  await stays(page.waitForEvent('requestfailed'));
+  await context.setOffline(false);
+  await page.route('**/*', (route) => route.fulfill({ status: 502, body: 'Bad Gateway' })); // the server is starting again behind its proxy
+  await stays(page.waitForResponse((r) => r.status() === 502));
+  await page.unroute('**/*');
+
+  const renewed = page.waitForResponse((r) => new URL(r.url()).pathname === '/users');
+  await page.goBack();
+  expect((await renewed).status()).toBe(200);
+});
+
+test('a page that is renewed keeps the city and the place someone has picked', async ({ page }) => {
+  await page.clock.install();
+  await signIn(page, 'viewer');
+  await page.locator('a[href^="/discover#place-"]').first().click();
+  const places = page.locator('details.hot');
+  const open = page.locator('details.hot[open]');
+  await expect(open).toHaveCount(1);
+  const linked = await open.getAttribute('id');
+  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await page.clock.fastForward('01:30');
+
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route((url) => url.pathname === '/discover', (route) => held.then(() => route.fallback()));
+  await page.goBack();
+  const city = page.getByRole('group', { name: 'Filter places' }).getByRole('button').nth(1);
+  await city.click();
+  await places.locator(`xpath=self::*[@id!="${linked}"]`).first().locator('summary').click();
+  const picked = await open.getAttribute('id');
+  expect(picked).not.toBe(linked);
+  const renewed = page.waitForResponse((r) => new URL(r.url()).pathname === '/discover');
+  answer();
+  await (await renewed).finished();
+  await page.waitForTimeout(300);
+  await expect(city).toHaveAttribute('aria-pressed', 'true');
+  await expect(open).toHaveCount(1);
+  await expect(open).toHaveAttribute('id', picked!);
+});
+
+test('every chart is also a table, and can be read with the keyboard', async ({ page }) => {
+  await signIn(page, 'viewer');
+  const chart = page.getByRole('img', { name: /^Daily spend/ });
+  await chart.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('.tooltip')).toContainText('Total');
+  await page.getByRole('button', { name: 'Table' }).first().click();
+  await expect(page.locator('.chart-table tbody tr')).toHaveCount(30);
+});
+
+test('Connections lists what World Guide talks to, and names no key', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.goto('/connections');
+  for (const name of ['Cloud Firestore', 'Anthropic (Claude)', 'ElevenLabs', 'Google Places', 'Microsoft Entra ID sign-in']) await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+  expect(await page.content()).not.toMatch(/sk-[A-Za-z0-9]|AIza[A-Za-z0-9_-]{10}|postgres(ql)?:\/\//);
+});
+
+test('an address that leads nowhere says so', async ({ page }) => {
+  await signIn(page, 'owner');
+  for (const [path, status] of [['/users/nobody-has-this-id', 404], ['/users/%25E0%25A4', 404], ['/performance/not-a-trace', 404], ['/nowhere', 404]] as const) {
+    expect((await page.request.get(path)).status(), path).toBe(status);
+  }
+  expect((await page.request.get('/users/%E0%A4%A')).status(), 'broken encoding').toBeLessThan(500);
+});
+
+test('no page breaks its own security policy or logs an error', async ({ page }) => {
+  const list = complaints(page);
+  await signIn(page, 'owner');
+  for (const path of [...PAGES, '/audit', '/audit?log=app']) {
+    await page.goto(path);
+    await expect(page.locator('main h1').first()).toBeVisible();
+  }
+  for (const list of ['/users', '/performance']) {
+    await page.goto(list);
+    await page.locator(`a[href^="${list}/"]`).first().click();
+    await expect(page.locator('main h1, main h2').first()).toBeVisible();
+    await page.waitForLoadState('networkidle');
+  }
+  expect(list).toEqual([]);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('no page is wider than a small screen, and nothing is cut off by its card', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await signIn(page, 'owner');
+    const cdp = await page.context().newCDPSession(page);
+    const user = await page.request.get('/users').then(async (r) => (await r.text()).match(/href="(\/users\/[^"?]+)"/)![1]!);
+    const trace = await page.request.get('/performance').then(async (r) => (await r.text()).match(/href="(\/performance\/[0-9a-f]{32})"/)![1]!);
+    for (const path of [...PAGES, '/audit', '/audit?log=app', user, trace]) {
+      await page.goto(path);
+      await expect(page.locator('main h1').first()).toBeVisible();
+      expect((await cdp.send('Page.getLayoutMetrics')).cssContentSize.width, path).toBe(360);
+      // A list hides what sticks out of it, so the page doesn't get wider by that.
+      const cutOff = await page.evaluate(() => [...document.querySelectorAll('.card, .list')].flatMap((box) => {
+        const edge = box.getBoundingClientRect().right;
+        return [...box.querySelectorAll('.btn, .badge, strong, .footnote, .caption, dt, dd')]
+          .filter((el) => !el.closest('dialog, .table-wrap') && el.getClientRects().length && el.getBoundingClientRect().right > edge + 0.5)
+          .map((el) => el.textContent);
+      }));
+      expect(cutOff, path).toEqual([]);
+    }
+  });
+
+  test('a tap on a chart shows the numbers of that day, inside the chart, until the next tap elsewhere', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await signIn(page, 'viewer');
+    const chart = page.getByRole('img', { name: /^Daily spend/ });
+    await chart.scrollIntoViewIfNeeded();
+    const box = (await chart.boundingBox())!;
+    const tooltip = page.locator('.tooltip');
+    for (const at of [0.2, 0.5, 0.55, 0.95]) {
+      await page.touchscreen.tap(box.x + box.width * at, box.y + 60);
+      await expect(tooltip).toBeVisible();
+      const t = (await tooltip.boundingBox())!;
+      expect(t.x, `left edge at ${at}`).toBeGreaterThanOrEqual(box.x - 1);
+      expect(t.x + t.width, `right edge at ${at}`).toBeLessThanOrEqual(box.x + box.width + 1);
+    }
+    await page.getByRole('heading', { name: 'Daily spend' }).tap();
+    await expect(tooltip).toHaveCount(0);
+  });
+
+  test('the tab bar and search reach everything', async ({ page }) => {
+    await signIn(page, 'owner');
+    await page.locator('nav.tabbar, .tabbar').getByRole('link', { name: 'Discover' }).tap();
+    await expect(page.getByRole('heading', { name: 'Discover' })).toBeVisible();
+    await page.getByRole('button', { name: 'Search' }).tap();
+    await page.getByRole('option', { name: 'Connections' }).tap();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+  });
+});

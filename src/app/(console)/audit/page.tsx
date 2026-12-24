@@ -1,127 +1,147 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
-import { requirePagePermission } from '@/lib/session';
-import { listAudit, type AuditFilter, type AuditRow } from '@/lib/audit';
-import { maskJson, mask } from '@/lib/mask';
+import { requirePagePermission, type Session } from '@/lib/session';
+import { auditActor, auditHashes, auditTarget, listAudit, type AuditFilter } from '@/lib/audit';
+import { appAuditLog, type AppAuditRow } from '@/lib/spend';
+import { maskDetails } from '@/lib/mask';
+import { typed } from '@/lib/text';
 import { dateTime, ago } from '@/lib/format';
+import { PageHead } from '@/components/PageHead';
+import { FilterForm } from '@/components/FilterForm';
 import { Segmented } from '@/components/Segmented';
+import { AuditList, type AuditItem } from '@/components/AuditList';
 import { VerifyChainButton } from '@/components/ActionForms';
-import { IconDownload, IconSearch, IconShield, IconKey, IconPerson, IconUsers, IconLock, IconRefresh, IconEyeSlash, IconWarning, IconList, IconChevron } from '@/components/Icons';
+import { IconDownload, IconSearch } from '@/components/Icons';
 
 export const metadata = { title: 'Audit log' };
 
-const CATEGORIES = [
-  { value: '', label: 'All actions' },
-  { value: 'auth.', label: 'Sign-ins' },
-  { value: 'scim.', label: 'SCIM provisioning' },
-  { value: 'admin.', label: 'Admin roles' },
-  { value: 'group.', label: 'Group mappings' },
-  { value: 'appuser.', label: 'App users' },
-  { value: 'token.', label: 'Tokens' },
-  { value: 'privacy.', label: 'Privacy mode' },
-  { value: 'access.', label: 'Access denied' },
-  { value: 'sync.', label: 'Sync' },
-  { value: 'audit.', label: 'Audit log' },
-];
+const PAGE = 60;
+type Category = { value: string; label: string };
+const LOGS = {
+  dashboard: {
+    label: 'Dashboard',
+    about: 'Every admin action, sign-in, SCIM change and denied attempt. Append-only and hash-chained, so editing or deleting an entry breaks verification.',
+    search: 'Search actor, target or action',
+    // Names and addresses of people are left out of it then (listAudit).
+    masked: 'Action or id (privacy mode)',
+    categories: [
+      { value: '', label: 'All actions' },
+      { value: 'auth.', label: 'Sign-ins' },
+      { value: 'scim.', label: 'SCIM provisioning' },
+      { value: 'admin.', label: 'Admin roles' },
+      { value: 'group.', label: 'Group mappings' },
+      { value: 'appuser.', label: 'App users' },
+      { value: 'trace.', label: 'Traces opened' },
+      { value: 'event.', label: 'Local events' },
+      { value: 'settings.', label: 'Dashboard settings' },
+      { value: 'token.', label: 'Tokens' },
+      { value: 'privacy.', label: 'Privacy mode' },
+      { value: 'access.', label: 'Access denied' },
+      { value: 'sync.', label: 'Sync' },
+      { value: 'audit.', label: 'Audit log' },
+    ],
+  },
+  app: {
+    label: 'World Guide',
+    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events and spending limits.',
+    search: 'Search action, uid or event',
+    masked: 'Search action, uid or event',
+    categories: [
+      { value: '', label: 'All actions' },
+      { value: 'account.', label: 'Accounts' },
+      { value: 'subscription.', label: 'Subscriptions' },
+      { value: 'trial.', label: 'Trial resets' },
+      { value: 'event.', label: 'Local events' },
+      { value: 'budget.', label: 'Spending limits' },
+    ],
+  },
+} as const satisfies Record<string, { label: string; about: string; search: string; masked: string; categories: readonly Category[] }>;
 
-function iconFor(action: string) {
-  if (action.startsWith('scim.group') || action.startsWith('group.')) return <IconUsers />;
-  if (action.startsWith('scim.') || action.startsWith('admin.')) return <IconShield />;
-  if (action.startsWith('token.')) return <IconKey />;
-  if (action.startsWith('auth.')) return <IconPerson />;
-  if (action.startsWith('access.')) return <IconLock />;
-  if (action.startsWith('sync.')) return <IconRefresh />;
-  if (action.startsWith('privacy.')) return <IconEyeSlash />;
-  return <IconList />;
+const PURSE: Record<string, string> = { ai: 'AI', google: 'Google Maps' };
+
+/** What an entry of the app's own log was about: a person, an event, or a spending limit. */
+function appTarget(e: AppAuditRow, session: Session): string | null {
+  if (e.target_uid) return session.mask(e.target_uid, 'id');
+  const d = e.details;
+  if (e.action.startsWith('budget.')) return `${PURSE[String(d.purse)] ?? String(d.purse)}, ${String(d.percent)}% of a ${String(d.period)}’s limit`;
+  return typeof d.title === 'string' ? d.title : null;
 }
 
-function describe(r: AuditRow, privacy: boolean) {
-  const target = r.target_name
-    ? privacy ? mask(r.target_name, r.target_name.includes('@') ? 'email' : r.target_type === 'group' || r.target_type === 'token' ? 'text' : 'name') : r.target_name
-    : r.target_id ? (privacy && r.target_type !== 'permission' ? mask(r.target_id, 'id') : r.target_id) : null;
-  // Group and token names are org structure, not personal data: show them.
-  const shownTarget = r.target_type === 'group' || r.target_type === 'token' || r.target_type === 'world_guide' ? r.target_name ?? target : target;
-  return shownTarget;
-}
+const appItem = (e: AppAuditRow, session: Session): AuditItem => ({
+  id: e.id, action: e.action, target: appTarget(e, session), outcome: e.action === 'budget.reached' ? 'failure' : 'success', ago: ago(e.occurred_at),
+  by: e.actor_type === 'admin' ? `Admin · ${session.mask(e.actor_email ?? e.actor_id, e.actor_email ? 'email' : 'id')}` : e.actor_type === 'system' ? `System · ${e.actor_id ?? 'backend'}` : 'The user',
+  facts: [['Time', dateTime(e.occurred_at)], ['Source', e.source ?? '—'], ['Details', JSON.stringify(maskDetails(e.action, e.details, session.privacy), null, 2)]],
+});
 
-export default async function AuditPage({ searchParams }: { searchParams: Promise<{ q?: string; action?: string; outcome?: string; before?: string }> }) {
+type Params = { log?: string; q?: string; action?: string; outcome?: string; before?: string };
+
+export default async function AuditPage({ searchParams }: { searchParams: Promise<Params> }) {
   const session = await requirePagePermission('audit:read', '/audit');
   const sp = await searchParams;
-  const outcome = sp.outcome === 'denied' || sp.outcome === 'failure' || sp.outcome === 'success' ? sp.outcome : undefined;
-  const filter: AuditFilter = { q: sp.q?.trim() || undefined, action: sp.action || undefined, outcome, before: sp.before ? Number(sp.before) : undefined, limit: 60 };
-  const rows = await listAudit(filter);
+  const log = sp.log === 'app' ? 'app' : 'dashboard';
+  const { about, search, masked, categories } = LOGS[log];
+  const q = typed(sp.q, 100);
+  const action = typed(sp.action, 100);
+  const outcome = log === 'dashboard' && (sp.outcome === 'denied' || sp.outcome === 'failure' || sp.outcome === 'success') ? sp.outcome : undefined;
   const p = session.privacy;
-  const qs = (patch: Record<string, string | undefined>) => {
-    const merged = { q: filter.q, action: filter.action, outcome, ...patch };
-    return new URLSearchParams(Object.entries(merged).filter(([, v]) => v) as [string, string][]).toString();
-  };
+
+  let items: AuditItem[];
+  let older: string | undefined;
+  if (log === 'app') {
+    const before = sp.before && !Number.isNaN(Date.parse(sp.before)) ? new Date(sp.before) : undefined;
+    const rows = await appAuditLog({ q, action, before, limit: PAGE });
+    items = rows.map((e) => appItem(e, session));
+    if (rows.length === PAGE) older = rows.at(-1)!.occurred_at.toISOString();
+  } else {
+    const filter: AuditFilter = { q, action, outcome, before: /^\d{1,15}$/.test(sp.before ?? '') ? Number(sp.before) : undefined, limit: PAGE };
+    const rows = await listAudit(filter, p);
+    items = rows.map((r): AuditItem => ({
+      id: String(r.id), number: `#${r.id}`, action: r.action, target: auditTarget(r, p), outcome: r.outcome, ago: ago(r.occurred_at),
+      by: `${r.actor_type === 'scim' ? 'SCIM · ' : r.actor_type === 'system' ? 'System · ' : ''}${auditActor(r, p)}`,
+      facts: [
+        ['Time', dateTime(r.occurred_at)], ['IP', session.mask(r.ip, 'ip') || '—'], ['User agent', r.user_agent ?? '—'],
+        ['Details', JSON.stringify(maskDetails(r.action, r.details, p), null, 2)], ['Hash', auditHashes(r, p).hash], ['Previous', auditHashes(r, p).previous],
+      ],
+    }));
+    if (rows.length === PAGE) older = String(rows.at(-1)!.id);
+  }
+  const qs = (patch: Record<string, string | undefined>) =>
+    new URLSearchParams(Object.entries({ log: log === 'app' ? log : undefined, q, action, outcome, ...patch }).filter(([, v]) => v) as [string, string][]).toString();
 
   return (
     <>
-      <div className="page-head enter">
-        <div>
-          <h1 className="large-title">Audit log</h1>
-          <p className="subhead">Every admin action, sign-in, SCIM change and denied attempt. Entries are append-only and hash-chained, so editing or deleting one breaks verification.</p>
-        </div>
+      <PageHead title="Audit log" about={about}>
         <div className="row wrap">
-          <VerifyChainButton />
-          <a className="btn" href={`/api/audit/export?${qs({})}`}><IconDownload /> Export CSV</a>
+          {log === 'dashboard' ? <><VerifyChainButton /><a className="btn" href={`/api/audit/export?${qs({})}`}><IconDownload /> Export CSV</a></> : null}
+          <Segmented label="Log" value={log} options={[
+            { value: 'dashboard', label: LOGS.dashboard.label, href: '/audit' },
+            { value: 'app', label: LOGS.app.label, href: '/audit?log=app' },
+          ]} />
         </div>
-      </div>
+      </PageHead>
 
       <div className="row wrap enter" style={{ marginBottom: 14, '--i': 1 } as CSSProperties}>
-        <form className="row wrap" role="search">
-          <span className="search"><IconSearch /><input className="input" name="q" defaultValue={filter.q} placeholder="Search actor, target or action" aria-label="Search audit log" /></span>
-          <select className="select" name="action" defaultValue={filter.action ?? ''} aria-label="Action type">
-            {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+        <FilterForm key={log} applied={{ q: q ?? '', action: action ?? '' }} action="/audit" className="row wrap" role="search" prefetch={false}>
+          {log === 'app' ? <input type="hidden" name="log" value="app" /> : null}
+          <span className="search"><IconSearch /><input className="input" name="q" defaultValue={q} placeholder={p ? masked : search} aria-label="Search audit log" /></span>
+          <select className="select" name="action" defaultValue={action ?? ''} aria-label="Action type">
+            {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           {outcome ? <input type="hidden" name="outcome" value={outcome} /> : null}
           <button className="btn">Filter</button>
-        </form>
+        </FilterForm>
         <span className="spacer" />
-        <Segmented label="Outcome" value={outcome ?? 'all'} options={[
-          { value: 'all', label: 'All', href: `/audit?${qs({ outcome: undefined })}` },
-          { value: 'denied', label: 'Denied', href: `/audit?${qs({ outcome: 'denied' })}` },
-          { value: 'failure', label: 'Failed', href: `/audit?${qs({ outcome: 'failure' })}` },
-        ]} />
+        {log === 'dashboard' ? (
+          <Segmented label="Outcome" value={outcome ?? 'all'} options={[
+            { value: 'all', label: 'All', href: `/audit?${qs({ outcome: undefined })}` },
+            { value: 'denied', label: 'Denied', href: `/audit?${qs({ outcome: 'denied' })}` },
+            { value: 'failure', label: 'Failed', href: `/audit?${qs({ outcome: 'failure' })}` },
+          ]} />
+        ) : null}
       </div>
 
-      <div className="list enter" style={{ '--i': 2 } as CSSProperties}>
-        {rows.map((r) => {
-          const target = describe(r, p);
-          const actor = r.actor_type === 'admin' && r.actor_name ? (p ? mask(r.actor_name, r.actor_name.includes('@') ? 'email' : 'name') : r.actor_name) : r.actor_name ?? r.actor_type;
-          return (
-            <details key={r.id} className="admin-row">
-              <summary className="list-row indent" style={{ cursor: 'pointer', listStyle: 'none' }}>
-                <span className="avatar" style={{ background: r.outcome === 'success' ? 'var(--accent-soft)' : r.outcome === 'denied' ? 'var(--bad-soft)' : 'var(--warn-soft)', color: r.outcome === 'success' ? 'var(--accent-text)' : r.outcome === 'denied' ? 'var(--bad)' : 'var(--warn)' }}>
-                  {r.outcome === 'success' ? iconFor(r.action) : <IconWarning />}
-                </span>
-                <div className="list-main">
-                  <strong><span className="mono" style={{ fontSize: '0.86em' }}>{r.action}</span>{target ? <span className="muted" style={{ fontWeight: 400 }}> · {target}</span> : null}</strong>
-                  <span className="footnote">{r.actor_type === 'scim' ? 'SCIM · ' : r.actor_type === 'system' ? 'System · ' : ''}{actor} · {ago(r.occurred_at)}</span>
-                </div>
-                {r.outcome !== 'success' ? <span className={`badge ${r.outcome === 'denied' ? 'bad' : 'warn'}`}>{r.outcome === 'denied' ? 'Denied' : 'Failed'}</span> : null}
-                <span className="caption mono" title={r.hash}>#{r.id}</span>
-                <IconChevron className="chev disclosure" />
-              </summary>
-              <div style={{ padding: '0 16px 16px 62px' }} className="stack">
-                <dl className="kv">
-                  <dt>Time</dt><dd>{dateTime(r.occurred_at)}</dd>
-                  <dt>IP</dt><dd className="mono">{r.ip ? (p ? mask(r.ip, 'ip') : r.ip) : '—'}</dd>
-                  <dt>User agent</dt><dd>{r.user_agent ?? '—'}</dd>
-                  <dt>Details</dt><dd><pre className="mono" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{JSON.stringify(maskJson(r.details, p), null, 2)}</pre></dd>
-                  <dt>Hash</dt><dd className="mono" style={{ wordBreak: 'break-all' }}>{r.hash}</dd>
-                  <dt>Previous</dt><dd className="mono" style={{ wordBreak: 'break-all' }}>{r.prev_hash ?? 'genesis'}</dd>
-                </dl>
-              </div>
-            </details>
-          );
-        })}
-        {rows.length === 0 ? <div className="empty"><IconList /><span>No entries match.</span></div> : null}
-      </div>
-      {rows.length === 60 ? (
-        <div style={{ marginTop: 14 }}><Link className="btn" href={`/audit?${qs({ before: String(rows.at(-1)!.id) })}`}>Older entries</Link></div>
-      ) : null}
+      <div className="enter" style={{ '--i': 2 } as CSSProperties}><AuditList items={items} /></div>
+      {older ? <div style={{ marginTop: 14 }}><Link className="btn" prefetch={false} href={`/audit?${qs({ before: older })}`}>Older entries</Link></div> : null}
     </>
   );
 }

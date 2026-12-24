@@ -1,4 +1,5 @@
-import { ViewTransition } from 'react';
+import { Suspense } from 'react';
+import Link from 'next/link';
 import { requireSession } from '@/lib/session';
 import { config } from '@/lib/config';
 import { ROLE_LABEL } from '@/lib/rbac';
@@ -6,37 +7,58 @@ import { adminLabel } from '@/lib/admins';
 import { mask } from '@/lib/mask';
 import { SidebarNav, TabBar, type NavItem } from '@/components/NavLinks';
 import { TopBar } from '@/components/TopBar';
+import { SearchButton, SearchHost, SearchTab } from '@/components/Search';
+import { SpeedMeter } from '@/components/SpeedMeter';
+import { ConsoleShown } from '@/components/ConsoleMemory';
+import { IntroGate } from '@/components/IntroGate';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { PrivacyToggle } from '@/components/PrivacyToggle';
 import { Avatar } from '@/components/Avatar';
-import { IconChart, IconGear, IconGlobe, IconList, IconLogout, IconPulse, IconShield, IconUsers } from '@/components/Icons';
-import { signOut } from '../actions';
+import { BrandMark, IconBell, IconCalendar, IconChart, IconCompass, IconFlame, IconGear, IconList, IconLogout, IconPlug, IconPulse, IconShield, IconUsers } from '@/components/Icons';
+import { SignOutForm } from '@/components/SignOutForm';
+import { ErrorReady } from './error';
 
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const session = await requireSession();
-  const items: NavItem[] = [
+  const main: NavItem[] = [
     { href: '/', label: 'Overview', icon: <IconChart /> },
-    { href: '/users', label: 'Users', icon: <IconUsers /> },
+    { href: '/discover', label: 'Discover', icon: <IconCompass /> },
     { href: '/performance', label: 'Performance', icon: <IconPulse /> },
-    // On phones Admins is reached from Settings, to keep the tab bar at five items.
-    { href: '/admins', label: 'Admins', icon: <IconShield />, tab: false },
+    { href: '/users', label: 'Users', icon: <IconUsers /> },
+  ];
+  // On phones these are reached from Settings and from search, which keeps the tab bar at four tabs.
+  const manage: NavItem[] = [
+    { href: '/connections', label: 'Connections', icon: <IconPlug /> },
+    { href: '/admins', label: 'Admins', icon: <IconShield /> },
     ...(session.can('audit:read') ? [{ href: '/audit', label: 'Audit', icon: <IconList /> }] : []),
     { href: '/settings', label: 'Settings', icon: <IconGear /> },
   ];
+  const words: Record<string, string> = {
+    '/': 'home spend cost money credits elevenlabs jobs', '/performance': 'speed latency traces slow errors 10x', '/users': 'people accounts budget trial',
+    '/connections': 'api database mcp services keys health', '/admins': 'roles groups scim', '/audit': 'log history', '/settings': 'sync token sso entra privacy sign out',
+  };
+  const pages = [
+    ...main, ...manage,
+    { href: '/discover', label: 'Trending places', icon: <IconFlame /> },
+    { href: '/discover?show=events', label: 'Events at places', icon: <IconCalendar /> },
+    { href: '/discover?show=alerts', label: 'Walking alerts', icon: <IconBell /> },
+  ].map((p) => ({ ...p, words: words[p.href] }));
+
   const name = adminLabel(session.admin);
   const shownName = session.privacy ? mask(name, 'name') : name;
-  const lockReason = config.forcePrivacyMode
-    ? 'Locked on by the server (FORCE_PRIVACY_MODE)'
-    : 'Viewers always see masked data';
+  const lockReason = config.forcePrivacyMode ? 'Locked on by the server (FORCE_PRIVACY_MODE)' : 'Viewers always see masked data';
 
   return (
-    <div className="shell">
+    <div className="shell" data-intro="">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark"><IconGlobe width={18} height={18} /></span>
-          World Guide Admin
+          <span className="brand-mark"><BrandMark /></span>
+          World Guide
         </div>
-        <SidebarNav items={items} />
+        <SearchButton />
+        <nav aria-label="Main" className="stack" style={{ gap: 2 }}><SidebarNav items={main} /></nav>
+        <div className="nav-group" id="nav-manage">Manage</div>
+        <nav aria-labelledby="nav-manage" className="stack" style={{ gap: 2 }}><SidebarNav items={manage} /></nav>
         <div className="nav-spacer" />
         <div className="me">
           <Avatar id={session.admin.id} name={shownName} />
@@ -44,23 +66,27 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             <strong>{shownName}</strong>
             <span className="caption">{ROLE_LABEL[session.role]}</span>
           </div>
-          <form action={signOut}>
+          <SignOutForm>
             <button className="btn plain" aria-label="Sign out" title="Sign out"><IconLogout /></button>
-          </form>
+          </SignOutForm>
         </div>
       </aside>
       <div className="main">
         <TopBar>
           <PrivacyToggle on={session.privacy} locked={session.privacyLocked} reason={lockReason} />
+          <Link href="/settings" className="avatar-link" aria-label="Settings and account"><Avatar id={session.admin.id} name={shownName} /></Link>
         </TopBar>
-        <ViewTransition default="page">
-          <main className="content">
-            <PublicDemoBanner />
-            {children}
-          </main>
-        </ViewTransition>
+        <main className="content">
+          <PublicDemoBanner />
+          {children}
+        </main>
       </div>
-      <TabBar items={items} />
+      <TabBar items={main} search={<SearchTab />} />
+      <SearchHost pages={pages} />
+      <IntroGate />
+      <ConsoleShown />
+      <ErrorReady />
+      <Suspense><SpeedMeter /></Suspense>
     </div>
   );
 }

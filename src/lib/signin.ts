@@ -1,5 +1,5 @@
 import { one, tx, type Queryable } from './db';
-import { getAdmin, type AdminWithRole } from './admins';
+import { getAdmin, ownersLeft, type AdminWithRole } from './admins';
 import { recordAudit } from './audit';
 import type { RequestMeta } from './request';
 
@@ -79,7 +79,8 @@ export async function signInWithIdentity(
       await db.query('update admins set oidc_subject = $1, updated_at = now() where id = $2', [subject, row.id]);
       linked = true;
     }
-    if (isBootstrap && !row.role) {
+    // A role someone gave this account by hand stays, unless nobody is left who could change it.
+    if (isBootstrap && row.role !== 'owner' && (!row.role || !(await ownersLeft(db)).length)) {
       await db.query(`update admins set role = 'owner', updated_at = now() where id = $1`, [row.id]);
     }
 

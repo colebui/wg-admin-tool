@@ -2,19 +2,22 @@
 // Every mutation in the console goes through here. Each action:
 //   1. checks the permission (requirePermission audits and throws when it's missing),
 //   2. validates input, 3. makes the change, 4. writes an audit entry (in the same transaction where possible).
-import { redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { query, one, tx } from '@/lib/db';
+import { changeData, query, one, tx, type Queryable } from '@/lib/db';
 import { config } from '@/lib/config';
 import { ROLES, type Role } from '@/lib/rbac';
-import { listAdmins, getAdmin, adminLabel } from '@/lib/admins';
+import { getAdmin, adminLabel, ownersLeft } from '@/lib/admins';
 import { createToken, revokeToken } from '@/lib/tokens';
 import { verifyAuditChain, recordAudit, type ChainReport } from '@/lib/audit';
-import { WorldGuideApi, syncWorldGuide } from '@/lib/worldguide';
+import { WorldGuideApi, describeSync, liveBackend, syncWorldGuide } from '@/lib/worldguide';
+import { demoSignInOpen } from '@/lib/demo-login';
+import { getSetting, setSetting } from '@/lib/settings';
 import { requestMeta } from '@/lib/request';
 import { allowRequest } from '@/lib/rate-limit';
+import { typed } from '@/lib/text';
 import {
-  auditAs, createSession, destroySession, getSession, requirePermission, ForbiddenError,
+  auditAs, createSession, destroySession, getSession, requirePermission, ForbiddenError, type Session,
 } from '@/lib/session';
 
 export interface ActionState {
@@ -38,7 +41,10 @@ async function guarded(fn: () => Promise<ActionState>): Promise<ActionState> {
     return await fn();
   } catch (err) {
     if (err instanceof ForbiddenError) return fail('You don’t have permission to do that. The attempt was logged.');
-    throw err;
+    unstable_rethrow(err); // a redirect, to the sign-in page for example
+    // As a message in the form. Thrown, it would replace the whole console with an error page.
+    console.error(err);
+    return fail('Something went wrong here. Try again in a moment.');
   }
 }
 
@@ -69,7 +75,7 @@ export async function signOut() {
 }
 
 export async function demoSignIn(formData: FormData) {
-  if (!config.demoLogin) redirect('/login?error=demo_disabled');
+  if (!(await demoSignInOpen())) redirect('/login?error=demo_disabled');
   if (!(await allowRequest('signIn'))) redirect('/login?error=rate_limited');
   const role = parseRole(formData.get('role'));
   if (!role || role === 'invalid') redirect('/login');
@@ -87,16 +93,24 @@ export async function demoSignIn(formData: FormData) {
   redirect('/');
 }
 
+/** What World Guide's backend would write in its own log. Only for the demo, which has no backend. */
+const demoAppLog = (session: Session, action: string, targetUid: string | null, details: object, db: Queryable) =>
+  db.query(
+    `insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, target_uid, source, details)
+     values (gen_random_uuid()::text, now(), $1, 'admin', $2, $3, $4, 'admin_api', $5)`,
+    [action, session.admin.id, session.admin.email, targetUid, details],
+  );
+
 // ---------- App users ----------
 
 export async function setBudget(_: ActionState, formData: FormData): Promise<ActionState> {
   return guarded(async () => {
     const session = await requirePermission('appusers:write', 'appuser.budget');
     const uid = String(formData.get('uid') ?? '');
-    const raw = String(formData.get('budget') ?? '').trim();
+    const raw = typed(formData.get('budget'), 40) ?? '';
     const budget = raw === '' ? null : Number(raw);
     if (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 10_000)) return fail('Enter an amount between $0 and $10,000, or leave it empty.');
-    return tx(async (db) => {
+    return changeData(async (db) => {
       const before = await one<{ monthly_budget_usd: number | null }>('select monthly_budget_usd from app_users where uid = $1 for update', [uid], db);
       if (!before) return fail('User not found.');
       await db.query('update app_users set monthly_budget_usd = $2 where uid = $1', [uid, budget]);
@@ -111,10 +125,10 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
   return guarded(async () => {
     const session = await requirePermission('appusers:write', 'appuser.trial.reset');
     const uid = String(formData.get('uid') ?? '');
-    const reason = String(formData.get('reason') ?? '').trim().slice(0, 200) || undefined;
+    const reason = typed(formData.get('reason'), 200);
     const user = await one<{ used_days: string[]; plan: string }>('select used_days, plan from app_users where uid = $1', [uid]);
     if (!user) return fail('User not found.');
-    const api = WorldGuideApi.fromEnv();
+    const api = await liveBackend();
     let previousUsedDays = user.used_days;
     let simulated = false;
     if (api) {
@@ -124,20 +138,14 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
         await auditAs(session, { action: 'appuser.trial.reset', outcome: 'failure', targetType: 'app_user', targetId: uid, details: { error: (err as Error).message } });
         return fail('World Guide backend refused the reset. See the audit log for details.');
       }
-    } else if (config.demoLogin) {
+    } else if (await getSetting('demo_data')) {
       simulated = true; // demo dataset without a backend: apply locally so the flow can be shown
     } else {
       return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
     }
-    await tx(async (db) => {
+    await changeData(async (db) => {
       await db.query(`update app_users set used_days = '{}' where uid = $1`, [uid]);
-      if (simulated) {
-        await db.query(
-          `insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, target_uid, source, details)
-           values (gen_random_uuid()::text, now(), 'trial.reset', 'admin', $1, $2, $3, 'demo', $4)`,
-          [session.admin.id, session.admin.email, uid, { previousUsedDays, reason: reason ?? null }],
-        );
-      }
+      if (simulated) await demoAppLog(session, 'trial.reset', uid, { previousUsedDays, reason: reason ?? null }, db);
       await auditAs(session, { action: 'appuser.trial.reset', targetType: 'app_user', targetId: uid, details: { previousUsedDays: previousUsedDays.length, reason: reason ?? null, simulated } }, db);
     });
     revalidatePath(`/users/${uid}`);
@@ -145,11 +153,62 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
   });
 }
 
+/** What an ElevenLabs plan allows per month, for the credit meter on Overview. Empty removes it. */
+export async function setCreditLimit(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const session = await requirePermission('appusers:write', 'settings.credits');
+    const raw = (typed(formData.get('monthly'), 40) ?? '').replace(/[,\s]/g, '');
+    const resetDay = Number(typed(formData.get('resetDay'), 40) ?? 1);
+    if (raw !== '' && !/^\d{1,9}$/.test(raw)) return fail('Enter a whole number of credits, or leave it empty.');
+    if (!Number.isInteger(resetDay) || resetDay < 1 || resetDay > 31) return fail('Pick a day of the month from 1 to 31.');
+    const next = raw === '' || Number(raw) === 0 ? null : { monthly: Number(raw), resetDay };
+    await changeData(async (db) => {
+      await setSetting('elevenlabs_credits', next, db);
+      await auditAs(session, { action: 'settings.credits.update', targetType: 'setting', targetId: 'elevenlabs_credits', details: next ?? { removed: true } }, db);
+    });
+    revalidatePath('/');
+    return { ok: next ? `Limit set to ${next.monthly.toLocaleString('en-US')} credits a month` : 'Limit removed' };
+  });
+}
+
+// ---------- Local events ----------
+
+/** Hides an event from everyone using the app, or brings it back. */
+export async function setEventHidden(_: ActionState, formData: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const hidden = formData.get('hidden') === 'true';
+    const action = hidden ? 'event.hide' : 'event.unhide';
+    const session = await requirePermission('events:write', action);
+    const id = String(formData.get('id') ?? '');
+    const reason = typed(formData.get('reason'), 200);
+    const event = await one<{ title: string; place_id: string | null; place_name: string }>('select title, place_id, place_name from local_events where id = $1', [id]);
+    if (!event) return fail('That event is gone. It may have been replaced by the last sync.');
+    const target = { action, targetType: 'event', targetId: id, targetName: `${event.title}, ${event.place_name}` };
+    const api = await liveBackend();
+    if (api) {
+      try {
+        await api.setEventHidden(id, hidden, { id: session.admin.id, email: session.admin.email }, reason);
+      } catch (err) {
+        await auditAs(session, { ...target, outcome: 'failure', details: { reason: reason ?? null, error: (err as Error).message } });
+        return fail('World Guide’s backend didn’t accept that. The audit log has the details.');
+      }
+    } else if (!(await getSetting('demo_data'))) {
+      return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
+    }
+    await changeData(async (db) => {
+      await db.query('update local_events set hidden = $2 where id = $1', [id, hidden]);
+      if (!api) await demoAppLog(session, action, null, { eventId: id, placeId: event.place_id, title: event.title, reason: reason ?? null }, db);
+      await auditAs(session, { ...target, details: { reason: reason ?? null, simulated: !api } }, db);
+    });
+    revalidatePath('/discover');
+    return { ok: hidden ? `“${event.title}” is hidden from the app` : `“${event.title}” is back in the app` };
+  });
+}
+
 // ---------- Admins & groups ----------
 
-async function assertOwnerRemains(db: Parameters<typeof listAdmins>[0]) {
-  const owners = (await listAdmins(db)).filter((a) => a.effective_role === 'owner');
-  if (owners.length === 0) throw new Error('LAST_OWNER');
+async function assertOwnerRemains(db: Queryable) {
+  if (!(await ownersLeft(db)).length) throw new Error('LAST_OWNER');
 }
 
 export async function setAdminRole(_: ActionState, formData: FormData): Promise<ActionState> {
@@ -172,7 +231,8 @@ export async function setAdminRole(_: ActionState, formData: FormData): Promise<
           details: { from: before.role, to: role, effectiveFrom: before.effective_role, effectiveTo: after?.effective_role ?? null },
         }, db);
         revalidatePath('/admins');
-        return { ok: `${adminLabel(before)} is now ${after?.effective_role ?? 'without access'}` };
+        // Without a name: the message stands in that person's row, and would show who it is in privacy mode.
+        return { ok: after?.effective_role ? `The role is now ${after.effective_role}` : 'No access anymore' };
       });
     } catch (err) {
       if ((err as Error).message === 'LAST_OWNER') return fail('That would leave the console without an owner.');
@@ -224,7 +284,7 @@ export async function createScimToken(_: ActionState, formData: FormData): Promi
   return guarded(async () => {
     const session = await requirePermission('tokens:manage', 'token.create');
     if (config.publicDemo) return fail('Creating SCIM tokens is turned off in the public demo.');
-    const name = String(formData.get('name') ?? '').trim().slice(0, 80) || 'Entra ID provisioning';
+    const name = typed(formData.get('name'), 80) ?? 'Entra ID provisioning';
     const created = await tx(async (db) => {
       const t = await createToken('scim', name, session.admin.id, db);
       await auditAs(session, { action: 'token.create', targetType: 'token', targetId: t.id, targetName: name, details: { kind: 'scim', prefix: t.prefix } }, db);
@@ -257,8 +317,9 @@ export async function runSync(): Promise<ActionState> {
     const api = WorldGuideApi.fromEnv();
     if (!api) return fail('Set WORLD_GUIDE_ADMIN_API_URL and WORLD_GUIDE_ADMIN_API_KEY to connect the World Guide backend.');
     const r = await syncWorldGuide(api, { actorType: 'admin', actorId: session.admin.id, actorName: adminLabel(session.admin) });
-    revalidatePath('/', 'layout');
-    return r.error ? fail(`Sync failed: ${r.error}`) : { ok: `Synced ${r.users} users, ${r.usage} usage events, ${r.audit} audit events` };
+    // No revalidatePath: it renews whatever page is open by now, and opening a person or a request is written to the
+    // audit log. SyncButton tells the pages that may be renewed (newData).
+    return r.error ? fail(`Sync failed: ${r.error}`) : { ok: describeSync(r) };
   });
 }
 

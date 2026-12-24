@@ -18,10 +18,11 @@
     "test:e2e": "playwright test",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "db:reset": "tsx scripts/migrate.ts --reset && tsx scripts/seed.ts",
+    "db:reset": "tsx scripts/migrate.ts --reset --seed",
     "sync": "tsx scripts/sync.ts",
     "token:create": "tsx scripts/create-token.ts",
     "screenshots": "tsx scripts/screenshots.ts",
+    "measure": "tsx scripts/measure.ts",
     "sample:usage": "tsx scripts/sample-usage.ts",
     "demo:traces": "tsx scripts/demo-traces.ts"
   },

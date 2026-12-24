@@ -51,6 +51,17 @@ export async function tx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<
   }
 }
 
+/**
+ * A transaction that changes what the pages show. It takes the row that counts such changes
+ * (data_version, migration 006) before any other, as every single statement does by itself. Two that
+ * hold each other's rows would wait for each other until Postgres cancels one.
+ */
+export const changeData = <T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> =>
+  tx(async (client) => {
+    await client.query('select 1 from data_version for update');
+    return fn(client);
+  });
+
 export async function closePool() {
   await globalForPg.__wgaPool?.end();
   globalForPg.__wgaPool = undefined;

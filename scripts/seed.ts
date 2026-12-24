@@ -1,31 +1,41 @@
 // Seeds a realistic demo dataset: admins + Entra-style groups, ~50 World Guide users,
-// 90 days of usage priced with the backend's real price table, app audit events,
-// and a console audit history. Every name and email is fictional.
+// 90 days of usage priced with the backend's real price table, app audit events, traces,
+// trending places, events, walking alerts and a console audit history. Every person, venue
+// and number is fictional.
 import './env';
-import { pool, closePool } from '../src/lib/db';
+import { changeData, pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
+import { setSetting } from '../src/lib/settings';
+import { forgetOldTraces, STREAMS } from '../src/lib/worldguide';
 import { createToken } from '../src/lib/tokens';
+import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { randomUUID } from 'node:crypto';
-import { generateUsage, helpers, insertUsageCols, rng } from './usage-gen';
-import { seedDemoTraces } from './trace-gen';
+import { seedDiscover } from './discover-gen';
+import { generateUsage, helpers, insertUsageRows, rng } from './usage-gen';
+import { isMain } from './main';
+import { FAST_DAYS, seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
 const { between, int, pick } = helpers(rand);
 
 const FIRST = ['Maya', 'Leo', 'Priya', 'Noah', 'Sofia', 'Ethan', 'Aisha', 'Lucas', 'Hana', 'Mateo', 'Zoe', 'Omar', 'Ivy', 'Kai', 'Elena', 'Ravi', 'Chloe', 'Diego', 'Nora', 'Felix', 'Amara', 'Theo', 'Yuki', 'Isla', 'Arjun', 'Mila', 'Jonah', 'Lena', 'Samir', 'Ada'];
 const LAST = ['Okafor', 'Lindqvist', 'Nakamura', 'Moreau', 'Haddad', 'Kowalski', 'Ferreira', 'Brennan', 'Castillo', 'Novak', 'Achebe', 'Larsen', 'Duarte', 'Sato', 'Whitfield', 'Mensah', 'Rossi', 'Iyer', 'Keller', 'Vance'];
-const DOMAINS = ['gmail.com', 'icloud.com', 'outlook.com', 'proton.me', 'yahoo.com'];
+const DOMAINS = ['mail.example', 'post.example', 'inbox.example', 'letters.example', 'home.example'];
 
-/**
- * personasOnly: just the three demo sign-in personas (owner, editor, viewer) and nothing else.
- * Use it on a database that holds real World Guide data synced from adminApi, so you can sign in
- * with DEMO_LOGIN before Entra ID is set up, without mixing fictional users into real numbers.
- */
-export async function seedDemo({ log = console.log, personasOnly = false } = {}) {
+export async function seedDemo({ log = console.log } = {}) {
   const db = pool();
-  const existing = await db.query(personasOnly ? `select 1 from admins where source = 'demo' limit 1` : 'select 1 from admins limit 1');
-  if (existing.rowCount) {
-    log(personasOnly ? 'demo personas already exist' : 'database already has data; run `npm run db:reset` for a fresh demo dataset');
+  // Any real data at all, and this isn't a database for made-up people. Looked up and marked in one go, so that no
+  // page of a sync that is still running gets in between.
+  const empty = await changeData(async (tx) => {
+    for (const table of ['admins', ...Object.values(STREAMS).map((s) => s.table)]) {
+      if ((await tx.query(`select 1 from ${table} limit 1`)).rowCount) return false;
+    }
+    // Demo personas can only sign in to a database with this mark (src/lib/demo-login.ts).
+    await setSetting('demo_data', true, tx);
+    return true;
+  });
+  if (!empty) {
+    log('Nothing was added: this database already has data, and made-up people don’t belong next to it. The demo dataset goes into an empty database (docs/SETUP.md).');
     return;
   }
 
@@ -41,7 +51,7 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
     { key: 'a5', name: ['Quinn', 'Harper'], title: 'Marketing', source: 'scim', role: null },
   ] as const;
   const adminIds: Record<string, string> = {};
-  for (const a of admins.filter((x) => !personasOnly || x.source === 'demo')) {
+  for (const a of admins) {
     const [given, family] = a.name;
     const upn = `${given.toLowerCase()}.${family.toLowerCase()}@contoso-travel.example`;
     const r = await db.query<{ id: string }>(
@@ -52,12 +62,6 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
     );
     adminIds[a.key] = r.rows[0]!.id;
   }
-  if (personasOnly) {
-    await recordAudit({ actorType: 'system', actorName: 'seed', action: 'system.bootstrap', details: { note: 'Demo sign-in personas added', personasOnly: true } });
-    log('added demo personas: Avery Chen (owner), Jordan Patel (editor), Sam Rivera (viewer)');
-    return;
-  }
-
   const groups = [
     { name: 'WG-Console-Owners', role: 'owner', members: ['a1'] },
     { name: 'WG-Console-Editors', role: 'editor', members: ['a2', 'a4'] },
@@ -101,9 +105,8 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
   }
 
   // ---------- 90 days of usage ----------
-  const cols = generateUsage(users, rand, { now });
-  await insertUsageCols(db, cols);
-  log(`seeded ${cols.id.length} usage events for ${users.length} app users`);
+  const usage = await insertUsageRows(db, generateUsage(users, rand, { now }));
+  log(`seeded ${usage} usage events for ${users.length} app users`);
 
   // ---------- World Guide's own audit trail ----------
   const deleted = users.find((u) => u.plan === 'free' && u.weight < 0.2)!;
@@ -131,7 +134,33 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
 
   // ---------- 60 days of OpenTelemetry traces, matching the usage above (tracing "shipped" later) ----------
   const traceCount = await seedDemoTraces(db, { now });
+  await forgetOldTraces(db); // as every sync does
   log(`seeded ${traceCount} traces`);
+
+  // ---------- Trending places, events, walking alerts, jobs and timings ----------
+  const discover = await seedDiscover(db, { now });
+  await setSetting('elevenlabs_credits', { monthly: 2_000_000, resetDay: 9 }, db);
+  log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
+
+  // What the backend writes down once the limits exist: an event an editor hid, and how close each day came to a limit.
+  const jordan = 'jordan.patel@contoso-travel.example';
+  const appLog = (id: string, at: Date, action: string, actor: [type: string, id: string, email: string | null], source: string, details: object) =>
+    db.query('insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, source, details) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, at, action, ...actor, source, details]);
+  await appLog(randomUUID(), new Date(now - 4 * 86_400_000), 'event.hide', ['admin', adminIds.editor!, jordan], 'admin_api', { eventId: discover.hidden.id, placeId: discover.hidden.placeId, title: discover.hidden.title, reason: 'The bar says it has stopped' });
+  const limit = DEMO_LIMITS.ai.day;
+  const close = await db.query<{ day: string; percent: number; at: Date }>(
+    `select day, percent, min(at) as at from (
+       select to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD') as day, occurred_at as at,
+              sum(cost_usd) over (partition by (occurred_at at time zone 'UTC')::date order by occurred_at, id) as spent
+         from usage_events where provider <> 'google' and occurred_at >= date_trunc('day', now(), 'UTC') - make_interval(days => $1 - 1)
+     ) x cross join unnest($3::int[]) as percent
+     where spent >= $2 * percent / 100.0 group by day, percent`,
+    [FAST_DAYS, limit, [50, NEARLY * 100, 100]],
+  );
+  for (const { day, percent, at } of close.rows) {
+    const action = percent < 100 ? 'budget.warning' : 'budget.reached';
+    await appLog(`budget-ai-day-${day}-${percent}`, at, action, ['system', 'backend', null], 'backend', { purse: 'ai', period: 'day', percent, spentUsd: (limit * percent) / 100, limitUsd: limit });
+  }
 
   // ---------- Console audit history (chronological, so the hash chain is valid) ----------
   const admin = (key: string, name: string) => ({ actorType: 'admin' as const, actorId: adminIds[key]!, actorName: name });
@@ -151,6 +180,7 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
     { ago: 21 * 24, entry: { ...admin('viewer', 'Sam Rivera'), action: 'access.denied', outcome: 'denied', targetType: 'permission', targetId: 'audit:read', details: { where: '/audit', role: 'viewer' } } },
     { ago: 14 * 24, entry: { actorType: 'scim', actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.user.deactivate', targetType: 'admin', targetId: adminIds.a4!, targetName: 'Taylor Brooks', details: { method: 'PATCH', changed: ['active'] } } },
     { ago: 9 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.trial.reset', targetType: 'app_user', targetId: users[3]!.uid, details: { reason: 'Support ticket' } } },
+    { ago: 4 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'event.hide', targetType: 'event', targetId: discover.hidden.id, targetName: `${discover.hidden.title}, ${discover.hidden.placeName}`, details: { reason: 'The bar says it has stopped' } } },
     { ago: 3 * 24, entry: { ...admin('owner', 'Avery Chen'), action: 'privacy.disable', details: {} } },
     { ago: 3 * 24 - 0.2, entry: { ...admin('owner', 'Avery Chen'), action: 'privacy.enable', details: {} } },
     { ago: 1, entry: { ...admin('editor', 'Jordan Patel'), action: 'audit.export', details: { rows: 42, format: 'csv' } } },
@@ -159,11 +189,12 @@ export async function seedDemo({ log = console.log, personasOnly = false } = {})
     await recordAudit({ ...h.entry, ip: `203.0.113.${int(2, 250)}`, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', occurredAt: new Date(now - h.ago * 3600_000) });
   }
   log('seeded admins, groups, app audit events and console audit history');
+  await setSetting('demo_complete', true, db); // always last: a build does a seed again that was cut off before this (scripts/vercel-build.ts)
   return { scimToken: scim.token, adminIds };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  seedDemo({ personasOnly: process.argv.includes('--personas-only') })
+if (isMain(import.meta.url)) {
+  seedDemo()
     .catch((err) => {
       console.error(err);
       process.exitCode = 1;

@@ -1,0 +1,130 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetDb } from './helpers';
+import { closePool, one, pool, query } from '@/lib/db';
+import { cachedFor } from '@/lib/cache';
+import { sha256 } from '@/lib/crypto';
+import { demoSignInOpen } from '@/lib/demo-login';
+import { masker } from '@/lib/mask';
+import { can, type Role } from '@/lib/rbac';
+import { search } from '@/lib/search';
+import { getSession, type Session } from '@/lib/session';
+import { setSetting } from '@/lib/settings';
+import { insertTraces, upsertHotPlaces, upsertLocalEvents, upsertUsers } from '@/lib/worldguide';
+
+const cookie = vi.hoisted(() => ({ token: undefined as string | undefined }));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: () => (cookie.token ? { value: cookie.token } : undefined) }),
+  headers: async () => new Headers(),
+}));
+
+const saved = { ...process.env };
+afterEach(() => {
+  process.env = { ...saved };
+  cookie.token = undefined;
+});
+afterAll(closePool);
+
+describe('demo personas', () => {
+  beforeEach(resetDb);
+
+  it('are only offered on a database the demo seed filled, whatever DEMO_LOGIN says', async () => {
+    process.env.DEMO_LOGIN = 'true';
+    expect(await demoSignInOpen()).toBe(false);
+    await setSetting('demo_data', true);
+    expect(await demoSignInOpen()).toBe(true);
+    process.env.DEMO_LOGIN = 'false';
+    expect(await demoSignInOpen()).toBe(false);
+  });
+
+  it('lose an open session when the database turns out to hold real data', async () => {
+    const signIn = async (source: string) => {
+      const admin = await one<{ id: string }>('insert into admins (user_name, role, source) values ($1, $2, $3) returning id', [`${source}@demo.example`, 'owner', source]);
+      await query(`insert into sessions (id_hash, admin_id, expires_at) values ($1, $2, now() + interval '1 hour')`, [sha256(source), admin!.id]);
+    };
+    await setSetting('demo_data', true);
+    await signIn('demo');
+    await signIn('scim');
+    const open = async (token: string) => {
+      cookie.token = token;
+      return Boolean(await getSession());
+    };
+    expect([await open('demo'), await open('scim'), await open('made-up')]).toEqual([true, true, false]);
+    await setSetting('demo_data', null);
+    expect([await open('demo'), await open('scim')]).toEqual([false, true]);
+    expect(await query('select id_hash from sessions')).toEqual([{ id_hash: sha256('scim') }]);
+  });
+});
+
+describe('search', () => {
+  const as = (role: Role, privacy: boolean) => ({ role, privacy, can: (p: Parameters<Session['can']>[0]) => can(role, p), mask: masker(privacy) }) as Session;
+  const titles = async (session: Session, q: string) => (await search(session, q)).map((g) => [g.title, ...g.hits.map((h) => h.title)]);
+
+  beforeAll(async () => {
+    await resetDb();
+    await upsertUsers(pool(), [
+      { uid: 'xK7wQ0001aBc', email: 'maya.chen@letters.example', displayName: 'Maya Chen', lastSignInAt: '2026-12-20T00:00:00Z' },
+      { uid: 'uid-guest-0002', isAnonymous: true, lastSignInAt: '2026-12-19T00:00:00Z' },
+    ]);
+    await query(`insert into admins (user_name, display_name, role) values ('morgan@contoso.example', 'Morgan Mayfield', 'editor')`);
+    const place = { score: 88, level: 'on_fire', city: 'Austin', computedAt: new Date().toISOString() };
+    await upsertHotPlaces(pool(), [{ ...place, id: 'h1', name: 'The Copper Heron' }, { ...place, id: 'h2', name: 'Copper Gone', expiresAt: '2026-01-01T00:00:00Z' }] as never);
+    const event = { placeName: 'The Copper Heron', city: 'Austin', category: 'live_music', recurrence: { kind: 'weekly', weekday: 4, startTime: '21:00' } };
+    await upsertLocalEvents(pool(), [{ ...event, id: 'e1', title: 'Thursday karaoke' }, { ...event, id: 'e2', title: '100% vinyl', hidden: true }] as never);
+    await insertTraces(pool(), [{ id: 'abcdef0123456789abcdef0123456789', occurredAt: '2026-12-20T00:00:00Z', name: 'POST /x', status: 'ok', durationMs: 5 }]);
+  });
+
+  it('can’t be used to find out who uses the app while masked', async () => {
+    const masked = as('owner', true);
+    for (const q of ['maya', 'maya.chen@letters.example', 'letters', 'morgan']) expect(await titles(masked, q)).toEqual([]);
+    const [group] = await search(masked, 'xK7wQ');
+    expect(group!.hits[0]).toMatchObject({ title: 'M*** C***', detail: 'ma***@***.example' });
+    expect(await titles(as('owner', false), 'may')).toEqual([['App users', 'Maya Chen'], ['Admins', 'Morgan Mayfield']]);
+  });
+
+  it('finds places, events and requests, but nothing that has run out', async () => {
+    const viewer = as('viewer', true);
+    expect(await titles(viewer, 'copper')).toEqual([['Trending places', 'The Copper Heron'], ['Events', '100% vinyl', 'Thursday karaoke']]);
+    expect(await titles(viewer, 'live music')).toEqual([['Events', '100% vinyl', 'Thursday karaoke']]);
+    expect((await search(viewer, 'karaoke'))[0]!.hits[0]).toMatchObject({ detail: 'The Copper Heron, Austin · Every Thursday · 9:00 PM', href: '/discover?show=events#event-e1' });
+    expect((await search(viewer, 'vinyl'))[0]!.hits[0]!.detail).toMatch(/hidden$/);
+    expect(await titles(viewer, 'ABCDEF01')).toEqual([['Requests', 'POST /x']]);
+  });
+
+  it('takes wildcards literally, and ignores one letter', async () => {
+    const owner = as('owner', false);
+    expect(await titles(owner, '%%')).toEqual([]);
+    expect(await titles(owner, '__')).toEqual([]);
+    expect(await titles(owner, '100%')).toEqual([['Events', '100% vinyl']]);
+    expect(await titles(owner, ' m ')).toEqual([]);
+  });
+
+  it('only looks where the role may go', async () => {
+    const nobody = { ...as('viewer', true), can: () => false } as Session;
+    for (const q of ['copper', 'uid', 'abcdef01']) expect(await titles(nobody, q)).toEqual([]);
+  });
+});
+
+describe('results kept in memory', () => {
+  const hour = 3_600_000;
+
+  it('are reused until the data changes or the hour does', async () => {
+    let runs = 0;
+    const load = async () => ++runs;
+    expect(await cachedFor(1, 0)('k', load)).toBe(1);
+    expect(await cachedFor(1, hour - 1)('k', load)).toBe(1);
+    expect(await cachedFor(2, hour - 1)('k', load)).toBe(2); // new data
+    expect(await cachedFor(2, hour)('k', load)).toBe(3); // "the last 30 days" moved
+    expect(await cachedFor(2, hour)('other', load)).toBe(4);
+  });
+  it('are shared by requests that ask at the same time', async () => {
+    const load = vi.fn(async () => 'x');
+    const cached = cachedFor(10);
+    await Promise.all([cached('same', load), cached('same', load), cached('same', load)]);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+  it('never include a failure', async () => {
+    const cached = cachedFor(20);
+    await expect(cached('flaky', async () => { throw new Error('no database'); })).rejects.toThrow('no database');
+    expect(await cached('flaky', async () => 'back')).toBe('back');
+  });
+});

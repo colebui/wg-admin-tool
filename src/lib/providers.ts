@@ -16,7 +16,7 @@ export const SPEND_SERIES = [
 export type SpendSeriesKey = (typeof SPEND_SERIES)[number]['key'];
 
 /** "event_discovery" -> "Event discovery", for names we have no label for yet. */
-const readable = (s: string) => {
+export const readable = (s: string) => {
   const words = s.replace(/[_-]+/g, ' ').trim();
   return words ? words[0]!.toUpperCase() + words.slice(1) : s;
 };
@@ -30,9 +30,26 @@ const OPERATION_LABEL: Record<string, string> = {
   tts: 'Narration',
   place_details: 'Place lookup',
   itinerary_chat: 'Trip planner',
+  map_pins: 'Map pins',
+  popular_places: 'Popular places',
+  place_search: 'Search',
+  transit_route: 'Transit directions',
+  walk_nearby: 'Walk mode places',
   event_discovery: 'Finding events',
+  trend_discovery: 'Finding trends',
+  place_match: 'Matching places',
 };
 export const operationLabel = (operation: string) => OPERATION_LABEL[operation] ?? readable(operation);
+
+/** What the backend does in the background when someone opens an area (functions/src/trending). */
+const JOB_LABEL: Record<string, string> = {
+  area: 'See what’s in an area',
+  sights: 'Count Wikipedia readers',
+  articles: 'Search the press',
+  events: 'Search for events',
+  venue_events: 'Look up one place’s events',
+};
+export const jobLabel = (job: string) => JOB_LABEL[job] ?? readable(job);
 
 /** What a call is billed by, in words: "2.1K in / 900 out tokens", "2,400 characters" or "1 request". */
 export function billedBy(
@@ -46,6 +63,6 @@ export function billedBy(
 
 /**
  * Uids that are not people: "deleted" (account removed, rows kept for totals) and "system" (work done
- * by a scheduled job, such as finding events). They count toward spend but never as users.
+ * in the background, such as finding events). They count toward spend but never as users.
  */
 export const NOT_PEOPLE = ['deleted', 'system'] as const;

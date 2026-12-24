@@ -13,6 +13,8 @@ export function pctChange(current: number, previous: number): number | null {
   if (!previous) return null;
   return (current - previous) / previous;
 }
+/** "12.4%", and "3,026x" for a period that started from next to nothing. */
+export const changeBy = (change: number) => (change >= 10 ? `${num(Math.round(change + 1))}x` : `${Math.abs(change * 100).toFixed(1)}%`);
 
 const dt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
 const d = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -51,7 +53,19 @@ export function duration(msValue: number | null | undefined): string {
   if (msValue < 1) return '<1 ms';
   if (msValue < 1000) return `${Math.round(msValue)} ms`;
   if (msValue < 60_000) return `${(msValue / 1000).toFixed(msValue < 10_000 ? 2 : 1)} s`;
-  return `${Math.floor(msValue / 60_000)} m ${Math.round((msValue % 60_000) / 1000)} s`;
+  const s = Math.round(msValue / 1000);
+  return `${Math.floor(s / 60)} m ${s % 60} s`;
 }
 
 export const pct = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;
+
+/** The part of an address after `prefix` in its #hash, or null. Broken encoding is left as it is: it matches nothing. */
+export function hashTarget(prefix: string, hash = window.location.hash): string | null {
+  if (!hash.startsWith(`#${prefix}`)) return null;
+  const rest = hash.slice(prefix.length + 1);
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}

@@ -1,12 +1,13 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import { closePool, pool, query, one } from '@/lib/db';
-import { insertTraces, type ApiTrace } from '@/lib/worldguide';
-import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, getTrace, traceSpans, traceCost, userPerf, dailyLatency, spanLabel } from '@/lib/traces';
+import { insertAppAudit, insertTraces, type ApiTrace } from '@/lib/worldguide';
+import { appAuditLog } from '@/lib/spend';
+import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, getTrace, traceSpans, traceCost, userPerf, dailyLatency, spanLabel, routeLabel, routeStats, nobodyLabel } from '@/lib/traces';
 import { duration } from '@/lib/format';
 import { maskJson, maskPlacePath } from '@/lib/mask';
-import { generateUsage, insertUsageCols, rng } from '../scripts/usage-gen';
-import { DEMO_REVISION, seedDemoTraces } from '../scripts/trace-gen';
+import { generateUsage, insertUsageRows, rng } from '../scripts/usage-gen';
+import { DEMO_REVISIONS, FAST_RELEASE, seedDemoTraces } from '../scripts/trace-gen';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
@@ -43,12 +44,12 @@ describe('trace queries (Performance screen)', () => {
     await query('delete from traces');
     const now = Date.now();
     await query(`insert into app_users (uid, is_anonymous, plan, created_at) values ('u1', false, 'free', now() - interval '90 days'), ('u2', true, 'free', now() - interval '90 days')`);
-    const cols = generateUsage([{ uid: 'u1', weight: 1, joined: 89, premiumShare: 0.3 }, { uid: 'u2', weight: 0.6, joined: 89, premiumShare: 0.1 }], rng(7), { now, days: 90 });
-    await insertUsageCols(pool(), cols);
+    const rows = generateUsage([{ uid: 'u1', weight: 1, joined: 89, premiumShare: 0.3 }, { uid: 'u2', weight: 0.6, joined: 89, premiumShare: 0.1 }], rng(7), { now, days: 90 });
+    await insertUsageRows(pool(), rows);
 
     const n = await seedDemoTraces(pool(), { now });
     expect(n).toBeGreaterThan(50);
-    expect(await one(`select count(*)::int as n from traces where service_revision <> $1`, [DEMO_REVISION])).toEqual({ n: 0 });
+    expect(await one(`select count(*)::int as n from traces where service_revision not like $1`, [DEMO_REVISIONS])).toEqual({ n: 0 });
     // Every generated guide's trace joins to its cost rows.
     const joined = await one<{ n: number; with_cost: number }>(
       `select count(*)::int as n, count(*) filter (where exists (select 1 from usage_events e where e.request_id = t.request_id))::int as with_cost
@@ -64,11 +65,25 @@ describe('trace queries (Performance screen)', () => {
     expect(llm.p50).toBeGreaterThan(3000);
     expect(llm.p95).toBeGreaterThanOrEqual(llm.p50);
 
-    const typical = await typicalGeneration(30);
+    const typical = await typicalGeneration(30, FAST_RELEASE);
+    expect(typical.release).toBe(FAST_RELEASE);
     expect(typical.rows.map((r) => spanLabel(r.name, r.step))).toContain('AI writing');
-    const photos = typical.rows.find((r) => r.step === 'photos')!;
-    const tts = typical.rows.find((r) => r.step === 'tts')!;
-    expect(Math.abs(photos.start - tts.start)).toBeLessThan(5); // they run in parallel
+    expect(typical.total).toBeLessThan((await typicalGeneration(30)).total);
+    // One step after the other before 2.1.0. Since then photos are found and chapters spoken while Claude is still writing.
+    const afterWriting = (release: string | null) =>
+      one<{ photos: number; narration: number }>(
+        `select percentile_cont(0.5) within group (order by p.start_offset_ms - l.start_offset_ms - l.duration_ms) as photos,
+                percentile_cont(0.5) within group (order by n.start_offset_ms - l.start_offset_ms - l.duration_ms) as narration
+           from traces t join trace_spans l using (trace_id) join trace_spans p using (trace_id) join trace_spans n using (trace_id)
+          where t.cache = 'miss' and t.status = 'ok' and t.service_release is not distinct from $1
+            and (l.step, l.depth, p.step, p.depth, n.step, n.depth) = ('llm', 1, 'photos', 1, 'tts', 1)`,
+        [release],
+      );
+    const [old, fast] = [await afterWriting(null), await afterWriting(FAST_RELEASE)];
+    expect(old!.photos).toBeGreaterThanOrEqual(0);
+    expect(old!.narration).toBeCloseTo(old!.photos, 0);
+    expect(fast!.photos).toBeLessThan(0);
+    expect(fast!.narration).toBeLessThan(0);
 
     const daily = await dailyLatency(30);
     expect(daily).toHaveLength(30);
@@ -82,6 +97,43 @@ describe('trace queries (Performance screen)', () => {
     const withCost = slow.find((r) => r.request_id);
     if (withCost) expect((await traceCost(withCost.request_id!)).length).toBeGreaterThanOrEqual(3);
     expect((await userPerf('u1', 30)).requests).toBeGreaterThan(0);
+  });
+
+  it('lists every kind of request, and keeps small ones out of a guide’s steps', async () => {
+    await resetDb();
+    const at = new Date().toISOString();
+    const auth = (durationMs: number) => [{ spanId: 'a', name: 'auth.verify', depth: 1, step: 'auth', startOffsetMs: 0, durationMs, events: [] }];
+    const request = (id: string, route: string, patch: Partial<ApiTrace> = {}): ApiTrace => ({ id, occurredAt: at, name: `POST ${route}`, route, status: 'ok', durationMs: 80, spans: auth(500), ...patch });
+    await insertTraces(pool(), [
+      request('g1', '/streamPlaceContent', { cache: 'miss', durationMs: 9000, spans: auth(20) }),
+      request('w1', '/walkNearby'), request('w2', '/walkNearby', { status: 'error', statusCode: 500 }), request('n1', '/aRouteFromTheFuture'),
+    ]);
+    expect((await routeStats(7)).map((r) => [routeLabel(r.route), r.requests, r.errors, r.p50])).toEqual([
+      ['Walk mode popular places', 2, 1, 80], ['A route from the future', 1, 0, 80], ['Streamed guide', 1, 0, 9000],
+    ]);
+    expect(await stepStats(7)).toMatchObject([{ step: 'auth', calls: 1, p50: 20 }]);
+  });
+
+  it('says why a request has no user', () => {
+    const who = (uid: string | null, status_code = 200, forgotten_at: Date | null = null) => nobodyLabel({ uid, status_code, forgotten_at });
+    expect([who('deleted'), who(null, 401), who(null), who(null, 200, new Date())]).toEqual(['Deleted account', 'Not signed in', 'Not recorded', 'Forgotten after 30 days']);
+  });
+});
+
+describe('World Guide’s own audit log', () => {
+  it('filters by action, uid and event title, newest first, and pages by time', async () => {
+    await resetDb();
+    const row = (id: string, hour: number, action: string, patch = {}) => ({ id, occurredAt: `2026-12-20T0${hour}:00:00.000Z`, action, actorType: 'system', ...patch });
+    await insertAppAudit(pool(), [
+      row('1', 1, 'trial.reset', { targetUid: 'uid-1' }), row('2', 2, 'event.hide', { details: { title: '100% vinyl' } }), row('3', 3, 'budget.warning'), row('4', 4, 'budget.reached'),
+    ] as never);
+    const ids = async (f: Omit<Parameters<typeof appAuditLog>[0], 'limit'>) => (await appAuditLog({ limit: 10, ...f })).map((r) => r.id);
+    expect(await ids({})).toEqual(['4', '3', '2', '1']);
+    expect(await ids({ action: 'budget.' })).toEqual(['4', '3']);
+    expect(await ids({ q: 'uid-1' })).toEqual(['1']);
+    expect(await ids({ q: '0% vin' })).toEqual(['2']);
+    expect(await ids({ q: '%' })).toEqual(['2']); // a percent sign is just that
+    expect(await ids({ before: new Date('2026-12-20T03:00:00Z') })).toEqual(['2', '1']);
   });
 });
 
@@ -101,5 +153,9 @@ describe('trace formatting and masking', () => {
     expect(maskJson(attrs, false)).toEqual(attrs);
     expect(maskPlacePath('/v1/places/ChIJLU7jZClu5kcR4PcOOO6p3I0', true)).toBe('/v1/places/***p3I0');
     expect(maskPlacePath('/w/api.php', true)).toBe('/w/api.php');
+    // The title of an article names the place as well. Newer backends leave it out themselves.
+    expect(maskPlacePath('/api/rest_v1/page/media-list/Eiffel_Tower', true)).toBe('/api/rest_v1/page/media-list/***');
+    expect(maskPlacePath('/api/rest_v1/page/media-list/{title}', true)).toBe('/api/rest_v1/page/media-list/{title}');
+    expect(maskPlacePath('/api/rest_v1/page/media-list/Eiffel_Tower', false)).toBe('/api/rest_v1/page/media-list/Eiffel_Tower');
   });
 });

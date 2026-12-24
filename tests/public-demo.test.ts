@@ -8,7 +8,11 @@ import { createToken } from '@/lib/tokens';
 import { resetPublicDemo } from '@/lib/demo-reset';
 import { verifyAuditChain } from '@/lib/audit';
 import { hit, LIMITS, allowRequest } from '@/lib/rate-limit';
-import { pendingMigrations } from '../scripts/migrate';
+import { getSetting, setSetting } from '@/lib/settings';
+import { NextRequest } from 'next/server';
+import { GET as callback } from '@/app/auth/callback/route';
+import { holdsRealData, migrate, pendingMigrations } from '../scripts/migrate';
+import { seedDemo } from '../scripts/seed';
 import { prepareDemoDatabase } from '../scripts/vercel-build';
 
 const saved = { ...process.env };
@@ -48,6 +52,22 @@ describe('public demo mode', () => {
     for (let i = 0; i < LIMITS.signIn.limit + 2; i++) expect(await allowRequest('signIn', h)).toBe(true);
     process.env.PUBLIC_DEMO = 'true';
     expect(await allowRequest('signIn', h)).toBe(true);
+  });
+
+  it('writes down only so many failed sign-ins per visitor, and only so much of each', async () => {
+    process.env.PUBLIC_DEMO = 'true';
+    const entries = async () => (await one<{ n: number; longest: number }>(`select count(*)::int as n, max(length(details::text))::int as longest from audit_log where action = 'auth.login' and outcome = 'failure'`))!;
+    const from = (ip: string) => callback(new NextRequest(`https://admin.example.test/auth/callback?error=${'x'.repeat(5000)}`, { headers: { 'x-forwarded-for': ip } }));
+    const before = await entries();
+    for (let i = 0; i < LIMITS.signIn.limit + 5; i++) {
+      const res = await from('203.0.113.50');
+      expect(res.headers.get('location')).toBe('https://admin.example.test/login?error=sso_failed');
+    }
+    const after = await entries();
+    // The minute can turn halfway, and then the count starts over.
+    expect(after.n - before.n).toBeGreaterThanOrEqual(LIMITS.signIn.limit);
+    expect(after.n - before.n).toBeLessThan(LIMITS.signIn.limit + 5);
+    expect(after.longest).toBeLessThan(500);
   });
 
   it("doesn't keep visitors' IP addresses", () => {
@@ -99,5 +119,45 @@ describe('public demo mode', () => {
     expect(await pendingMigrations()).toEqual([]);
     expect((await one<{ n: number }>(`select count(*)::int n from app_users where plan = 'subscriber'`))!.n).toBeGreaterThan(0);
     expect(await prepareDemoDatabase(quiet)).toBe('current');
+
+    // A build that is stopped while it fills the database leaves no migration behind to show for it.
+    await setSetting('demo_complete', null);
+    await query('delete from usage_events');
+    expect(await prepareDemoDatabase(quiet)).toBe('rebuilt');
+    expect(await getSetting('demo_complete')).toBeTruthy();
+    expect((await one<{ n: number }>('select count(*)::int n from usage_events'))!.n).toBeGreaterThan(5000);
+  });
+});
+
+describe('a reset of the database', () => {
+  it('knows data it could not bring back', async () => {
+    const name = (await one<{ name: string }>('select current_database() as name'))!.name;
+    expect(await holdsRealData()).toBeNull(); // the demo, from the tests above
+    await setSetting('demo_data', null);
+    expect(await holdsRealData()).toBe(name);
+    await query('drop table console_settings cascade'); // a database from before the mark existed
+    expect(await holdsRealData()).toBe(name);
+    await migrate({ reset: true, log: () => {} });
+    expect(await holdsRealData()).toBeNull(); // empty
+    await query(`insert into app_users (uid) values ('someone')`);
+    expect(await holdsRealData()).toBe(name);
+    await query('drop schema public cascade; create schema public');
+    expect(await holdsRealData()).toBeNull(); // not even a table
+  });
+
+  it('puts no made-up people next to anything real, whatever a first sync left behind', async () => {
+    const said: string[] = [];
+    for (const [table, row] of [
+      ['app_timings', `insert into app_timings (id, occurred_at, action, duration_ms) values ('real', now(), 'tap_to_photos', 800)`],
+      ['app_audit_events', `insert into app_audit_events (id, occurred_at, action, actor_type, source) values ('real', now(), 'trial.reset', 'admin', 'admin_api')`],
+      ['admins', `insert into admins (user_name, source) values ('someone@contoso.com', 'scim')`],
+    ] as const) {
+      await migrate({ reset: true, log: () => {} });
+      await query(row);
+      await seedDemo({ log: (line: string) => void said.push(line) });
+      expect(await getSetting('demo_data'), table).toBeNull();
+      expect(await query('select 1 from app_users'), table).toEqual([]);
+    }
+    expect(said).toEqual(Array(3).fill(expect.stringContaining('Nothing was added')));
   });
 });

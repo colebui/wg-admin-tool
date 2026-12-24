@@ -12,34 +12,84 @@ What the console protects, how, and what's left for a production deployment.
 | Provisioning gate | Only SCIM-provisioned admins (or `BOOTSTRAP_OWNER_EMAILS`) can sign in, unless `ALLOW_JIT_SIGNIN=true` |
 | Sessions | 256-bit random token in an http-only, SameSite=Lax cookie (`Secure` on HTTPS); only its SHA-256 is stored; 12h absolute, 1h idle |
 | Revocation | SCIM deactivation, role removal and "Sign out everywhere" delete sessions; every request re-checks active + role |
-| Demo login | Only when `DEMO_LOGIN=true`; signs in as seeded fictional personas. Turn it off anywhere real data lives |
+| Demo login | Needs no password, so `DEMO_LOGIN=true` isn't enough: the database must also have been filled by the demo seed, which leaves a mark. A sync refuses a database with that mark, so real data never gets into one that opens without a password |
 
 ## Authorization
 
 - One permission matrix (`src/lib/rbac.ts`); every page, server action and route handler calls
   `requirePagePermission` / `requirePermission` / `session.can` with a named permission.
 - UI hides what you can't do, but the server is the enforcement point. Denials are audited.
-- E2E tests check that a viewer can't open the audit log and sees masked data only.
+- E2E tests check that a viewer can't open the audit log and sees masked data only, on every page.
+- Hiding an event from the app is an editor's right (`events:write`). It is audited here and in World
+  Guide's own log, with the reason, and can be taken back.
+- **The last owner.** The Admins page refuses to remove them. SCIM doesn't, on purpose: when Entra says
+  someone has left, they are out, whatever their role was. To get back in, put another account from your
+  tenant in `BOOTSTRAP_OWNER_EMAILS`. It becomes an owner on its next sign-in.
 
 ## Privacy mode
 
 - On by default for every new session. Viewers can't turn it off; `FORCE_PRIVACY_MODE=true`
   locks it on for everyone (use while recording).
-- Masking runs on the server, so masked values are never in the HTML, RSC payload, CSV export
-  or audit detail views. The e2e test scans served HTML for any full email address.
-- While masked, user search matches uids only (searching names or emails would let someone
-  confirm who uses the app).
-- Turning privacy off, viewing an individual user and exporting are all audited.
+- Masking runs on the server, so masked names and emails are never in the HTML, RSC payload, CSV export
+  or audit detail views. The e2e tests scan every served page for a full email address.
+- While masked, a search for users matches uids only, and a search of the audit log leaves names out:
+  finding a name would confirm who uses the app.
+- The search panel sends what people type in the body of the request, because addresses end up in logs. The
+  searches on Users and Audit are in the address, so that a view can be linked, paged and exported.
+- An audit entry's hash covers the names in it, so each entry also has a random part in its hash that is
+  never shown. Without it, trying out names until one gives the hash on the page would undo the masking.
+  Entries from before there was one show *** instead of their hash.
+- Turning privacy off, viewing an individual user or trace, and exporting are all audited. Links to
+  users and traces are never fetched ahead of a click, so pointing at a name isn't logged as looking at it.
+- Turning privacy mode on also throws away the pages the browser had kept. This tab draws its page again.
+  Other tabs of the console go blank and load again, and so does a page that Back brings out of the
+  browser's own memory.
+- Links to a user hold the random id Firebase gave the account, so it can be read in the address bar
+  and the page source even while masked. It says nothing about the person, and opens nothing without a role here.
+
+## What the console forgets
+
+World Guide's privacy policy promises that the record of a request is gone after 30 days. The backend
+deletes its traces at that age. The console keeps the times, to compare releases, but every sync takes
+the user, the place and the request id out of traces older than that, and all but a short list of
+attributes out of their spans. What phones measured never had a user or a place, and goes after 90 days.
+
+Paid calls lose the place at the same age. They keep who made them, when, and what they cost until the
+account is deleted, because a user's cost is counted from them. Both keep their times, so someone with the
+database in hand could still match an old request to a user. Where that user was is gone.
+
+When someone deletes their account, the next sync removes their name and email, and takes their id off
+every paid call and request. Audit entries keep the id: they are the record that it happened.
+
+## Spending limits
+
+World Guide's backend refuses new paid work past its daily and monthly limits, one pair for AI and one for
+Google. A stolen token or a bug can't cost more than that, and guides that are already written keep
+opening. Overview shows where they stand. The backend writes to its audit log when half of one, 80% of
+one or all of it is used up. Google's free calls each month don't count, so its total can be lower than
+what the charts add up to at list price.
+
+Connections shows how many requests came with Apple's word that they are from the real app (App Check),
+which is what to look at before making that a requirement.
 
 ## Machine credentials
 
 - SCIM tokens: 256-bit random, shown once, stored as SHA-256, revocable, `last_used_at` tracked.
 - `WORLD_GUIDE_ADMIN_API_KEY` and `CRON_SECRET` live only in server environment variables.
 - `CRON_SECRET` is compared in constant time.
+- Connections names the key each service uses and never shows one. The keys for Claude, OpenAI, ElevenLabs
+  and Google Maps belong to World Guide's backend; this console doesn't have them.
 
 ## Web hardening
 
+- **Content-Security-Policy with a new nonce per request** (`src/proxy.ts`): only scripts this server put in
+  the page run, nothing loads from or is sent to another host, and no other site can frame the console.
 - Security headers: `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, HSTS, permissions policy.
+- Data from the backend is treated as untrusted. Links found on the open web are kept only if they are
+  `http(s)`, and characters Postgres can't store are taken out. A trending place, event, job run, alert day
+  or phone timing in an unknown shape is skipped. A broken user, paid call, log entry or trace stops that
+  stream and shows as an error in Settings: costs and account deletions depend on those, so none is dropped
+  in silence.
 - Server actions get Next.js's built-in origin check (CSRF); state-changing routes are POST only.
 - All SQL is parameterised. SCIM filters are parsed into a whitelist of columns, never interpolated.
 - CSV export quotes every cell and neutralises formula injection (`=`, `+`, `-`, `@`).
@@ -61,7 +111,8 @@ Verification is one click and is itself audited.
 
 - Put the app behind HTTPS only and set `APP_URL` to the https origin.
 - `DEMO_LOGIN=false`, a strong `SESSION_SECRET`, rotate the Entra client secret before it expires.
+- On a computer at home or in an office, listen on that computer only (`next start -H 127.0.0.1`).
+  `next start` alone listens on every network it is in.
 - Consider Entra **Conditional Access** (MFA, compliant device) on the app registration.
 - Rate-limit `/scim/v2` and `/auth/*` at the edge.
 - Ship `audit_log` to write-once storage; restrict database superuser access.
-- Add a Content-Security-Policy with nonces.

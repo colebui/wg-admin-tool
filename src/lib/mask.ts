@@ -89,7 +89,15 @@ const SENSITIVE_KEYS: Record<string, MaskKind> = {
   place_id: 'id',
   token: 'secret',
   prefix: 'secret',
+  // What someone searched the log for before exporting it.
+  q: 'text',
 };
+
+/** An audit entry's details. Why a free trial was reset is about that person, so it is hidden along with them. */
+export function maskDetails(action: string, details: Record<string, unknown>, privacy: boolean): Record<string, unknown> {
+  const masked = maskJson(details, privacy) as Record<string, unknown>;
+  return privacy && action.endsWith('trial.reset') && masked.reason ? { ...masked, reason: MASK } : masked;
+}
 
 export function maskJson(value: unknown, privacy: boolean): unknown {
   if (!privacy) return value;
@@ -107,7 +115,11 @@ export function maskJson(value: unknown, privacy: boolean): unknown {
   return value;
 }
 
-/** Masks a Google place id inside a URL path (/v1/places/ChIJ...) when privacy mode is on. */
+/**
+ * Masks what a URL path says about the place when privacy mode is on: Google's id (/v1/places/ChIJ...),
+ * and the title of a Wikipedia article, which the backend kept until release 2.1.0.
+ */
 export function maskPlacePath(path: string, privacy: boolean): string {
-  return privacy ? path.replace(/(\/places\/)([^/?]+)/, (_, pre: string, id: string) => `${pre}${maskId(id)}`) : path;
+  if (!privacy) return path;
+  return path.replace(/(\/places\/)([^/?]+)/, (_, pre: string, id: string) => `${pre}${maskId(id)}`).replace(/(\/media-list\/)(?!\{title\}).+/, `$1${MASK}`);
 }

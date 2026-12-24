@@ -4,7 +4,12 @@ import type { SVGProps } from 'react';
 type P = SVGProps<SVGSVGElement>;
 const base = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 
-export const IconGlobe = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z" /></svg>);
+/** World Guide's mark, the same shape as the app icon: a map pin with a sound wave cut out of it. */
+export const BrandMark = (p: P) => (
+  <svg viewBox="97 92 830 830" fill="currentColor" fillRule="evenodd" aria-hidden {...p}>
+    <path d="M298.88 592.5A268 268 0 1 1 725.12 592.5L538 832Q512 872 486 832ZM342 392A22 22 0 0 1 386 392V468A22 22 0 0 1 342 468ZM416 334A22 22 0 0 1 460 334V526A22 22 0 0 1 416 526ZM490 287A22 22 0 0 1 534 287V573A22 22 0 0 1 490 573ZM564 352A22 22 0 0 1 608 352V508A22 22 0 0 1 564 508ZM638 392A22 22 0 0 1 682 392V468A22 22 0 0 1 638 468Z" />
+  </svg>
+);
 export const IconChart = (p: P) => (<svg {...base} {...p}><path d="M4 20h16" /><rect x="5.5" y="11" width="3" height="6" rx="1" /><rect x="10.5" y="6" width="3" height="11" rx="1" /><rect x="15.5" y="9" width="3" height="8" rx="1" /></svg>);
 export const IconUsers = (p: P) => (<svg {...base} {...p}><circle cx="9" cy="8.5" r="3.5" /><path d="M2.8 19.5c.9-3.3 3.3-5 6.2-5s5.3 1.7 6.2 5" /><path d="M16 5.2a3.3 3.3 0 0 1 0 6.6M17.6 14.8c1.8.6 3 2.2 3.6 4.7" /></svg>);
 export const IconShield = (p: P) => (<svg {...base} {...p}><path d="M12 3 5 5.8v5.6c0 4.3 2.9 8 7 9.6 4.1-1.6 7-5.3 7-9.6V5.8L12 3Z" /><path d="m9 12 2.2 2.2L15.5 10" /></svg>);
@@ -31,6 +36,22 @@ export const IconPulse = (p: P) => (<svg {...base} {...p}><path d="M3 12h4l2.5-6
 export const IconPlus = (p: P) => (<svg {...base} strokeWidth={2.2} {...p}><path d="M12 5v14M5 12h14" /></svg>);
 export const IconPerson = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="8" r="4" /><path d="M4.5 20.5c1.2-4 4-6 7.5-6s6.3 2 7.5 6" /></svg>);
 export const IconLink = (p: P) => (<svg {...base} {...p}><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" /><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" /></svg>);
+export const IconCompass = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="9" /><path d="m15.9 8.1-2.2 5.6-5.6 2.2 2.2-5.6 5.6-2.2Z" /></svg>);
+export const IconFlame = (p: P) => (<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden {...p}><path d="M12.7 1.8c.5 3.9 6.3 6 6.3 12.2a7 7 0 0 1-14 0c0-2.8 1.3-4.9 2.9-6.5.2 1.8.9 3 2.1 3.6.2-3.9.7-6.5 2.7-9.3Z" /></svg>);
+export const IconCalendar = (p: P) => (<svg {...base} {...p}><rect x="3.5" y="5" width="17" height="15.5" rx="3.5" /><path d="M3.5 10h17M8 2.8V6.5M16 2.8V6.5" /></svg>);
+export const IconBell = (p: P) => (<svg {...base} {...p}><path d="M6 10a6 6 0 0 1 12 0c0 4.5 1.8 5.8 1.8 7H4.2C4.2 15.8 6 14.5 6 10ZM9.8 20.2a2.4 2.4 0 0 0 4.4 0" /></svg>);
+export const IconPlug = (p: P) => (<svg {...base} {...p}><path d="M9 3v5M15 3v5M6 8h12v3.5a6 6 0 0 1-12 0V8ZM12 17.5V21" /></svg>);
+export const IconDatabase = (p: P) => (<svg {...base} {...p}><ellipse cx="12" cy="5.8" rx="7.5" ry="2.8" /><path d="M4.5 5.8v12.4c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V5.8M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" /></svg>);
+export const IconMap = (p: P) => (<svg {...base} {...p}><path d="m9 4.5-5.5 2v13l5.5-2 6 2 5.5-2v-13l-5.5 2-6-2ZM9 4.5v13M15 6.5v13" /></svg>);
+export const IconBook = (p: P) => (<svg {...base} {...p}><path d="M12 6.5C10.5 5 8 4.5 3.5 4.5v13.5c4.5 0 7 .5 8.5 2 1.5-1.5 4-2 8.5-2V4.5c-4.5 0-7 .5-8.5 2ZM12 6.5V20" /></svg>);
+export const IconServer = (p: P) => (<svg {...base} {...p}><rect x="3.5" y="4" width="17" height="7" rx="2.5" /><rect x="3.5" y="13" width="17" height="7" rx="2.5" /><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6" /></svg>);
+export const IconBolt = (p: P) => (<svg {...base} {...p}><path d="M13.5 2.8 5 13.5h6l-.5 7.7L19 10.5h-6l.5-7.7Z" /></svg>);
+export const IconWave = (p: P) => (<svg {...base} strokeWidth={2.2} {...p}><path d="M4 10.5v3M8 7.5v9M12 4.5v15M16 7.5v9M20 10.5v3" /></svg>);
+export const IconClock = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="9" /><path d="M12 7v5.3l3.3 2" /></svg>);
+export const IconPin = (p: P) => (<svg {...base} {...p}><path d="M12 21.5s7-6.3 7-11.7a7 7 0 1 0-14 0c0 5.4 7 11.7 7 11.7Z" /><circle cx="12" cy="9.8" r="2.5" /></svg>);
+export const IconExternal = (p: P) => (<svg {...base} strokeWidth={2} {...p}><path d="M8 5H6.5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5V16M13 4h7v7M20 4l-9 9" /></svg>);
+export const IconTable = (p: P) => (<svg {...base} {...p}><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M3.5 10h17M9.5 10v9.5" /></svg>);
+export const IconPencil = (p: P) => (<svg {...base} {...p}><path d="m4.5 19.5 1-4.3L16.3 4.4a2 2 0 0 1 2.9 0l.4.4a2 2 0 0 1 0 2.9L8.8 18.5l-4.3 1ZM14.5 6.2l3.3 3.3" /></svg>);
 export const IconMicrosoft = (p: P) => (
   <svg viewBox="0 0 24 24" aria-hidden {...p}>
     <rect x="2" y="2" width="9.5" height="9.5" fill="#f25022" />

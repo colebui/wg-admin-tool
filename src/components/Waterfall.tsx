@@ -41,7 +41,10 @@ export function Waterfall({ rows, total, label = 'Trace timeline' }: { rows: Wat
         </div>
       </div>
       {rows.map((r, i) => {
-        const right = r.start / span > 0.62;
+        // The time stands after the bar, or before it when the bar ends too close to the edge. A bar that
+        // takes up nearly the whole width carries it inside.
+        const [from, to] = [r.start / span, (r.start + r.duration) / span];
+        const place = to < 0.84 ? 'after' : from > 0.16 ? 'before' : 'inside';
         const bar = (
           <>
             <span className="wf-label">
@@ -56,8 +59,8 @@ export function Waterfall({ rows, total, label = 'Trace timeline' }: { rows: Wat
                 style={{ left: x(r.start), width: `max(2px, ${(r.duration / span) * 100}%)`, '--i': i } as CSSProperties}
               />
               <span
-                className="wf-time"
-                style={right ? { right: `calc(${100 - (r.start / span) * 100}% + 6px)` } : { left: `calc(${x(r.start + r.duration)} + 6px)` }}
+                className={`wf-time ${place}`}
+                style={place === 'after' ? { left: `calc(${x(r.start + r.duration)} + 6px)` } : { right: `calc(${100 - (place === 'before' ? from : Math.min(1, to)) * 100}% + 6px)` }}
               >
                 {duration(r.duration)}
               </span>
@@ -75,13 +78,16 @@ export function Waterfall({ rows, total, label = 'Trace timeline' }: { rows: Wat
           </div>
         );
       })}
-      <table className="sr-only">
-        <caption>{label}</caption>
-        <thead><tr><th>Span</th><th>Starts at</th><th>Duration</th><th>Status</th></tr></thead>
-        <tbody>
-          {rows.map((r) => <tr key={r.id}><td>{r.label}</td><td>{duration(r.start)}</td><td>{duration(r.duration)}</td><td>{r.error ? 'Failed' : 'OK'}</td></tr>)}
-        </tbody>
-      </table>
+      {/* Hidden by a wrapper: a table ignores a width of 1px, and would make the page wider than a phone. */}
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <thead><tr><th>Span</th><th>Starts at</th><th>Duration</th><th>Status</th></tr></thead>
+          <tbody>
+            {rows.map((r) => <tr key={r.id}><td>{r.label}</td><td>{duration(r.start)}</td><td>{duration(r.duration)}</td><td>{r.error ? 'Failed' : 'OK'}</td></tr>)}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

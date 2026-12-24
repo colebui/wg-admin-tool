@@ -1,9 +1,11 @@
 import { redirect } from 'next/navigation';
 import { config } from '@/lib/config';
+import { demoSignInOpen } from '@/lib/demo-login';
 import { getSession } from '@/lib/session';
 import { demoSignIn } from '../actions';
+import { ForgetConsole } from '@/components/ConsoleMemory';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
-import { IconGlobe, IconMicrosoft, IconWarning, IconChevron } from '@/components/Icons';
+import { BrandMark, IconMicrosoft, IconWarning, IconChevron } from '@/components/Icons';
 
 export const metadata = { title: 'Sign in' };
 
@@ -13,7 +15,7 @@ const ERRORS: Record<string, string> = {
   no_role: 'You’re signed in, but none of your groups grant a console role yet.',
   sso_failed: 'Sign-in with Microsoft didn’t complete. Please try again.',
   sso_not_configured: 'Entra ID isn’t configured on this server yet. See docs/ENTRA-SETUP.md.',
-  demo_disabled: 'Demo sign-in is turned off.',
+  demo_disabled: 'Demo sign-in only works on a database filled with demo data. Sign in with Microsoft instead.',
   rate_limited: 'Too many sign-ins from your network. Wait a minute and try again.',
   no_demo_data: 'No demo admins found. Run `npm run db:seed` first.',
 };
@@ -26,19 +28,19 @@ const PERSONAS = [
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   if (await getSession()) redirect('/');
-  const { error } = await searchParams;
+  const [{ error }, personas] = await Promise.all([searchParams, demoSignInOpen()]);
+  const message = error && Object.hasOwn(ERRORS, error) ? ERRORS[error] : null;
   return (
-    <main className="auth">
+    <main className="auth" data-intro="">
+      <ForgetConsole />
       <div className="auth-card enter">
-        <div className="auth-icon"><IconGlobe /></div>
+        <div className="auth-icon"><BrandMark /></div>
         <div>
           <h1 className="title-2">World Guide Admin</h1>
           <p className="subhead" style={{ marginTop: 6 }}>Sign in with your work account to manage spend, users and access.</p>
         </div>
         <PublicDemoBanner />
-        {error && ERRORS[error] ? (
-          <div className="notice bad" role="alert" style={{ textAlign: 'left' }}><IconWarning /><span>{ERRORS[error]}</span></div>
-        ) : null}
+        {message ? <div className="notice bad" role="alert" style={{ textAlign: 'left' }}><IconWarning /><span>{message}</span></div> : null}
         <a className={`btn large block ${config.entra.configured ? 'primary' : ''}`} href="/auth/login" aria-disabled={!config.entra.configured}>
           <IconMicrosoft width={18} height={18} /> Sign in with Microsoft
         </a>
@@ -47,7 +49,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         ) : config.publicDemo ? (
           <p className="footnote">Microsoft sign-in is for the console’s own Entra tenant. Visitors: use a demo role below.</p>
         ) : null}
-        {config.demoLogin ? (
+        {personas ? (
           <>
             <div className="divider">or explore the demo as</div>
             <form action={demoSignIn} className="stack" style={{ gap: 8 }}>

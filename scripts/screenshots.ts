@@ -37,8 +37,13 @@ async function main() {
   await shot(page, '/login', 'login');
   await signIn(page, 'owner');
   await shot(page, '/', 'overview', async (p) => {
-    await p.locator('.chart svg .col-hit').nth(24).hover();
+    // The whole plot is one target, so the day follows from where the pointer is.
+    const plot = p.locator('.chart svg .col-hit').first();
+    const { width, height } = (await plot.boundingBox())!;
+    await plot.hover({ position: { x: width * 0.8, y: height * 0.5 } });
   });
+  await shot(page, '/discover', 'discover');
+  await shot(page, '/connections', 'connections');
   await shot(page, '/users', 'users');
   await page.goto(`${BASE}/users`);
   const first = await page.locator('a.list-row').first().getAttribute('href');
@@ -50,9 +55,7 @@ async function main() {
     await p.locator('details.admin-row').first().locator('summary').click();
   });
   await shot(page, '/settings', 'settings');
-  await shot(page, '/performance', 'performance', async (p) => {
-    await p.locator('.chart svg[role=img]').first().hover({ position: { x: 360, y: 90 } });
-  });
+  await shot(page, '/performance', 'performance');
   await page.goto(`${BASE}/performance`);
   const trace = await page.locator('a.cell-link[href^="/performance/"]').first().getAttribute('href');
   await shot(page, trace!, 'trace', async (p) => {

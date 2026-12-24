@@ -148,6 +148,11 @@ describe('SCIM Groups and role mapping', () => {
     expect((await call('GET', `/Users/${users[0]!.id}`)).status).toBe(404);
   });
 
+  it('stores a name with characters Postgres refuses', async () => {
+    const r = await call('POST', '/Users', { schemas: ['urn:ietf:params:scim:schemas:core:2.0:User'], userName: 'odd@contoso.com', displayName: 'O\0dd \uD83D', active: true });
+    expect(r.status).toBe(201);
+    expect(r.body.displayName).toBe('Odd \uFFFD');
+  });
   it('reports malformed bodies as SCIM errors', async () => {
     const res = await call('PATCH', '/Groups/00000000-0000-0000-0000-000000000000', { nope: true });
     expect(res.status).toBe(404);

@@ -1,12 +1,13 @@
-import Form from 'next/form';
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import { requirePagePermission, type Session } from '@/lib/session';
 import { auditActor, auditTarget, listAudit, type AuditFilter } from '@/lib/audit';
 import { appAuditLog, type AppAuditRow } from '@/lib/spend';
-import { maskJson } from '@/lib/mask';
+import { maskDetails } from '@/lib/mask';
+import { typed } from '@/lib/text';
 import { dateTime, ago } from '@/lib/format';
 import { PageHead } from '@/components/PageHead';
+import { FilterForm } from '@/components/FilterForm';
 import { Segmented } from '@/components/Segmented';
 import { AuditList, type AuditItem } from '@/components/AuditList';
 import { VerifyChainButton } from '@/components/ActionForms';
@@ -21,6 +22,8 @@ const LOGS = {
     label: 'Dashboard',
     about: 'Every admin action, sign-in, SCIM change and denied attempt. Append-only and hash-chained, so editing or deleting an entry breaks verification.',
     search: 'Search actor, target or action',
+    // Names and addresses of people are left out of it then (listAudit).
+    masked: 'Action or id (privacy mode)',
     categories: [
       { value: '', label: 'All actions' },
       { value: 'auth.', label: 'Sign-ins' },
@@ -42,6 +45,7 @@ const LOGS = {
     label: 'World Guide',
     about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events and spending limits.',
     search: 'Search action, uid or event',
+    masked: 'Search action, uid or event',
     categories: [
       { value: '', label: 'All actions' },
       { value: 'account.', label: 'Accounts' },
@@ -51,7 +55,7 @@ const LOGS = {
       { value: 'budget.', label: 'Spending limits' },
     ],
   },
-} as const satisfies Record<string, { label: string; about: string; search: string; categories: readonly Category[] }>;
+} as const satisfies Record<string, { label: string; about: string; search: string; masked: string; categories: readonly Category[] }>;
 
 const PURSE: Record<string, string> = { ai: 'AI', google: 'Google Maps' };
 
@@ -66,7 +70,7 @@ function appTarget(e: AppAuditRow, session: Session): string | null {
 const appItem = (e: AppAuditRow, session: Session): AuditItem => ({
   id: e.id, action: e.action, target: appTarget(e, session), outcome: e.action === 'budget.reached' ? 'failure' : 'success', ago: ago(e.occurred_at),
   by: e.actor_type === 'admin' ? `Admin · ${session.mask(e.actor_email ?? e.actor_id, e.actor_email ? 'email' : 'id')}` : e.actor_type === 'system' ? `System · ${e.actor_id ?? 'backend'}` : 'The user',
-  facts: [['Time', dateTime(e.occurred_at)], ['Source', e.source ?? '—'], ['Details', JSON.stringify(maskJson(e.details, session.privacy), null, 2)]],
+  facts: [['Time', dateTime(e.occurred_at)], ['Source', e.source ?? '—'], ['Details', JSON.stringify(maskDetails(e.action, e.details, session.privacy), null, 2)]],
 });
 
 type Params = { log?: string; q?: string; action?: string; outcome?: string; before?: string };
@@ -75,9 +79,9 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
   const session = await requirePagePermission('audit:read', '/audit');
   const sp = await searchParams;
   const log = sp.log === 'app' ? 'app' : 'dashboard';
-  const { about, search, categories } = LOGS[log];
-  const q = sp.q?.trim() || undefined;
-  const action = sp.action || undefined;
+  const { about, search, masked, categories } = LOGS[log];
+  const q = typed(sp.q, 100);
+  const action = typed(sp.action, 100);
   const outcome = log === 'dashboard' && (sp.outcome === 'denied' || sp.outcome === 'failure' || sp.outcome === 'success') ? sp.outcome : undefined;
   const p = session.privacy;
 
@@ -90,13 +94,13 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
     if (rows.length === PAGE) older = rows.at(-1)!.occurred_at.toISOString();
   } else {
     const filter: AuditFilter = { q, action, outcome, before: /^\d{1,15}$/.test(sp.before ?? '') ? Number(sp.before) : undefined, limit: PAGE };
-    const rows = await listAudit(filter);
+    const rows = await listAudit(filter, p);
     items = rows.map((r): AuditItem => ({
       id: String(r.id), number: `#${r.id}`, action: r.action, target: auditTarget(r, p), outcome: r.outcome, ago: ago(r.occurred_at),
       by: `${r.actor_type === 'scim' ? 'SCIM · ' : r.actor_type === 'system' ? 'System · ' : ''}${auditActor(r, p)}`,
       facts: [
         ['Time', dateTime(r.occurred_at)], ['IP', session.mask(r.ip, 'ip') || '—'], ['User agent', r.user_agent ?? '—'],
-        ['Details', JSON.stringify(maskJson(r.details, p), null, 2)], ['Hash', r.hash], ['Previous', r.prev_hash ?? 'genesis'],
+        ['Details', JSON.stringify(maskDetails(r.action, r.details, p), null, 2)], ['Hash', r.hash], ['Previous', r.prev_hash ?? 'genesis'],
       ],
     }));
     if (rows.length === PAGE) older = String(rows.at(-1)!.id);
@@ -117,15 +121,15 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       </PageHead>
 
       <div className="row wrap enter" style={{ marginBottom: 14, '--i': 1 } as CSSProperties}>
-        <Form key={log} action="/audit" className="row wrap" role="search" prefetch={false}>
+        <FilterForm key={log} applied={{ q: q ?? '', action: action ?? '' }} action="/audit" className="row wrap" role="search" prefetch={false}>
           {log === 'app' ? <input type="hidden" name="log" value="app" /> : null}
-          <span className="search"><IconSearch /><input className="input" name="q" defaultValue={q} placeholder={search} aria-label="Search audit log" /></span>
+          <span className="search"><IconSearch /><input className="input" name="q" defaultValue={q} placeholder={p ? masked : search} aria-label="Search audit log" /></span>
           <select className="select" name="action" defaultValue={action ?? ''} aria-label="Action type">
             {categories.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           {outcome ? <input type="hidden" name="outcome" value={outcome} /> : null}
           <button className="btn">Filter</button>
-        </Form>
+        </FilterForm>
         <span className="spacer" />
         {log === 'dashboard' ? (
           <Segmented label="Outcome" value={outcome ?? 'all'} options={[

@@ -1,5 +1,6 @@
 import { one, query, type Queryable } from './db';
 import { highestRole, type Role } from './rbac';
+import { getSetting } from './settings';
 
 export interface AdminRow {
   id: string;
@@ -53,6 +54,12 @@ export async function listAdmins(db?: Queryable): Promise<AdminWithRole[]> {
     db,
   );
   return rows.map(withEffectiveRole);
+}
+
+/** Owners who can sign in. The demo's personas can't anymore once a database holds real data. */
+export async function ownersLeft(db?: Queryable): Promise<AdminWithRole[]> {
+  const demo = await getSetting('demo_data', db);
+  return (await listAdmins(db)).filter((a) => a.effective_role === 'owner' && (demo || a.source !== 'demo'));
 }
 
 export interface GroupRow {

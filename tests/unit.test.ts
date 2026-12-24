@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { mask, maskEmail, maskJson, maskName, maskId, maskIp, masker } from '@/lib/mask';
+import { mask, maskDetails, maskEmail, maskJson, maskName, maskId, maskIp, masker } from '@/lib/mask';
 import { can, highestRole, permissionsFor, PERMISSIONS } from '@/lib/rbac';
 import { parseFilter, filterToSql } from '@/lib/scim/filter';
 import { applyUserPatch, fieldsFromResource } from '@/lib/scim/users';
 import { canonicalJson, computeHash } from '@/lib/audit';
 import { ScimError } from '@/lib/scim/errors';
 import { hashTarget } from '@/lib/format';
+import { windows } from '@/lib/spend';
+import { containing, cut, storable, storableJson, typed } from '@/lib/text';
 import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
 
 describe('masking', () => {
@@ -34,6 +36,48 @@ describe('masking', () => {
     const out = maskJson({ userName: 'a.b@c.com', nested: [{ uid: 'abcdefghij', note: 'mail z@q.org' }], count: 3 }, true) as Record<string, unknown>;
     expect(out).toEqual({ userName: 'a.***@***.com', nested: [{ uid: '***ghij', note: 'ma***@***.org' }], count: 3 });
     expect(maskJson({ email: 'a@b.com' }, false)).toEqual({ email: 'a@b.com' });
+  });
+});
+
+describe('audit details in privacy mode', () => {
+  it('hides why a trial was reset and what someone searched for, and nothing else', () => {
+    const details = { reason: 'Samir Vance wrote to support', simulated: false };
+    expect(maskDetails('appuser.trial.reset', details, true)).toEqual({ reason: '***', simulated: false });
+    expect(maskDetails('trial.reset', { ...details, previousUsedDays: 5 }, true)).toMatchObject({ reason: '***', previousUsedDays: 5 });
+    expect(maskDetails('event.hide', { reason: 'Closed down' }, true)).toEqual({ reason: 'Closed down' });
+    expect(JSON.stringify(maskDetails('audit.export', { q: 'Quinn Harper', rows: 12 }, true))).not.toMatch(/Quinn|Harper/);
+    expect(maskDetails('appuser.trial.reset', details, false)).toBe(details);
+  });
+});
+
+describe('text on its way to Postgres', () => {
+  it('loses what Postgres refuses, and nothing else', () => {
+    expect(storable('a\0b')).toBe('ab');
+    expect(storable('half \uD83D')).toBe('half \uFFFD');
+    expect(storable('whole 🎉, line\nand tab\t')).toBe('whole 🎉, line\nand tab\t');
+    const at = new Date();
+    expect(storableJson({ 'k\0': ['\0', 1, null, true, { deep: '\uDE00' }], at })).toEqual({ k: ['', 1, null, true, { deep: '\uFFFD' }], at });
+  });
+  it('is never cut through an emoji', () => {
+    expect(cut('ab🎉', 3)).toBe('ab');
+    expect(cut('ab🎉', 4)).toBe('ab🎉');
+    expect(typed(`${'x'.repeat(199)}🎉`, 200)).toBe('x'.repeat(199));
+  });
+  it('from a form is one line, or nothing', () => {
+    expect(typed('  two\r\nlines \0', 80)).toBe('two lines');
+    expect([typed('', 80), typed(' \0\t', 80), typed(null, 80), typed(new Blob(), 80)]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+  it('means itself in a search', () => {
+    expect(containing('50%_\\')).toBe('%50\\%\\_\\\\%');
+  });
+});
+
+describe('the last so many days', () => {
+  it('are whole days in UTC, and the ones before stop at this time of day', () => {
+    const w = windows(7, new Date('2026-12-24T07:55:00Z'));
+    expect(Object.fromEntries(Object.entries(w).map(([k, d]) => [k, d.toISOString().slice(0, 16)]))).toEqual({
+      start: '2026-12-18T00:00', end: '2026-12-25T00:00', prevStart: '2026-12-11T00:00', prevEnd: '2026-12-17T07:55',
+    });
   });
 });
 

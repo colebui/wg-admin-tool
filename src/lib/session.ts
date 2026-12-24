@@ -8,6 +8,7 @@ import { randomToken, sha256 } from './crypto';
 import { adminLabel, withEffectiveRole, type AdminWithRole, type RawWithRole } from './admins';
 import { can, type Permission, type Role } from './rbac';
 import { recordAudit } from './audit';
+import { allowRequest } from './rate-limit';
 import { requestMeta } from './request';
 import { masker, type Masker } from './mask';
 import { config } from './config';
@@ -147,8 +148,16 @@ export async function auditAs(
   );
 }
 
+/**
+ * For what opening a page writes down. In the public demo there is a limit to it, or one visitor could
+ * bury everyone else's entries by opening the same page over and over.
+ */
+export async function auditView(session: Session, entry: Parameters<typeof auditAs>[1]) {
+  if (await allowRequest('view')) await auditAs(session, entry);
+}
+
 async function denied(session: Session, permission: Permission, where: string) {
-  await auditAs(session, {
+  await auditView(session, {
     action: 'access.denied',
     outcome: 'denied',
     targetType: 'permission',

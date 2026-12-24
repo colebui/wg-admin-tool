@@ -1,6 +1,7 @@
 import { query, tx, type Queryable } from './db';
 import { sha256 } from './crypto';
 import { mask } from './mask';
+import { containing, storableJson } from './text';
 
 export type AuditActorType = 'admin' | 'scim' | 'system';
 export type AuditOutcome = 'success' | 'denied' | 'failure';
@@ -82,7 +83,8 @@ async function insert(entry: AuditEntry, db: Queryable): Promise<AuditRow> {
   const prev = await db.query<{ hash: string }>('select hash from audit_log order by id desc limit 1');
   // Set the time here (millisecond precision) rather than with now(), so the hash round-trips.
   const occurredAt = entry.occurredAt ?? new Date();
-  const row: HashInput = {
+  // Without what Postgres can't store: it would refuse the entry, or keep a text that no longer matches the hash.
+  const row: HashInput = storableJson({
     occurred_at: occurredAt,
     actor_type: entry.actorType,
     actor_id: entry.actorId ?? null,
@@ -96,7 +98,7 @@ async function insert(entry: AuditEntry, db: Queryable): Promise<AuditRow> {
     user_agent: entry.userAgent ?? null,
     details: entry.details ?? {},
     prev_hash: prev.rows[0]?.hash ?? null,
-  };
+  });
   const hash = computeHash(row);
   const res = await db.query<AuditRow>(
     `insert into audit_log (occurred_at, actor_type, actor_id, actor_name, action, target_type, target_id,
@@ -151,7 +153,11 @@ export interface AuditFilter {
   before?: number;
 }
 
-export async function listAudit(f: AuditFilter = {}) {
+/**
+ * Entries, newest first. With `privacy`, the words only match what the page shows readable. Matching a
+ * hidden name or address as well would answer yes or no to every guess, and give it away letter by letter.
+ */
+export async function listAudit(f: AuditFilter = {}, privacy = false) {
   const where: string[] = [];
   const params: unknown[] = [];
   const add = (sql: string, v: unknown) => {
@@ -163,9 +169,11 @@ export async function listAudit(f: AuditFilter = {}) {
   if (f.actorType) add('actor_type = ?', f.actorType);
   if (f.before) add('id < ?', f.before);
   if (f.q) {
-    params.push(`%${f.q}%`);
-    const p = `$${params.length}`;
-    where.push(`(actor_name ilike ${p} or target_name ilike ${p} or action ilike ${p} or target_id ilike ${p})`);
+    params.push(containing(f.q));
+    const q = `$${params.length}`;
+    const target = privacy ? `(target_name ilike ${q} and target_type in (${IMPERSONAL.map((t) => `'${t}'`).join(', ')}))` : `target_name ilike ${q}`;
+    const actor = privacy ? `(actor_name ilike ${q} and actor_type <> 'admin')` : `actor_name ilike ${q}`;
+    where.push(`(action ilike ${q} or target_id ilike ${q} or ${target} or ${actor})`);
   }
   params.push(Math.min(f.limit ?? 50, 1000));
   return query<AuditRow>(
@@ -176,11 +184,11 @@ export async function listAudit(f: AuditFilter = {}) {
 }
 
 /** Targets that are not a person: their names and ids stay readable in privacy mode. */
-const IMPERSONAL = new Set(['group', 'token', 'world_guide', 'permission', 'event', 'setting']);
+const IMPERSONAL = ['group', 'token', 'world_guide', 'permission', 'event', 'setting'];
 
 /** What an entry was about, masked when it is a person and privacy mode is on. */
 export function auditTarget(r: Pick<AuditRow, 'target_type' | 'target_name' | 'target_id'>, privacy: boolean): string | null {
-  if (!privacy || IMPERSONAL.has(r.target_type ?? '')) return r.target_name ?? r.target_id;
+  if (!privacy || IMPERSONAL.includes(r.target_type ?? '')) return r.target_name ?? r.target_id;
   if (r.target_name) return mask(r.target_name, r.target_name.includes('@') ? 'email' : 'name');
   return r.target_id ? mask(r.target_id, 'id') : null;
 }

@@ -3,6 +3,7 @@ import { config } from '@/lib/config';
 import { demoSignInOpen } from '@/lib/demo-login';
 import { getSession } from '@/lib/session';
 import { demoSignIn } from '../actions';
+import { ForgetConsole } from '@/components/ConsoleMemory';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { BrandMark, IconMicrosoft, IconWarning, IconChevron } from '@/components/Icons';
 
@@ -31,6 +32,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const message = error && Object.hasOwn(ERRORS, error) ? ERRORS[error] : null;
   return (
     <main className="auth" data-intro="">
+      <ForgetConsole />
       <div className="auth-card enter">
         <div className="auth-icon"><BrandMark /></div>
         <div>

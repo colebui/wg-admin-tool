@@ -9,6 +9,7 @@ import { SidebarNav, TabBar, type NavItem } from '@/components/NavLinks';
 import { TopBar } from '@/components/TopBar';
 import { SearchButton, SearchHost, SearchTab } from '@/components/Search';
 import { SpeedMeter } from '@/components/SpeedMeter';
+import { ConsoleShown } from '@/components/ConsoleMemory';
 import { IntroGate } from '@/components/IntroGate';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { PrivacyToggle } from '@/components/PrivacyToggle';
@@ -82,6 +83,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
       <TabBar items={main} search={<SearchTab />} />
       <SearchHost pages={pages} />
       <IntroGate />
+      <ConsoleShown />
       <Suspense><SpeedMeter /></Suspense>
     </div>
   );

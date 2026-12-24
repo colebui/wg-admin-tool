@@ -1,6 +1,9 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { resetDb } from './helpers';
 import { closePool, query, one } from '@/lib/db';
+import { ownersLeft } from '@/lib/admins';
+import { returnAddress } from '@/lib/oidc';
+import { setSetting } from '@/lib/settings';
 import { signInWithIdentity } from '@/lib/signin';
 
 const meta = { ip: '203.0.113.9', userAgent: 'vitest' };
@@ -12,6 +15,16 @@ beforeEach(async () => {
   await query('delete from admin_group_members; delete from admin_groups; delete from admins');
 });
 afterAll(closePool);
+
+describe('where signing in leads', () => {
+  const home = 'https://admin.example.test/';
+  it('is always a page of this console', () => {
+    expect(returnAddress('/users?q=x#top')).toBe(`${home}users?q=x#top`);
+    for (const elsewhere of ['//evil.example', '/\\evil.example/login', '/\t/evil.example', '\\\\evil.example', 'https://evil.example/', 'https:evil.example', 'javascript:alert(1)', 'http://admin.example.test/', ' //evil.example', 'https://admin.example.test.evil.example/', 'https://admin.example.test@evil.example/']) {
+      expect(new URL(returnAddress(elsewhere)).origin, elsewhere).toBe(new URL(home).origin);
+    }
+  });
+});
 
 describe('Entra sign-in mapping', () => {
   it('refuses people who were never provisioned, and audits it', async () => {
@@ -49,6 +62,26 @@ describe('Entra sign-in mapping', () => {
     const r = await signInWithIdentity(id('o7', 'new@contoso.com'), { ...policy, allowJit: true }, meta);
     expect(r).toEqual({ ok: false, reason: 'no_role' });
     expect(await one(`select 1 from admins where source = 'jit' and lower(user_name) = 'new@contoso.com'`)).toBeTruthy();
+  });
+
+  it('gives the break-glass owner their role back only when nobody is left to do it', async () => {
+    const boss = id('o10', 'boss@contoso.com');
+    const role = async () => (await signInWithIdentity(boss, policy, meta).then((r) => (r.ok ? r.admin.effective_role : r.reason)));
+    expect(await role()).toBe('owner');
+    await query(`insert into admins (user_name, role) values ('other@contoso.com', 'owner')`);
+    await query(`update admins set role = 'viewer' where lower(user_name) = 'boss@contoso.com'`);
+    expect(await role()).toBe('viewer'); // someone decided that
+    await query(`update admins set active = false where user_name = 'other@contoso.com'`);
+    expect(await role()).toBe('owner');
+  });
+
+  it('counts a demo persona as an owner only while the data is made up', async () => {
+    await query(`insert into admins (user_name, role, source) values ('persona@demo.example', 'owner', 'demo'), ('real@contoso.com', 'owner', 'scim')`);
+    const left = async () => (await ownersLeft()).map((a) => a.user_name).sort();
+    await setSetting('demo_data', true);
+    expect(await left()).toEqual(['persona@demo.example', 'real@contoso.com']);
+    await setSetting('demo_data', null);
+    expect(await left()).toEqual(['real@contoso.com']);
   });
 
   it('does not let a different Entra user take over a linked account by email', async () => {

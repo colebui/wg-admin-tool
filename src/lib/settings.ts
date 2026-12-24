@@ -7,6 +7,8 @@ export interface Settings {
    * so they can never open real data, whatever DEMO_LOGIN says.
    */
   demo_data: true;
+  /** The last thing the demo seed writes. Without it, the seed was cut off (scripts/vercel-build.ts). */
+  demo_complete: true;
   /** ElevenLabs credits the plan allows per month, and the day of the month it starts over. */
   elevenlabs_credits: { monthly: number; resetDay: number };
 }

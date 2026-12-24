@@ -6,14 +6,14 @@ import { one, query } from './db';
 import { clientIp } from './request';
 
 export const LIMITS = {
-  /** Demo persona and Microsoft sign-ins per visitor. */
+  /** Demo persona and Microsoft sign-ins per visitor, and the failed ones that are written down. */
   signIn: { limit: 10, windowSec: 60 },
   /** Server actions (budgets, trial resets, role changes...) per visitor. */
   write: { limit: 30, windowSec: 60 },
   /** The search panel asks again after every pause in typing. */
   search: { limit: 120, windowSec: 60 },
-  /** Page timings an open console reports, in batches. */
-  timing: { limit: 20, windowSec: 60 },
+  /** Audit entries for opening something. Past this the pages still open, without another entry. */
+  view: { limit: 30, windowSec: 60 },
 } as const;
 
 export type LimitName = keyof typeof LIMITS;

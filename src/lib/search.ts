@@ -2,7 +2,9 @@
 // people who may open the page it leads to. Results are masked here, like everywhere else.
 import { query } from './db';
 import type { Session } from './session';
-import { clock, heatOf, NOT_EXPIRED } from './discover';
+import { clock, heatOf, nextDate, NOT_EXPIRED } from './discover';
+import { isGuest, nameless } from './people';
+import { containing, typed } from './text';
 import type { Recurrence } from './worldguide';
 
 export interface SearchHit {
@@ -19,28 +21,26 @@ export interface SearchGroup {
 
 const LIMIT = 6;
 const WEEKDAY = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
-/** "%" and "_" mean themselves in a search box. */
-const pattern = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 
 export async function search(session: Session, input: string): Promise<SearchGroup[]> {
-  const q = input.trim().slice(0, 100);
+  const q = typed(input, 100) ?? '';
   if (q.length < 2) return [];
-  const like = pattern(q);
+  const like = containing(q);
   const p = session.privacy;
   const groups: Promise<SearchGroup | null>[] = [];
 
   if (session.can('appusers:read')) {
     groups.push(
       // While masked, a search by name or email would let someone confirm who uses the app: uids only.
-      query<{ uid: string; email: string | null; display_name: string | null; is_anonymous: boolean; plan: string }>(
-        `select uid, email, display_name, is_anonymous, plan from app_users
+      query<{ uid: string; email: string | null; display_name: string | null; is_anonymous: boolean; auth_deleted: boolean; plan: string }>(
+        `select uid, email, display_name, is_anonymous, auth_deleted, plan from app_users
           where uid ilike $1 ${p ? '' : 'or email ilike $1 or display_name ilike $1'}
           order by last_sign_in_at desc nulls last limit ${LIMIT}`,
         [like],
       ).then((rows) => ({
         title: 'App users', icon: 'users',
         hits: rows.map((u) => ({
-          id: u.uid, href: `/users/${encodeURIComponent(u.uid)}`, title: u.is_anonymous || !u.display_name ? 'Guest user' : session.mask(u.display_name, 'name'),
+          id: u.uid, href: `/users/${encodeURIComponent(u.uid)}`, title: isGuest(u) ? nameless(u) : session.mask(u.display_name, 'name'),
           detail: `${session.mask(u.email ?? u.uid, u.email ? 'email' : 'id')}${u.plan === 'subscriber' ? ' · Plus' : ''}`,
         })),
       })),
@@ -54,12 +54,13 @@ export async function search(session: Session, input: string): Promise<SearchGro
         title: 'Trending places', icon: 'flame',
         hits: rows.map((h) => ({ id: h.id, href: `/discover#place-${encodeURIComponent(h.id)}`, title: h.name, detail: [h.city, heatOf(h.score, h.level)?.label ?? 'not shown'].filter(Boolean).join(' · ') })),
       })),
-      query<{ id: string; title: string; place_name: string; city: string | null; recurrence: Recurrence; hidden: boolean }>(
-        `select id, title, place_name, city, recurrence, hidden from local_events
+      query<{ id: string; title: string; place_name: string; city: string | null; recurrence: Recurrence; time_zone: string | null; hidden: boolean }>(
+        `select id, title, place_name, city, recurrence, time_zone, hidden from local_events
           where (title ilike $1 or place_name ilike $1 or city ilike $1 or replace(category, '_', ' ') ilike $1) and ${NOT_EXPIRED} order by title limit ${LIMIT}`, [like],
       ).then((rows) => ({
         title: 'Events', icon: 'calendar',
-        hits: rows.map((e) => ({
+        // One that is over stays in the backend for a while. The page doesn't list it, so neither does this.
+        hits: rows.filter((e) => nextDate(e)).map((e) => ({
           id: e.id, href: `/discover?show=events#event-${encodeURIComponent(e.id)}`, title: e.title,
           detail: [`${e.place_name}${e.city ? `, ${e.city}` : ''}`, [e.recurrence.kind === 'weekly' ? WEEKDAY[e.recurrence.weekday] : e.recurrence.date, clock(e.recurrence.startTime)].filter(Boolean).join(' '), e.hidden ? 'hidden' : null].filter(Boolean).join(' · '),
         })),

@@ -16,7 +16,7 @@ Setting `PUBLIC_DEMO=true` turns a deployment into the showcase:
 | Privacy mode | Locked on for every session, including yours |
 | SCIM | Off (returns 403), and creating SCIM tokens is disabled |
 | Writes | Everything stays clickable and audited, but the persona accounts and any Microsoft-signed-in owner can't have their roles changed or sessions revoked. Writes are rate-limited (below), and the whole database is wiped and reseeded every night |
-| Visitor privacy | IP addresses aren't stored in the audit log. Rate limiting keys on an HMAC of the IP, never the IP itself |
+| Visitor privacy | IP addresses aren't stored in the audit log. Rate limiting keys on an HMAC of the IP, never the IP itself. How long pages took on a visitor's device isn't stored |
 | Search engines | Every page sends `noindex, nofollow` |
 
 ### Rate limits
@@ -26,10 +26,10 @@ with `PUBLIC_DEMO=true`:
 
 | Bucket | Limit | Covers |
 |---|---|---|
-| `signIn` | 10 / minute | Demo persona buttons and **Sign in with Microsoft** |
-| `write` | 30 / minute | Every server action (budgets, trial resets, role changes, hiding an event, audit verify…) |
+| `signIn` | 10 / minute | Demo persona buttons, **Sign in with Microsoft**, and the audit entries of sign-ins that failed |
+| `write` | 30 / minute | Every server action (budgets, trial resets, role changes, hiding an event, audit verify…) and the CSV export |
+| `view` | 30 / minute | The audit entries of opening a user or a request, or of being refused a page. Past that, the page still answers, without an entry |
 | `search` | 120 / minute | The search panel (`/api/search`) |
-| `timing` | 20 / minute | What open pages report about their own speed (`/api/timings`) |
 
 Limits live in `src/lib/rate-limit.ts`. Vercel's Firewall can add an edge rate limit on top if the
 site ever gets real traffic.
@@ -44,8 +44,9 @@ so it can never wipe a database with real data.
 The same reset runs at deploy time when a new version brings migrations the demo database hasn't had
 (`scripts/vercel-build.ts`, the build command in `vercel.json`). Without it, new screens would be
 missing their tables until the next morning. It only runs for a **production** build with
-`PUBLIC_DEMO=true`; preview builds share the database and leave it alone. If it fails, the build
-stops and the version that is live stays up.
+`PUBLIC_DEMO=true`; preview builds share the database and leave it alone. If it fails, the build stops
+and the version that is live stays up, but part of its data may be missing. The next build notices and
+starts over (the seed's last step is to write `demo_complete`), and so does the next nightly reset.
 
 Because the reset wipes the `admins` table, your Microsoft-signed-in owner row is recreated on your
 next sign-in through `BOOTSTRAP_OWNER_EMAILS`.
@@ -57,8 +58,8 @@ next sign-in through `BOOTSTRAP_OWNER_EMAILS`.
 1. Sign in at [vercel.com](https://vercel.com) with GitHub (Hobby plan) and **Add New → Project →
    Import** `colebui/wg-admin-tool`. Framework preset: Next.js. Don't deploy yet if it offers to;
    if it does deploy, the first build simply fails until step 2.
-2. In the project, open **Storage → Create Database → Neon** (free plan, region near you, e.g.
-   `us-east-1`). Connect it to the project for all environments. This sets `DATABASE_URL`.
+2. In the project, open **Storage → Create Database → Neon** (free plan, in the region your
+   functions run in: Vercel's default is `iad1`, which is `us-east-1`). Connect it to the project for all environments. This sets `DATABASE_URL`.
 
 ### 2. Environment variables (Settings → Environment Variables, Production)
 

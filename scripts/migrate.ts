@@ -1,8 +1,13 @@
-// Applies db/migrations/*.sql in order, once each. `--reset` drops everything first (dev only).
+// Applies db/migrations/*.sql in order, once each.
+//
+//   npm run db:migrate                       # what's new in db/migrations
+//   npm run db:reset                         # drops everything first and seeds the demo dataset (dev only)
+//   npm run db:reset -- --drop <database>    # the same for a database that holds more than demo data
 import './env';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pool, closePool } from '../src/lib/db';
+import { isMain } from './main';
 
 // Relative to the project root (npm scripts, tests and the deployed server all run from there).
 const DIR = path.resolve(process.cwd(), 'db/migrations');
@@ -43,11 +48,30 @@ export async function migrate({ reset = false, log = console.log, allowProductio
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  migrate({ reset: process.argv.includes('--reset') })
-    .then(() => console.log('migrations up to date'))
+/** The database's name when it holds rows the demo seed didn't put there: nothing here could bring them back. Otherwise null. */
+export async function holdsRealData(): Promise<string | null> {
+  const db = pool();
+  const [here] = (await db.query<{ name: string; tables: string[] }>(`select current_database() as name, array(select tablename::text from pg_tables where schemaname = 'public') as tables`)).rows;
+  const any = async (table: string, where = 'true') => here!.tables.includes(table) && Boolean((await db.query(`select 1 from ${table} where ${where} limit 1`)).rowCount);
+  if (await any('console_settings', `key = 'demo_data'`)) return null;
+  return (await any('admins')) || (await any('app_users')) || (await any('usage_events')) ? here!.name : null;
+}
+
+async function main(args: string[]) {
+  const reset = args.includes('--reset');
+  const real = reset ? await holdsRealData() : null;
+  if (real && args[args.indexOf('--drop') + 1] !== real) {
+    throw new Error(`Nothing was changed. The database "${real}" holds data that isn't from the demo seed, and a reset would delete all of it.\nPoint DATABASE_URL at another database, or run: npm run db:reset -- --drop ${real}`);
+  }
+  await migrate({ reset });
+  console.log('migrations up to date');
+  if (args.includes('--seed')) await (await import('./seed')).seedDemo();
+}
+
+if (isMain(import.meta.url)) {
+  main(process.argv.slice(2))
     .catch((err) => {
-      console.error(err);
+      console.error((err as Error).message);
       process.exitCode = 1;
     })
     .finally(closePool);

@@ -32,11 +32,15 @@ What the console protects, how, and what's left for a production deployment.
   locks it on for everyone (use while recording).
 - Masking runs on the server, so masked names and emails are never in the HTML, RSC payload, CSV export
   or audit detail views. The e2e tests scan every served page for a full email address.
-- While masked, search matches uids only (searching names or emails would let someone
-  confirm who uses the app). What people type is sent in the body, because addresses end up in logs.
+- While masked, a search for users matches uids only, and a search of the audit log leaves names out:
+  finding a name would confirm who uses the app.
+- The search panel sends what people type in the body of the request, because addresses end up in logs. The
+  searches on Users and Audit are in the address, so that a view can be linked, paged and exported.
 - Turning privacy off, viewing an individual user or trace, and exporting are all audited. Links to
   users and traces are never fetched ahead of a click, so pointing at a name isn't logged as looking at it.
-- Turning privacy mode on also throws away every page the browser had kept.
+- Turning privacy mode on also throws away the pages the browser had kept. This tab draws its page again.
+  Other tabs of the console go blank and load again, and so does a page that Back brings out of the
+  browser's own memory.
 - Links to a user hold the random id Firebase gave the account, so it can be read in the address bar
   and the page source even while masked. It says nothing about the person, and opens nothing without a role here.
 
@@ -46,6 +50,11 @@ World Guide's privacy policy promises that the record of a request is gone after
 deletes its traces at that age. The console keeps the times, to compare releases, but every sync takes
 the user, the place and the request id out of traces older than that, and all but a short list of
 attributes out of their spans. What phones measured never had a user or a place, and goes after 90 days.
+
+Paid calls lose the place at the same age. They keep who made them, when, and what they cost until the
+account is deleted, because a user's cost is counted from them. Both keep their times, so someone with the
+database in hand could still match an old request to a user. Where that user was is gone.
+
 When someone deletes their account, the next sync removes their name and email, and takes their id off
 every paid call and request. Audit entries keep the id: they are the record that it happened.
 
@@ -65,15 +74,19 @@ which is what to look at before making that a requirement.
 - SCIM tokens: 256-bit random, shown once, stored as SHA-256, revocable, `last_used_at` tracked.
 - `WORLD_GUIDE_ADMIN_API_KEY` and `CRON_SECRET` live only in server environment variables.
 - `CRON_SECRET` is compared in constant time.
-- Connections names the key each service uses and never shows one. The console doesn't have them.
+- Connections names the key each service uses and never shows one. The keys for Claude, OpenAI, ElevenLabs
+  and Google Maps belong to World Guide's backend; this console doesn't have them.
 
 ## Web hardening
 
 - **Content-Security-Policy with a new nonce per request** (`src/proxy.ts`): only scripts this server put in
   the page run, nothing loads from or is sent to another host, and no other site can frame the console.
 - Security headers: `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, HSTS, permissions policy.
-- Data from the backend is treated as untrusted: links found on the open web are kept only if they are
-  `http(s)`, and rows in an unknown shape are skipped.
+- Data from the backend is treated as untrusted. Links found on the open web are kept only if they are
+  `http(s)`, and characters Postgres can't store are taken out. A trending place, event, job run, alert day
+  or phone timing in an unknown shape is skipped. A broken user, paid call, log entry or trace stops that
+  stream and shows as an error in Settings: costs and account deletions depend on those, so none is dropped
+  in silence.
 - Server actions get Next.js's built-in origin check (CSRF); state-changing routes are POST only.
 - All SQL is parameterised. SCIM filters are parsed into a whitelist of columns, never interpolated.
 - CSV export quotes every cell and neutralises formula injection (`=`, `+`, `-`, `@`).

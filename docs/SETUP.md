@@ -18,7 +18,8 @@ npm run dev                     # http://localhost:3000
 
 Pick **Owner**, **Editor** or **Viewer** on the sign-in page. These buttons need `DEMO_LOGIN=true`
 and a database the demo seed filled. A database with real World Guide data never offers them, whatever
-`DEMO_LOGIN` says.
+`DEMO_LOGIN` says. Nor does a demo database from before December 2026 that was only migrated: the seed
+leaves a mark now, so seed it again with `npm run db:reset`.
 
 `npm run db:seed` prints a SCIM token for local testing; try the examples in [SCIM.md](SCIM.md).
 
@@ -44,11 +45,11 @@ and a database the demo seed filled. A database with real World Guide data never
 |---|---|
 | `npm run dev` / `build` / `start` | Next.js |
 | `npm run db:migrate` | Applies new files in `db/migrations` |
-| `npm run db:reset` | Drops everything, migrates, seeds demo data (refuses in production) |
+| `npm run db:reset` | Drops everything, migrates, seeds demo data. Refuses if the database holds data that isn't from the demo seed, unless you name it: `-- --drop <database>` |
 | `npm run sync` | One pull from World Guide's adminApi |
 | `npm run token:create -- "name"` | Creates a SCIM token without signing in |
 | `npm run sample:usage` | Adds fictional usage for the users already in the database (ids start with `sample-`); `-- --clear` removes it |
-| `npm run demo:traces` | Adds 60 days of fictional OpenTelemetry traces to a demo database (name must contain `demo`); `-- --clear` removes them. See [PERFORMANCE.md](PERFORMANCE.md#demo-data) |
+| `npm run demo:traces` | Adds 60 days of fictional OpenTelemetry traces to a demo database (name must contain `demo`); `-- --clear` removes them and the paid calls that came with them. See [PERFORMANCE.md](PERFORMANCE.md#demo-data) |
 | `npm test` | Unit + integration tests (needs Postgres; uses `TEST_DATABASE_URL` or `wga_test`) |
 | `npm run test:e2e` | Playwright against a running, seeded server |
 | `npm run screenshots -- --scheme dark` | Regenerates `docs/screenshots` |
@@ -72,7 +73,7 @@ Once it's deployed with an `ADMIN_API_KEY`:
    `npm run sample:usage -- --clear` removes exactly those rows. Until you clear them, totals include made-up spend.
 5. Every stream arrives with the same sync: users, spend, World Guide's own audit log, traces, trending
    places, local events, walking alerts, background jobs and the phones' speed timings. For one the
-   deployed backend doesn't have yet, Settings says "Backend not deployed" and the rest carries on.
+   deployed backend doesn't have yet, Settings says "Not in the live backend yet" and the rest carries on.
 6. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
 
 Tip: keep two databases, one for real data and one seeded with `npm run db:reset` for recording

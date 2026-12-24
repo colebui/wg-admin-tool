@@ -11,7 +11,7 @@ service World Guide depends on is up.
 ![Overview dashboard in dark mode, with privacy mode masking user names and emails](docs/screenshots/overview-dark.png)
 
 > Everything in the screenshots is fictional seed data, shown with **privacy mode** on:
-> emails, names, ids and IPs are replaced with `***` on the server.
+> emails, names and IP addresses are replaced with `***` on the server.
 
 <p align="center">
   <img src="docs/screenshots/world-guide-app.gif" alt="The World Guide iPhone app: tapping a place on the map and opening its AI-written guide" width="300">
@@ -27,11 +27,11 @@ service World Guide depends on is up.
 | **SCIM 2.0 provisioning** | `/scim/v2/Users` and `/Groups` with filtering, paging, PATCH (both Entra dialects), PUT, DELETE. Deactivating someone in Entra kills their sessions immediately. |
 | **Role-based access** | Viewer, editor and owner roles mapped from Entra groups. One permission matrix, enforced on the server for every page, action and API route; denials are audited. |
 | **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, hidden events, spending limits) is one tab away. |
-| **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page listing every paid call with input, cached and output tokens. The backend's daily and monthly spending limits and the ElevenLabs credits left are on top. |
+| **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page with the latest paid calls and their input, cached and output tokens. The backend's daily and monthly spending limits and the ElevenLabs credits left are on top. |
 | **Discover** | The places on the app's hot meter with the reasons behind each score, the events it found (karaoke on Thursdays) with a link to where, and what Walk mode's alerts do. An editor can hide a wrong event from every phone. |
 | **Connections** | All 25 databases, APIs and services World Guide and this console talk to: what for, which key, what it costs, and how it has been doing, measured from real requests. |
 | **Performance (OpenTelemetry)** | The backend emits one trace per request with a span per step and GenAI semantic conventions on the Claude call. The console compares releases on what people wait for, says when 10x can't be reached and why, and shows latency per step, a waterfall of a typical guide, top failures and the slowest requests, each joined to what it cost. [More](docs/PERFORMANCE.md) |
-| **Privacy mode** | On by default and locked on for viewers. Masking runs server-side, so masked names and emails never reach the browser, the CSV or a screen recording. Who asked for a guide, and where, is forgotten after 30 days. |
+| **Privacy mode** | On by default and locked on for viewers. Masking runs server-side, so masked names and emails never reach the browser, the CSV or a screen recording. After 30 days the record of a request no longer says who asked or where, and a paid call no longer says where. |
 | **iOS-style UI** | Sidebar and glass bars, inset grouped lists, segmented controls, sheets, ⌘K search, light, dark and phone. Tabs switch in 29 to 46 ms ([measured](docs/PERFORMANCE.md#how-fast-the-console-is)). Follows the shared [UI guide](docs/UI-GUIDE.md). |
 
 <table>

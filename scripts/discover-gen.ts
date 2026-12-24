@@ -2,7 +2,8 @@
 // history, local events, walking alerts, background jobs, the phone's own timings and the console's.
 // The cities are real, every venue, event, article and number is made up. Links go to `.example`
 // addresses. Scores follow World Guide's own rules (functions/src/trending/score.ts there), so a
-// place's number always fits the evidence shown under it.
+// place's number always fits the evidence shown under it. No text names a month or a date, because the
+// public demo is seeded again every night, all year.
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { dayIn, HEAT } from '../src/lib/discover';
@@ -46,20 +47,20 @@ interface Place {
 const PLACES: Place[] = [
   { name: 'The Quiet Volcano', city: 'Mexico City', category: 'sightseeing', readers: [170, 96], why: 'Night walks along the crater, new this month', articles: { ages: [4, 9, 15], about: 'Night walks along the crater, new this month' } },
   { name: 'Night Heron Karaoke Lounge', city: 'New York', category: 'nightlife', articles: { ages: [3, 8, 14, 21], about: 'Four city guides call it the best new karaoke room' } },
-  { name: 'Ninth Lantern Ramen', city: 'Tokyo', category: 'food', articles: { ages: [11, 13, 19, 24], about: 'New ramen counter, opened in November' } },
+  { name: 'Ninth Lantern Ramen', city: 'Tokyo', category: 'food', articles: { ages: [11, 13, 19, 24], about: 'New ramen counter with only nine seats' } },
   { name: 'Little Meridian Observatory', city: 'Lisbon', category: 'museums', readers: [62, 38], why: 'Reopened after a two-year restoration', articles: { ages: [12, 16, 27], about: 'Reopened after a two-year restoration' } },
   { name: 'Moonlit Quarry Baths', city: 'Tokyo', category: 'activities', articles: { ages: [6, 10, 18], about: 'New open-air baths in an old quarry' } },
-  { name: 'Glasshouse Nine Rooftop', city: 'London', category: 'drinks', articles: { ages: [5, 7, 12], about: 'New rooftop bar, opened in December' } },
+  { name: 'Glasshouse Nine Rooftop', city: 'London', category: 'drinks', articles: { ages: [5, 7, 12], about: 'New rooftop bar under a glass roof' } },
   { name: 'Paper Comet Books', city: 'Lisbon', category: 'shopping', articles: { ages: [14, 22, 26], about: 'New bookshop with readings every night' } },
   { name: 'Saffron Switchboard', city: 'New York', category: 'food', articles: { ages: [2, 17], about: 'Its chef just won a city award' } },
   { name: 'Moth & Marble Supper Club', city: 'San Francisco', category: 'nightlife', articles: { ages: [6, 25], about: 'New supper club with a house jazz trio' } },
-  { name: 'Mosaic Steps Garden', city: 'Mexico City', category: 'outdoors', readers: [84, 41], why: 'Winter lights are on until January 6' },
+  { name: 'Mosaic Steps Garden', city: 'Mexico City', category: 'outdoors', readers: [84, 41], why: 'The steps are lit up again after dark' },
   { name: 'Harbor Fig Bakery', city: 'San Francisco', category: 'coffee', articles: { ages: [16, 20], about: 'New bakery with a line around the block' } },
   { name: 'Copperline Night Market', city: 'Mexico City', category: 'shopping', articles: { ages: [9, 28], about: 'Night market is now on every weekend' } },
   { name: 'Low Tide Listening Room', city: 'Lisbon', category: 'nightlife', articles: { ages: [20, 23], about: 'New listening bar by the river' } },
-  { name: 'Bluebell Pinball Arcade', city: 'Tokyo', category: 'activities', readers: [51, 22], why: 'Hosts the pinball world final in January' },
+  { name: 'Bluebell Pinball Arcade', city: 'Tokyo', category: 'activities', readers: [51, 22], why: 'Hosts the next pinball world final' },
   { name: 'The Velvet Compass', city: 'London', category: 'nightlife', articles: { ages: [33, 36], about: 'Comedy nights moved in upstairs' } },
-  { name: 'Union Kiln Pottery Bar', city: 'San Francisco', category: 'activities', articles: { ages: [5], about: 'New pottery bar, opened in December' } },
+  { name: 'Union Kiln Pottery Bar', city: 'San Francisco', category: 'activities', articles: { ages: [5], about: 'New pottery bar with its own kiln' } },
   { name: 'Otter & Anvil Taproom', city: 'New York', category: 'drinks', articles: { ages: [7], about: 'New beer hall with a weekly quiz' } },
   { name: 'Foxglove Open Air Cinema', city: 'Lisbon', category: 'activities', readers: [29, 31] },
   { name: 'Tin Sparrow Coffee Works', city: 'Tokyo', category: 'coffee', articles: { ages: [18], about: 'New roastery in an old garage' } },
@@ -89,7 +90,7 @@ const EVENTS: [string, string, string, { weekday: number } | { inDays: number },
   ['Salt Lantern Oyster Bar', 'Oyster happy hour', 'happy_hour', { weekday: 1 }, '16:00', '18:00', 'own'],
   ['Union Kiln Pottery Bar', 'Throw and sip', 'art', { weekday: 4 }, '18:00', '20:00', 'own'],
   ['Union Kiln Pottery Bar', 'Glaze night', 'art', { weekday: 6 }, '17:00', '20:00', 'undated'],
-  ['Harbor Fig Bakery', 'Winter bread workshop', 'food', { inDays: 9 }, '10:00', '13:00', 'own'],
+  ['Harbor Fig Bakery', 'Sourdough workshop', 'food', { inDays: 9 }, '10:00', '13:00', 'own'],
   ['Copperline Night Market', 'Night market', 'market', { weekday: 5 }, '18:00', '23:30', 'own'],
   ['Copperline Night Market', 'Night market', 'market', { weekday: 6 }, '18:00', '23:30', 'own'],
   ['The Quiet Volcano', 'Lantern walk to the crater', 'tour', { weekday: 3 }, '19:00', '21:30', 'listing'],
@@ -264,7 +265,7 @@ function jobs(now: number, rand: () => number) {
 
 function alertStats(now: number, rand: () => number): ApiAlertDay[] {
   const { between, int } = helpers(rand);
-  const share = (n: number, parts: Record<string, number>) => Object.fromEntries(Object.entries(parts).map(([k, p]) => [k, Math.round(n * p * between(0.8, 1.2))]));
+  const share = (n: number, parts: Record<string, number>) => Object.fromEntries(Object.entries(parts).map(([k, p]) => [k, Math.min(n, Math.round(n * p * between(0.8, 1.2)))]));
   return Array.from({ length: WALK_DAYS }, (_, i) => {
     const d = WALK_DAYS - 1 - i;
     const date = new Date(now - d * DAY);
@@ -280,12 +281,12 @@ function alertStats(now: number, rand: () => number): ApiAlertDay[] {
       minutesOn: Math.round(sessions * between(42, 88)), muted: rand() < 0.35 ? 1 : 0, sent,
       opened: Object.fromEntries(Object.entries(sent).map(([k, n]) => [k, Math.min(n, Math.round(n * rate[k as keyof typeof rate] * between(0.7, 1.3)))])),
       ended: { user: sessions - byTimer, timer: byTimer },
-      settings: {
-        distance: share(sessions, { near: 0.18, medium: 0.57, far: 0.25 }),
-        frequency: share(sessions, { few: 0.22, balanced: 0.63, many: 0.15 }),
-        sources: share(sessions, { favorite: 0.96, popular: 0.74, ...(trending ? { hot: 0.82, event: 0.69 } : {}) }),
-        autoOff: share(sessions, { h1: 0.12, h2: 0.52, h4: 0.23, h8: 0.05, never: 0.08 }),
-        quietHours: share(sessions, { on: 0.71, off: 0.29 }),
+      settings: { // each phone counts once a day, however often it is turned on
+        distance: share(usersOn, { near: 0.18, medium: 0.57, far: 0.25 }),
+        frequency: share(usersOn, { few: 0.22, balanced: 0.63, many: 0.15 }),
+        sources: share(usersOn, { favorite: 0.96, popular: 0.74, ...(trending ? { hot: 0.82, event: 0.69 } : {}) }),
+        autoOff: share(usersOn, { h1: 0.12, h2: 0.52, h4: 0.23, h8: 0.05, never: 0.08 }),
+        quietHours: share(usersOn, { on: 0.71, off: 0.29 }),
       },
     };
   });

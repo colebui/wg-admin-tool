@@ -88,8 +88,9 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
 - **By step** counts only the root's direct children (`depth = 1`). Spans inside a step (HTTP
   calls, firebase-admin's own `DocumentReference.Get` / `Transaction.*` spans) appear in a
   trace's waterfall but aren't double counted.
-- "vs prior" compares with the previous window of the same length, and is hidden when that
-  window has fewer than 20 generations.
+- **7, 30 and 90 days** are whole UTC days, today included. "vs prior" compares with the same number of days
+  before them, up to the same time of day, so a day that has only begun isn't compared with a full one. It is
+  hidden when that window has fewer than 20 generations.
 
 ## Privacy and access
 
@@ -155,8 +156,10 @@ request to the last byte.
 - **No crossfade between pages.** It doubled the wait. Pages now switch at once, like tabs in an iOS app.
   Only a user's avatar still moves, from the list into their page.
 - **Queries run once per change of the data.** Results stay in the server's memory until the data's
-  version number changes. Postgres raises that number in the same transaction as the change, so nothing
-  can be out of date and there is no expiry time to choose (`src/lib/cache.ts`).
+  version number changes. Postgres raises that number in the same transaction as the change, and it starts at
+  the clock, so a database that was reset can't repeat an old one. There is no expiry time to choose
+  (`src/lib/cache.ts`). What doesn't raise the number is asked for every time: sign-ins, SCIM calls, roles,
+  the audit log and these page times.
 - **One question to the database before the page.** Session, role, privacy mode and that version number
   come in a single round trip.
 - **Less to send.** The audit log's page went from 284 to 120 KB, because an entry's details are only
@@ -188,7 +191,7 @@ start it on another port against the same database, and pass `--base http://loca
 
 In daily use the console times itself: `SpeedMeter` reports every page opened, from the click to the
 drawn page, and the last 30 days are at the bottom of the Performance screen. On demo data those numbers
-are made up like the rest.
+are made up like the rest, and the public demo doesn't store what its visitors' browsers report.
 
 ## Demo data
 
@@ -207,8 +210,8 @@ DATABASE_URL=postgres://…/wga_demo npm run demo:traces -- --clear
 ```
 
 It refuses to run unless the database name contains `demo` (or you pass `--force`), so fictional
-traces can't end up next to real ones. Demo traces carry a service revision that ends in `-demo`, which
-is what `--clear` deletes.
+traces can't end up next to real ones. Demo traces carry a service revision that ends in `-demo`, and the
+paid calls that come with them an id that starts with `demo-trace-`. That is what `--clear` deletes.
 
 ## Tests
 

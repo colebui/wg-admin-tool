@@ -10,6 +10,7 @@
 import './env';
 import { pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
+import { isMain } from './main';
 import { generateUsage, insertUsageRows, rng, type UsageUser } from './usage-gen';
 
 export const SAMPLE_PREFIX = 'sample-';
@@ -46,7 +47,7 @@ export async function addSampleUsage({ days = 90, now = Date.now() } = {}) {
   return { users: users.length, events: inserted };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const daysArg = args.indexOf('--days');
   const days = daysArg >= 0 ? Number(args[daysArg + 1]) : 90;

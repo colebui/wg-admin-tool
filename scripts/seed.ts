@@ -12,6 +12,7 @@ import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { randomUUID } from 'node:crypto';
 import { seedDiscover } from './discover-gen';
 import { generateUsage, helpers, insertUsageRows, rng } from './usage-gen';
+import { isMain } from './main';
 import { FAST_DAYS, seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
@@ -26,7 +27,7 @@ export async function seedDemo({ log = console.log } = {}) {
   // Any real data at all, and this isn't a database for made-up people.
   const existing = await db.query('select 1 from admins union all select 1 from app_users limit 1');
   if (existing.rowCount) {
-    log('database already has data; run `npm run db:reset` for a fresh demo dataset');
+    log('Nothing was added: this database already has data, and made-up people don’t belong next to it. The demo dataset goes into an empty database (docs/SETUP.md).');
     return;
   }
   // Demo personas can only sign in to a database with this mark (src/lib/demo-login.ts).
@@ -182,10 +183,11 @@ export async function seedDemo({ log = console.log } = {}) {
     await recordAudit({ ...h.entry, ip: `203.0.113.${int(2, 250)}`, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', occurredAt: new Date(now - h.ago * 3600_000) });
   }
   log('seeded admins, groups, app audit events and console audit history');
+  await setSetting('demo_complete', true, db); // always last: a build does a seed again that was cut off before this (scripts/vercel-build.ts)
   return { scimToken: scim.token, adminIds };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   seedDemo()
     .catch((err) => {
       console.error(err);

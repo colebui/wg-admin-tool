@@ -1,21 +1,24 @@
 # Recording the demo video
 
-A 3–4 minute walkthrough that shows SSO, SCIM, RBAC, auditing and the spend dashboard.
+A walkthrough of about five minutes that shows SSO, SCIM, RBAC, auditing and the spend dashboard.
 Everything on screen stays masked.
 
 ## Before you record
+
+If your `.env` normally points at real data, change it first:
+
+- `DATABASE_URL`: your demo database. The next command deletes everything in the one it names. It refuses
+  when that isn't demo data, but don't rely on it.
+- `WORLD_GUIDE_ADMIN_API_URL` and `WORLD_GUIDE_ADMIN_API_KEY`: comment them out. Otherwise **Sync now**
+  pulls real users into the demo database, which signs the demo roles out until the next reset, and
+  **Reset trial** sends a fictional uid to the real backend (which rejects it). Without them, trial resets
+  and hidden events are simulated locally.
 
 ```bash
 npm run db:reset                 # fresh fictional dataset
 # .env: DEMO_LOGIN=true, FORCE_PRIVACY_MODE=true (nobody can unmask on camera)
 npm run build && npm start
 ```
-
-If the same `.env` normally points at real data, also comment out `WORLD_GUIDE_ADMIN_API_URL`
-and `WORLD_GUIDE_ADMIN_API_KEY` while recording. Otherwise **Sync now** pulls real users into
-the demo database, which signs the demo roles out until the next `npm run db:reset`, and **Reset
-trial** sends a fictional uid to the real backend (which rejects it). With the backend unset, trial
-resets and hidden events are simulated locally.
 
 - Browser at 1440×900 (or 1920×1080), 100% zoom, hide bookmarks and extensions.
 - If you'll show Entra, finish [ENTRA-SETUP.md](ENTRA-SETUP.md) first and keep its tabs ready.
@@ -52,7 +55,7 @@ resets and hidden events are simulated locally.
 10. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
     no budget controls. Visit `/audit` → "You don't have access". Sign back in as Owner and
     show the new `access.denied` entry.
-11. **Settings (10s).** SCIM tenant URL and tokens, sync status for each stream.
+11. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
 12. **Close (10s).** GitHub repo: README, tests passing, docs.
 
 ## Talking points

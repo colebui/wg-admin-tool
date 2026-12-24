@@ -7,12 +7,15 @@
 // The last days run on release 2.1.0, which works side by side where the release before it went one
 // step at a time. How long each step takes is made up, but near what World Guide measured (its
 // docs/perf/results.json), so the before and after in the demo looks like the real one.
+import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { milestonesOf, type ApiTrace } from '../src/lib/worldguide';
 import { helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
 
 /** Every generated trace's service revision ends like this, so `--clear` removes only demo traces. */
 export const DEMO_REVISIONS = '%-demo';
+/** And the paid calls that come with the traces have ids that start like this. */
+export const DEMO_CALLS = 'demo-trace-';
 /** Release 2.1.0 went out this many days ago, and with it the spending limits. */
 export const FAST_DAYS = 8;
 export const FAST_RELEASE = '2.1.0';
@@ -369,7 +372,7 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
           finish(q, end + 0.5, 502, '503');
           continue;
         }
-        usage.push({ uid: pick(uids), at: new Date(at), provider: 'google', model: kind.asks.model, operation: kind.asks.operation, requests: 1, cost: kind.asks.cost });
+        usage.push({ id: `${DEMO_CALLS}${randomUUID()}`, uid: pick(uids), at: new Date(at), provider: 'google', model: kind.asks.model, operation: kind.asks.operation, requests: 1, cost: kind.asks.cost });
       }
       if (kind.reads) {
         const collection = kind.reads.split(' ')[1]!;

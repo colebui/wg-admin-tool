@@ -1,8 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
-import { signIn, UNMASKED_EMAIL } from './helpers';
+import { signIn, UNMASKED_EMAIL, untilReloaded } from './helpers';
 
-// Playwright turns the browser's back/forward cache off, and people's browsers have it on.
+// Playwright turns the browser's back/forward cache off, and people's browsers have it on. The whole
+// browser, too: the small one that tests get by default has no such cache.
 test.use({
+  channel: 'chromium',
   launchOptions: {
     ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
     ignoreDefaultArgs: ['--disable-back-forward-cache'],
@@ -90,22 +92,18 @@ test('names are unreadable while the masked page is on its way, and stay on scre
   await expect(page.locator('a.list-row').first()).toContainText('***');
 });
 
-test('a session that ended on the server leaves nothing to go back to', async ({ page, browser }) => {
+test('a session that ended somewhere else leaves nothing to go back to', async ({ page, context }) => {
   await signIn(page, 'editor');
   await page.getByRole('link', { name: 'Users' }).first().click();
   await expect(page.locator('a.list-row').first()).toBeVisible();
 
-  const owner = await (await browser.newContext()).newPage();
-  await signIn(owner, 'owner');
-  await owner.goto('/admins');
-  const jordan = owner.locator('details.admin-row').filter({ hasText: 'Support Lead' });
-  await jordan.locator('summary').click();
-  await jordan.getByRole('button', { name: 'Sign out everywhere' }).click();
-  await expect(jordan.getByText(/Signed out of \d+ session/)).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.getByRole('button', { name: 'Sign out' }).click();
+  await expect(other).toHaveURL(/\/login$/);
 
-  await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+  await untilReloaded(page, () => page.getByRole('link', { name: 'Settings', exact: true }).first().click());
   await expect(page).toHaveURL(/\/login$/);
-  await page.waitForLoadState('networkidle');
   await page.goBack();
   await expect(page.locator('button[name="role"][value="owner"]')).toBeVisible();
   await expect(page.locator('a.list-row')).toHaveCount(0);

@@ -7,6 +7,13 @@ export async function signIn(page: Page, role: 'owner' | 'editor' | 'viewer') {
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
 }
 
+/** For what ends on the sign-in page: it loads anew to let go of the console's pages. Waits until it has. */
+export async function untilReloaded(page: Page, act: () => Promise<void>) {
+  await page.evaluate(() => Object.assign(window, { stillHere: true }));
+  await act();
+  await expect.poll(() => page.evaluate(() => !('stillHere' in window) && document.readyState === 'complete').catch(() => false), 'loaded anew').toBe(true);
+}
+
 /** Any full email address (local part not ending in ***) in the served HTML is a leak. */
 export const UNMASKED_EMAIL = /[A-Za-z0-9._%+-]*[A-Za-z0-9]@[A-Za-z0-9-]+\.[A-Za-z.]+/;
 

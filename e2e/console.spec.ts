@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { PAGES, signIn, UNMASKED_EMAIL } from './helpers';
+import { PAGES, signIn, UNMASKED_EMAIL, untilReloaded } from './helpers';
 
 test('viewer is read-only and always masked', async ({ page }) => {
   await signIn(page, 'viewer');
@@ -74,7 +74,7 @@ test('after signing out, nothing is left to go back to', async ({ page }) => {
   await signIn(page, 'owner');
   await page.getByRole('link', { name: 'Users' }).first().click();
   await expect(page.locator('a.list-row').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await untilReloaded(page, () => page.getByRole('button', { name: 'Sign out' }).click());
   await expect(page).toHaveURL(/\/login$/);
   for (let i = 0; i < 2; i++) {
     await page.goBack();

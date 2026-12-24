@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Comparison, Stat, Verdict } from '@/lib/speed';
-import { MIN_SAMPLE, TARGET } from '@/lib/speed';
+import { MIN_SAMPLE, TARGET, times } from '@/lib/speed';
 import { duration, num } from '@/lib/format';
 import { IconCheck, IconClock } from './Icons';
 
@@ -13,9 +13,6 @@ function VerdictNote({ v }: { v: Verdict | null }): ReactNode {
   if (v.kind === 'short') return <span className="caption">{TARGET}x would be {duration(v.target)}</span>;
   return <span className="caption">{TARGET}x would be {duration(v.target)}, but Claude alone needs {duration(v.floor)} to {Claude[v.what]}</span>;
 }
-
-/** Cut, not rounded: 9.97 is "9.9x", because "10.0x" would claim the goal was reached. */
-const amount = (f: number) => (f >= 10 ? String(Math.floor(f)) : (Math.floor(f * 10) / 10).toFixed(1));
 
 /** Before and now, side by side. Each pair of bars has its own scale: the longer of the two fills it. */
 export function Versus({ rows }: { rows: Comparison[] }) {
@@ -33,7 +30,7 @@ export function Versus({ rows }: { rows: Comparison[] }) {
           <div key={r.key} className="vs-row">
             <div><strong className="strong">{r.label}</strong>{r.detail ? <span className="caption" style={{ display: 'block' }}>{r.detail}</span> : null}</div>
             <div className="vs-bars">{bar(r.before, 'var(--faint)', 'Before')}{bar(r.now, 'var(--accent)', 'Now')}</div>
-            <div className="vs-factor">{r.factor ? `${amount(r.factor)}x` : '—'}</div>
+            <div className="vs-factor">{r.factor ? times(r.factor) : '—'}</div>
             {r.verdict ? <div className="vs-note"><VerdictNote v={r.verdict} /></div> : null}
           </div>
         );

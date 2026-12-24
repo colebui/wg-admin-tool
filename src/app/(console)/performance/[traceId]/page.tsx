@@ -47,7 +47,7 @@ function SpanDetail({ s, privacy }: { s: SpanRow; privacy: boolean }): ReactNode
       {s.events.length ? (
         <div>
           <p className="caption" style={{ marginBottom: 4 }}>Events</p>
-          <dl className="kv">
+          <dl className="kv wf-events">
             {s.events.map((e, i) => (
               <FragmentKV key={i} k={`+${duration(e.offsetMs)} ${e.name}`} v={Object.entries(maskJson(e.attributes, privacy) as Record<string, unknown>).map(([k, v]) => `${k}=${String(v)}`).join('  ') || '—'} />
             ))}

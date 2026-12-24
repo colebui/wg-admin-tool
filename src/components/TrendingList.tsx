@@ -50,6 +50,7 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
   const cities = cityOptions(hot);
   const chips = [...(cities.length ? cities : [{ value: '', label: 'All', n: hot.length }]), ...(rest ? [{ value: NOT_SHOWN, label: 'Not shown', n: rest }] : [])];
   const at = chips.some((c) => c.value === pick) ? pick : ''; // the last place of a city can go with a sync
+  if (at !== pick) setPick(at); // for good, or the list would jump to it once it is there again
   const picked = at === NOT_SHOWN ? rows.filter((r) => !r.heat) : at ? hot.filter((r) => r.city === at) : hot;
   const shown = all ? picked : picked.slice(0, FIRST);
 

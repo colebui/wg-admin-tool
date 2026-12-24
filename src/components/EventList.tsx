@@ -54,6 +54,7 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
   const chips = [...(cities.length ? cities : [{ value: '', label: 'All', n: every.length }]), ...(hidden ? [{ value: HIDDEN, label: 'Hidden', n: hidden }] : [])];
   // The chosen one can go away: the last hidden event is back in the app, or a city has none left after a sync.
   const picked = chips.some((c) => c.value === pick) ? pick : '';
+  if (picked !== pick) setPick(picked); // for good, or the list would jump to it once it is there again
   const wanted = (r: EventRow) => (picked === HIDDEN ? r.hidden : !picked || r.city === picked);
 
   return (
@@ -72,8 +73,10 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
                   <span className="footnote">{[r.place, r.city, r.occurs].filter(Boolean).join(' · ')}</span>
                 </div>
                 <div className="event-side">
-                  {r.category ? <span className="badge">{r.category}</span> : null}
-                  {r.hidden ? <span className="badge warn"><IconEyeSlash /> Hidden</span> : <span className={`badge ${r.sure.tone}`} title={r.checked ? `Last checked ${r.checked}` : undefined}>{r.sure.label}</span>}
+                  <span className="event-tags">
+                    {r.category ? <span className="badge">{r.category}</span> : null}
+                    {r.hidden ? <span className="badge warn"><IconEyeSlash /> Hidden</span> : <span className={`badge ${r.sure.tone}`} title={r.checked ? `Last checked ${r.checked}` : undefined}>{r.sure.label}</span>}
+                  </span>
                   {r.source?.href ? (
                     <a className="btn plain small" href={r.source.href} target="_blank" rel="noreferrer noopener" aria-label={`Where this was found: ${r.source.label}`} title={r.source.label}><IconExternal /><span className="btn-text">Source</span></a>
                   ) : null}

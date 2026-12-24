@@ -188,7 +188,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                   <td>{u.plan === 'subscriber' ? <span className="badge sub">Plus</span> : <span className="badge">Free</span>}</td>
                   <td className="r">{num(u.guides)}</td>
                   <td className="r strong">{usd(u.cost)}</td>
-                  <td className="r muted">{ago(u.last_at)}</td>
+                  <td className="r muted">{u.last_at ? ago(u.last_at) : `not in ${days} days`}</td>
                 </tr>
               ))}
             </tbody>

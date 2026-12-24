@@ -1,4 +1,4 @@
-import { pctChange } from '@/lib/format';
+import { changeBy, pctChange } from '@/lib/format';
 import { IconArrowDown, IconArrowUp } from './Icons';
 
 /** How a figure moved since the period before. Rates compare in points, everything else in percent. */
@@ -11,7 +11,7 @@ export function Delta({ current, previous, upIsGood = false, points = false }: {
   return (
     <span className={`stat-delta ${up === upIsGood ? 'good' : 'bad'}`}>
       <Arrow width={12} height={12} />
-      {Math.abs(change * 100).toFixed(1)}{points ? ' pts' : '%'} <span className="muted" style={{ fontWeight: 500 }}>vs prior</span>
+      {points ? `${Math.abs(change * 100).toFixed(1)} pts` : changeBy(change)} <span className="muted" style={{ fontWeight: 500 }}>vs prior</span>
     </span>
   );
 }

@@ -21,13 +21,27 @@ test('an editor takes an event out of the app and brings it back, both on the re
   await page.goto('/discover?show=events');
   const hide = page.getByRole('button', { name: /^Hide / }).first();
   const title = (await hide.getAttribute('aria-label'))!.replace('Hide ', '');
-  await hide.click();
-  await page.getByLabel('Reason').fill('The bar stopped doing this');
-  await page.getByRole('button', { name: 'Hide event' }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const takeOut = async () => {
+    await page.getByRole('button', { name: `Hide ${title}` }).first().click();
+    await page.getByLabel('Reason').fill('The bar stopped doing this');
+    await page.getByRole('button', { name: 'Hide event' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+  const bringBack = page.getByRole('button', { name: /^Bring back / });
+  await takeOut();
   await page.getByRole('button', { name: /^Hidden / }).click();
-  await page.getByRole('button', { name: `Bring back ${title}` }).first().click();
-  await expect(page.getByRole('button', { name: `Bring back ${title}` })).toHaveCount(0);
+  for (let n = await bringBack.count(); n > 0; n--) {
+    await expect(bringBack).toHaveCount(n);
+    await bringBack.first().click();
+  }
+  // With the last one back the list shows all of them again, and still does when the next one is hidden.
+  await expect(bringBack).toHaveCount(0);
+  const events = await page.locator('.event-row').count();
+  await takeOut();
+  await expect(bringBack).toHaveCount(1);
+  await expect(page.locator('.event-row')).toHaveCount(events);
+  await bringBack.click();
+  await expect(bringBack).toHaveCount(0);
 
   await page.goto('/audit?action=event.');
   const [back, hidden] = [page.locator('details.admin-row').nth(0), page.locator('details.admin-row').nth(1)];
@@ -85,6 +99,16 @@ test('nothing typed into search is lost, and Return opens what the words on scre
   await expect(page.locator('details.hot[open]')).toContainText('Ramen');
   expect(before).not.toContain('Ramen');
 
+  // A row picked with the arrows is the one that opens, also while newer results are on their way.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('kar');
+  await expect(page.getByRole('option').nth(2)).toBeVisible();
+  await page.keyboard.type('aoke');
+  await page.keyboard.press('ArrowDown');
+  const picked = await page.locator('.finder-hit[data-active="true"]').getAttribute('href');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => location.pathname + location.search + location.hash)).toBe(picked);
+
   await page.route('**/api/search', (route) => route.abort());
   await page.keyboard.press('Control+k');
   await page.keyboard.type('events');
@@ -115,6 +139,28 @@ test('search opens a place or an event on the page that is already open', async 
   await page.keyboard.type('karaoke');
   await page.getByRole('option', { name: /Thursday karaoke.*Thursday/ }).first().click();
   await expect(page.locator('.event-row[data-target="true"]')).toContainText('karaoke');
+});
+
+test('a page someone comes back to after a minute is asked for again', async ({ page }) => {
+  await page.clock.install();
+  await signIn(page, 'viewer');
+  await page.goto('/users');
+  const asked: string[] = [];
+  page.on('request', (r) => new URL(r.url()).pathname === '/users' && asked.push(r.url()));
+  const leaveAndReturn = async () => {
+    await page.getByRole('link', { name: 'Connections' }).first().click();
+    await expect(page.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'App users' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+  };
+  await leaveAndReturn();
+  expect(asked).toHaveLength(0);
+  await page.clock.fastForward('01:30');
+  await leaveAndReturn();
+  await expect.poll(() => asked.length).toBe(1);
+  await leaveAndReturn(); // the new copy is young again
+  expect(asked).toHaveLength(1);
 });
 
 test('every chart is also a table, and can be read with the keyboard', async ({ page }) => {
@@ -161,7 +207,8 @@ test('no page breaks its own security policy or logs an error', async ({ page })
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test('no page is wider than the screen', async ({ page }) => {
+  test('no page is wider than a small screen, and nothing is cut off by its card', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
     await signIn(page, 'owner');
     const cdp = await page.context().newCDPSession(page);
     const user = await page.request.get('/users').then(async (r) => (await r.text()).match(/href="(\/users\/[^"?]+)"/)![1]!);
@@ -169,7 +216,15 @@ test.describe('on a phone', () => {
     for (const path of [...PAGES, '/audit', '/audit?log=app', user, trace]) {
       await page.goto(path);
       await expect(page.locator('main h1').first()).toBeVisible();
-      expect((await cdp.send('Page.getLayoutMetrics')).cssContentSize.width, path).toBe(390);
+      expect((await cdp.send('Page.getLayoutMetrics')).cssContentSize.width, path).toBe(360);
+      // A list hides what sticks out of it, so the page doesn't get wider by that.
+      const cutOff = await page.evaluate(() => [...document.querySelectorAll('.card, .list')].flatMap((box) => {
+        const edge = box.getBoundingClientRect().right;
+        return [...box.querySelectorAll('.btn, .badge, strong, .footnote, .caption, dt, dd')]
+          .filter((el) => !el.closest('dialog, .table-wrap') && el.getClientRects().length && el.getBoundingClientRect().right > edge + 0.5)
+          .map((el) => el.textContent);
+      }));
+      expect(cutOff, path).toEqual([]);
     }
   });
 

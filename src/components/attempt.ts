@@ -1,4 +1,4 @@
-import { useActionState } from 'react';
+import { useActionState, useState } from 'react';
 import { unstable_isUnrecognizedActionError, unstable_rethrow } from 'next/navigation';
 import type { ActionState } from '@/app/actions';
 
@@ -21,4 +21,31 @@ export function useAttempt(action: (prev: ActionState, form: FormData) => Promis
     const state = await action(prev, form).catch((err): ActionState => ({ error: unanswered(err) }));
     return state.error ? { ...state, values: Object.fromEntries(form) as Record<string, string> } : state;
   }, {});
+}
+
+/**
+ * useAttempt for a form in a sheet, which closes once the action has worked. An answer that comes after someone
+ * closed the sheet belongs beside its button (`open` is false then). One they saw in the sheet is gone when they
+ * close it, and the next time the sheet opens with what is in force.
+ */
+export function useSheetAttempt(action: Parameters<typeof useAttempt>[0]) {
+  const [last, run] = useAttempt(action);
+  const [asked, setAsked] = useState(false);
+  const [seen, setSeen] = useState(last);
+  const state = last === seen ? {} : last;
+  const open = asked && !state.ok;
+  return {
+    open,
+    run,
+    state,
+    show: () => {
+      setSeen(last);
+      setAsked(true);
+    },
+    close: () => {
+      if (!open) return; // a dialog says that it closed after a success too, and that is still to be read
+      setSeen(last);
+      setAsked(false);
+    },
+  };
 }

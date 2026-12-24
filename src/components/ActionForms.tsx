@@ -5,7 +5,7 @@ import {
   setBudget, setCreditLimit, setEventHidden, resetTrial, setAdminRole, setGroupRole, revokeAdminSessions, createScimToken, revokeScimToken,
   runSync, verifyChain, type ActionState,
 } from '@/app/actions';
-import { useAttempt } from './attempt';
+import { unanswered, useAttempt, useSheetAttempt } from './attempt';
 import { SubmitButton } from './SubmitButton';
 import { Sheet } from './Sheet';
 import { IconCheck, IconCheckSeal, IconEye, IconEyeSlash, IconKey, IconLock, IconPencil, IconRefresh, IconWarning } from './Icons';
@@ -37,26 +37,22 @@ export function BudgetForm({ uid, current }: { uid: string; current: number | nu
 }
 
 export function ResetTrialButton({ uid, usedDays }: { uid: string; usedDays: number }) {
-  const [open, setOpen] = useState(false);
-  const [state, action] = useAttempt(resetTrial);
-  useEffect(() => {
-    if (state.ok) setOpen(false);
-  }, [state]);
+  const { open, state, run, show, close } = useSheetAttempt(resetTrial);
   return (
     <>
-      <button className="btn" onClick={() => setOpen(true)} disabled={usedDays === 0}>
+      <button className="btn" onClick={show} disabled={usedDays === 0}>
         <IconRefresh /> Reset free trial
       </button>
-      {state.ok ? <Status state={state} /> : null}
-      <Sheet open={open} onClose={() => setOpen(false)} label="Reset free trial">
+      {open ? null : <Status state={state} />}
+      <Sheet open={open} onClose={close} label="Reset free trial">
         <h2 className="title-3">Reset free trial?</h2>
         <p className="subhead">This gives the user all 5 free days again. It’s recorded in both the console audit log and World Guide’s own audit trail.</p>
-        <form action={action} className="stack" style={{ gap: 12 }}>
+        <form action={run} className="stack" style={{ gap: 12 }}>
           <input type="hidden" name="uid" value={uid} />
           <input name="reason" className="input" placeholder="Reason (e.g. support ticket #)" aria-label="Reason" maxLength={200} defaultValue={state.values?.reason} autoFocus />
           {state.error ? <Status state={state} /> : null}
           <div className="sheet-actions">
-            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className="btn" onClick={close}>Cancel</button>
             <SubmitButton className="btn primary">Reset trial</SubmitButton>
           </div>
         </form>
@@ -67,25 +63,22 @@ export function ResetTrialButton({ uid, usedDays }: { uid: string; usedDays: num
 
 /** Sets what the ElevenLabs plan allows per month, for the credit meter. */
 export function CreditLimitButton({ monthly, resetDay }: { monthly: number | null; resetDay: number }) {
-  const [open, setOpen] = useState(false);
-  const [state, action] = useAttempt(setCreditLimit);
-  useEffect(() => {
-    if (state.ok) setOpen(false);
-  }, [state]);
+  const { open, state, run, show, close } = useSheetAttempt(setCreditLimit);
   return (
     <>
-      <button type="button" className="btn plain small" onClick={() => setOpen(true)}><IconPencil /> {monthly ? 'Edit limit' : 'Set limit'}</button>
-      <Sheet open={open} onClose={() => setOpen(false)} label="ElevenLabs credit limit">
+      <button type="button" className="btn plain small" onClick={show}><IconPencil /> {monthly ? 'Edit limit' : 'Set limit'}</button>
+      {!open && state.error ? <div style={{ flexBasis: '100%' }}><Status state={state} /></div> : null}
+      <Sheet open={open} onClose={close} label="ElevenLabs credit limit">
         <h2 className="title-3">ElevenLabs credits</h2>
         <p className="subhead">What your plan allows per month, and the day it starts over. Both are on the subscription page at ElevenLabs. This only sets the meter here and doesn’t change the plan.</p>
-        <form action={action} className="stack" style={{ gap: 12 }}>
+        <form action={run} className="stack" style={{ gap: 12 }}>
           <label className="footnote" htmlFor="monthly">Credits per month</label>
           <input id="monthly" name="monthly" className="input num" inputMode="numeric" placeholder="No limit" defaultValue={state.values?.monthly ?? monthly ?? ''} autoFocus />
           <label className="footnote" htmlFor="resetDay">Starts over on day of the month</label>
           <input id="resetDay" name="resetDay" className="input num" type="number" min={1} max={31} defaultValue={state.values?.resetDay ?? resetDay} style={{ width: 110 }} />
           {state.error ? <Status state={state} /> : null}
           <div className="sheet-actions">
-            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className="btn" onClick={close}>Cancel</button>
             <SubmitButton className="btn primary">Save</SubmitButton>
           </div>
         </form>
@@ -96,14 +89,10 @@ export function CreditLimitButton({ monthly, resetDay }: { monthly: number | nul
 
 /** Takes an event out of the app, after asking why, or puts it back. */
 export function EventVisibility({ id, title, hidden }: { id: string; title: string; hidden: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [state, action] = useAttempt(setEventHidden);
-  useEffect(() => {
-    if (state.ok) setOpen(false);
-  }, [state]);
+  const { open, state, run, show, close } = useSheetAttempt(setEventHidden);
   if (hidden) {
     return (
-      <form action={action} className="bring-back">
+      <form action={run} className="in-row">
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="hidden" value="false" />
         <SubmitButton className="btn plain small" label={`Bring back ${title}`}><IconEye /><span className="btn-text">Bring back</span></SubmitButton>
@@ -112,34 +101,37 @@ export function EventVisibility({ id, title, hidden }: { id: string; title: stri
     );
   }
   return (
-    <>
-      <button type="button" className="btn plain small" onClick={() => setOpen(true)} aria-label={`Hide ${title}`}><IconEyeSlash /><span className="btn-text">Hide</span></button>
-      <Sheet open={open} onClose={() => setOpen(false)} label="Hide event">
+    <div className="in-row">
+      <button type="button" className="btn plain small" onClick={show} aria-label={`Hide ${title}`}><IconEyeSlash /><span className="btn-text">Hide</span></button>
+      {!open && state.error ? <Status state={state} /> : null}
+      <Sheet open={open} onClose={close} label="Hide event">
         <h2 className="title-3">Hide “{title}”?</h2>
         <p className="subhead">It disappears from the app for everyone, and stays away when the job that looks for events finds it again. You can bring it back here.</p>
-        <form action={action} className="stack" style={{ gap: 12 }}>
+        <form action={run} className="stack" style={{ gap: 12 }}>
           <input type="hidden" name="id" value={id} />
           <input type="hidden" name="hidden" value="true" />
           <input name="reason" className="input" placeholder="Reason (e.g. the bar stopped doing this)" aria-label="Reason" maxLength={200} defaultValue={state.values?.reason} autoFocus />
           {state.error ? <Status state={state} /> : null}
           <div className="sheet-actions">
-            <button type="button" className="btn" onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className="btn" onClick={close}>Cancel</button>
             <SubmitButton className="btn danger">Hide event</SubmitButton>
           </div>
         </form>
       </Sheet>
-    </>
+    </div>
   );
 }
 
 /**
- * React puts a menu back to what it was first drawn with after every action. So the key draws it anew for a
- * new role, or pressing Apply again would undo the change, and nothing can be picked until the answer is in.
+ * React puts a menu back to what it was first drawn with after every action. So the key draws it anew: for a
+ * new role, or pressing Apply again would undo the change, and for a refused one, which stays picked beside the
+ * message that says so. Nothing can be picked until the answer is in.
  */
-function RoleSelect({ value }: { value: Role | null }) {
+function RoleSelect({ value, refused }: { value: Role | null; refused?: string }) {
   const { pending } = useFormStatus();
+  const shown = refused ?? value ?? 'none';
   return (
-    <select key={value ?? 'none'} name="role" className="select" defaultValue={value ?? 'none'} disabled={pending} aria-label="Role">
+    <select key={shown} name="role" className="select" defaultValue={shown} disabled={pending} aria-label="Role">
       <option value="none">None</option>
       {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
     </select>
@@ -151,7 +143,7 @@ export function AdminRoleForm({ adminId, role }: { adminId: string; role: Role |
   return (
     <form action={action} className="row wrap">
       <input type="hidden" name="adminId" value={adminId} />
-      <RoleSelect value={role} />
+      <RoleSelect value={role} refused={state.values?.role} />
       <SubmitButton>Apply</SubmitButton>
       <Status state={state} />
     </form>
@@ -174,7 +166,7 @@ export function GroupRoleForm({ groupId, role }: { groupId: string; role: Role |
   return (
     <form action={action} className="row wrap group-role">
       <input type="hidden" name="groupId" value={groupId} />
-      <RoleSelect value={role} />
+      <RoleSelect value={role} refused={state.values?.role} />
       <SubmitButton>Save</SubmitButton>
       {state.error || state.ok ? <div style={{ flexBasis: '100%' }}><Status state={state} /></div> : null}
     </form>
@@ -190,7 +182,7 @@ export function CreateTokenForm() {
   return (
     <>
       <form action={action} className="row wrap">
-        <input name="name" className="input" placeholder="Token name" defaultValue="Entra ID provisioning" maxLength={80} style={{ flex: 1, minWidth: 180 }} />
+        <input name="name" className="input" placeholder="Token name" defaultValue={state.values?.name ?? 'Entra ID provisioning'} maxLength={80} style={{ flex: 1, minWidth: 180 }} />
         <SubmitButton className="btn primary"><IconKey /> New SCIM token</SubmitButton>
       </form>
       {state.error ? <Status state={state} /> : null}
@@ -210,7 +202,7 @@ export function CreateTokenForm() {
 export function RevokeTokenForm({ id }: { id: string }) {
   const [state, action] = useAttempt(revokeScimToken);
   return (
-    <form action={action}>
+    <form action={action} className="in-row">
       <input type="hidden" name="id" value={id} />
       <SubmitButton className="btn danger">Revoke</SubmitButton>
       {state.error ? <Status state={state} /> : null}
@@ -218,13 +210,26 @@ export function RevokeTokenForm({ id }: { id: string }) {
   );
 }
 
+/** Not a form: while a form's action runs, React holds back every other page someone opens, and a sync can take a while. */
 export function SyncButton({ configured }: { configured: boolean }) {
-  const [state, action] = useAttempt(runSync);
+  const [state, setState] = useState<ActionState>({});
+  const [busy, setBusy] = useState(false);
+  const sync = async () => {
+    setBusy(true);
+    setState({});
+    try {
+      setState(await runSync());
+    } catch (err) {
+      setState({ error: unanswered(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <form action={action} className="stack" style={{ gap: 10 }}>
-      <div><SubmitButton className="btn primary" disabled={!configured}><IconRefresh /> Sync now</SubmitButton></div>
+    <div className="stack" style={{ gap: 10 }}>
+      <div><button type="button" className="btn primary" onClick={sync} disabled={busy || !configured}><IconRefresh className={busy ? 'spin' : undefined} /> Sync now</button></div>
       <Status state={state} />
-    </form>
+    </div>
   );
 }
 

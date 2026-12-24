@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore, type ComponentType } from 'react';
 import { IconSearch } from './Icons';
 import { Toast } from './Toast';
 import type { FinderPage, FinderProps } from './Finder';
@@ -37,7 +37,8 @@ export function SearchHost({ pages }: { pages: FinderPage[] }) {
   // what it reveals for 300 ms, and the first letters typed after ⌘K were lost.
   const [Panel, setPanel] = useState<ComponentType<FinderProps> | null>(null);
 
-  useEffect(() => {
+  // Not useEffect: that runs a moment after the page is on screen, and a key pressed in between would be lost.
+  useLayoutEffect(() => {
     const get = () => load().then((m) => setPanel(() => m.Finder));
     const show = () => {
       setOpen(true);

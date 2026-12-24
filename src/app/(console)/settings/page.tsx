@@ -11,8 +11,8 @@ import { Sensitive } from '@/components/Sensitive';
 import { Avatar } from '@/components/Avatar';
 import { FastLink } from '@/components/FastLink';
 import { CreateTokenForm, RevokeTokenForm, SyncButton, Locked } from '@/components/ActionForms';
+import { SignOutForm } from '@/components/SignOutForm';
 import { IconCheck, IconChevron, IconList, IconPlug, IconShield, IconWarning, IconLogout } from '@/components/Icons';
-import { signOut } from '../../actions';
 
 export const metadata = { title: 'Settings' };
 
@@ -71,12 +71,12 @@ export default async function SettingsPage() {
             <details className="admin-row">
               <summary className="list-row"><span className="list-main">What you can do</span><span className="list-value">{permissionsFor(session.role).length} permissions</span><IconChevron className="chev disclosure" /></summary>
               <div className="row wrap" style={{ gap: 6, padding: '2px 16px 16px' }}>
-                {permissionsFor(session.role).map((perm) => <span key={perm} className="badge">{PERMISSIONS[perm].label}</span>)}
+                {permissionsFor(session.role).map((perm) => <span key={perm} className="badge long">{PERMISSIONS[perm].label}</span>)}
               </div>
             </details>
-            <form action={signOut} className="list-row">
+            <SignOutForm className="list-row">
               <button className="btn plain" style={{ marginLeft: -8, color: 'var(--bad)' }}><IconLogout /> Sign out</button>
-            </form>
+            </SignOutForm>
           </Section>
 
           <Section title="Manage" n={2}>

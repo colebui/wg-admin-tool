@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { SearchGroup } from '@/lib/search';
-import { startClock, stopClock } from './navigation-clock';
+import { startClock } from './navigation-clock';
 import { useBackdrop } from './Sheet';
 import { IconCalendar, IconFlame, IconPulse, IconSearch, IconShield, IconUsers, IconWarning } from './Icons';
 
@@ -35,21 +35,23 @@ export function Finder({ pages, onClose }: FinderProps) {
   const backdrop = useBackdrop(true, onClose);
   const router = useRouter();
   const [q, setQ] = useState('');
-  const [active, setActive] = useState(0);
+  // The row picked with the arrows or the pointer, by its key: results that come in later may go above it.
+  const [active, setActive] = useState<string | null>(null);
   const [found, setFound] = useState<{ for: string; groups: SearchGroup[]; error?: boolean }>({ for: '', groups: [] });
   const text = q.trim();
   // Return was pressed for these words before their answer was here. The first result opens when it comes.
   const waiting = useRef<string | null>(null);
 
   const go = (href: string) => {
-    const to = new URL(href, window.location.href);
-    if (to.hash && to.pathname === window.location.pathname && to.search === window.location.search) {
-      // Its page is open already. router.push changes the address without a hashchange, so the list there wouldn't notice.
-      stopClock();
-      window.history.pushState(null, '', href);
+    const here = window.location;
+    const to = new URL(href, here.href);
+    const open = to.pathname + to.search === here.pathname + here.search;
+    if (open && to.hash) {
+      // router.push changes the address without a hashchange, so the list on this page wouldn't notice.
+      if (to.hash !== here.hash) window.history.pushState(null, '', href);
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     } else {
-      startClock();
+      if (!open) startClock(); // nothing new is drawn for a page that is open
       router.push(href);
     }
     onClose();
@@ -88,7 +90,8 @@ export function Finder({ pages, onClose }: FinderProps) {
     ...(text.length < 2 ? [] : found.groups.map((g) => ({ title: g.title, rows: g.hits.map((h): Row => ({ key: `${g.title}-${h.id}`, href: h.href, title: h.title, detail: h.detail, icon: ICON[g.icon] })) }))),
   ].filter((g) => g.rows.length);
   const rows = groups.flatMap((g) => g.rows);
-  const at = Math.min(active, rows.length - 1);
+  const picked = rows.findIndex((r) => r.key === active);
+  const at = Math.max(picked, 0);
   const settled = text.length < 2 || found.for === text;
   const failed = settled && text.length >= 2 && found.error;
 
@@ -99,12 +102,13 @@ export function Finder({ pages, onClose }: FinderProps) {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (rows.length) setActive((at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length);
+      if (rows.length) setActive(rows[(at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]!.key);
     } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       const row = rows[at];
-      // Pages are looked up on the spot. Everything else may still be the answer to the words before these.
-      if (row && (settled || goTo.includes(row))) go(row.href);
+      // Pages are looked up on the spot. Everything else may still be the answer to the words before these,
+      // and is only what someone wants if they picked it.
+      if (row && (settled || picked >= 0 || goTo.includes(row))) go(row.href);
       else if (!settled) waiting.current = text;
     }
   };
@@ -120,7 +124,7 @@ export function Finder({ pages, onClose }: FinderProps) {
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
-            setActive(0);
+            setActive(null);
             waiting.current = null;
           }}
           placeholder="Users, places, events, pages"
@@ -145,7 +149,7 @@ export function Finder({ pages, onClose }: FinderProps) {
               return (
                 <Link
                   key={r.key} id={`finder-${n}`} href={r.href} prefetch={false} role="option" aria-selected={n === at} tabIndex={-1}
-                  className="finder-hit" data-active={n === at} onPointerMove={() => n !== at && setActive(n)}
+                  className="finder-hit" data-active={n === at} onPointerMove={() => n !== at && setActive(r.key)}
                   onNavigate={(e) => {
                     e.preventDefault();
                     go(r.href);

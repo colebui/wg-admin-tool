@@ -3,16 +3,9 @@ import { useEffect, useOptimistic, useRef, useState, useTransition } from 'react
 import { useRouter } from 'next/navigation';
 import { setPrivacyMode, type ActionState } from '@/app/actions';
 import { unanswered } from './attempt';
+import { hide, startOver } from './ConsoleMemory';
 import { IconEyeSlash, IconLock } from './Icons';
 import { Toast } from './Toast';
-
-const hide = () => void (document.documentElement.style.visibility = 'hidden');
-
-/** Nothing this tab shows or remembers stays: it goes blank and asks for the page again. */
-function startOver() {
-  hide();
-  window.location.reload();
-}
 
 /**
  * The switch belongs to the session, so all tabs follow it. When it goes on, no name or address may stay
@@ -43,7 +36,8 @@ export function PrivacyToggle({ on, locked, reason }: { on: boolean; locked: boo
     };
   }, [router]);
 
-  const toggle = () =>
+  const toggle = () => {
+    setError(''); // before the action starts, so that a second failure is said again
     start(async () => {
       const next = !optimistic;
       setOptimistic(next);
@@ -51,6 +45,7 @@ export function PrivacyToggle({ on, locked, reason }: { on: boolean; locked: boo
       if (!state.error) tabs.current?.postMessage(next);
       setError(state.error ?? '');
     });
+  };
 
   return (
     <>

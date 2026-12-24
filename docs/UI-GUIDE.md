@@ -190,7 +190,8 @@ box-shadow: inset 0 0 0 1px var(--glass-rim), 0 0 0 0.5px var(--glass-edge), var
 | **Tab bar** | Phones only: at most 5 items, icon over label, in one glass capsule, with search in its own circle beside it | `TabView` |
 | **Sidebar** | Desktop: a floating panel, active item in accent-soft | `NavigationSplitView` sidebar |
 | **Avatar** | Circle, initials on a gradient derived from the id; anonymous = grey person glyph | Same |
-| **Notice** | Icon and a sentence on a soft tint of its meaning | `Toast` for something that just happened |
+| **Notice** | Icon and a sentence on a soft tint of its meaning, beside the button it is about. A control in the bars has no room for one, so there it floats at the top and leaves by itself after 8 seconds | `Toast` for something that just happened |
+| **Refused form** | Says why, next to the button, and keeps what was typed | Same |
 
 Icons are SF Symbols on iOS. On the web, use line icons drawn to match: 24px grid,
 1.8px stroke, round caps and joins (see `src/components/Icons.tsx`).

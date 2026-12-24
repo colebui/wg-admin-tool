@@ -15,7 +15,8 @@ import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { PrivacyToggle } from '@/components/PrivacyToggle';
 import { Avatar } from '@/components/Avatar';
 import { BrandMark, IconBell, IconCalendar, IconChart, IconCompass, IconFlame, IconGear, IconList, IconLogout, IconPlug, IconPulse, IconShield, IconUsers } from '@/components/Icons';
-import { signOut } from '../actions';
+import { SignOutForm } from '@/components/SignOutForm';
+import { ErrorReady } from './error';
 
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const session = await requireSession();
@@ -65,9 +66,9 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             <strong>{shownName}</strong>
             <span className="caption">{ROLE_LABEL[session.role]}</span>
           </div>
-          <form action={signOut}>
+          <SignOutForm>
             <button className="btn plain" aria-label="Sign out" title="Sign out"><IconLogout /></button>
-          </form>
+          </SignOutForm>
         </div>
       </aside>
       <div className="main">
@@ -84,6 +85,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
       <SearchHost pages={pages} />
       <IntroGate />
       <ConsoleShown />
+      <ErrorReady />
       <Suspense><SpeedMeter /></Suspense>
     </div>
   );

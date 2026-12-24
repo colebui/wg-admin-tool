@@ -45,8 +45,10 @@ export function SpeedMeter() {
       if (link.origin === here.origin && pagePattern(link.pathname) && link.pathname + link.search !== here.pathname + here.search) startClock(e.timeStamp);
     };
     const onSubmit = (e: Event) => (e.target as HTMLFormElement).method === 'get' && startClock(e.timeStamp); // a search
+    const onBack = () => void stopClock(); // not what was clicked, if that hasn't come yet
     document.addEventListener('click', onClick, true);
     document.addEventListener('submit', onSubmit, true);
+    window.addEventListener('popstate', onBack);
     const onHide = () => document.visibilityState === 'hidden' && send();
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('pagehide', send);
@@ -55,6 +57,7 @@ export function SpeedMeter() {
       painted.disconnect();
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('submit', onSubmit, true);
+      window.removeEventListener('popstate', onBack);
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', send);
       clearInterval(timer);

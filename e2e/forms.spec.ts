@@ -16,7 +16,13 @@ test('a refused form keeps what was typed', async ({ page }) => {
   await expect(sheet.getByLabel('Credits per month')).toHaveValue('2.500.000');
   await expect(sheet.getByLabel('Starts over on day of the month')).toHaveValue('17');
 
-  // Put right, it closes, and the next time it opens with what is in force.
+  // Left like that, it opens with what is in force the next time.
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await limit.click();
+  await expect(sheet.getByLabel('Credits per month')).not.toHaveValue('2.500.000');
+  await expect(sheet.getByRole('alert')).toHaveCount(0);
+
+  // Put right, it closes.
   await sheet.getByLabel('Credits per month').fill('2,500,000');
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(sheet).toHaveCount(0);
@@ -40,6 +46,62 @@ test('without a connection a form says so, and the page and the text stay', asyn
   await expect(page.getByRole('link', { name: 'Overview' }).first()).toBeVisible();
 });
 
+test('an answer that comes after its sheet was closed is still shown', async ({ page }) => {
+  await signIn(page, 'editor');
+  let refuse = () => {};
+  const refused = new Promise<void>((done) => (refuse = done));
+  await page.route('**/users/*', async (route) => (route.request().method() === 'POST' ? refused.then(() => route.abort()) : route.fallback()));
+  const reset = page.getByRole('button', { name: 'Reset free trial' });
+  // The first person without a subscription who has used any of their free days.
+  for (let i = 0; i < 12; i++) {
+    await page.goto('/users');
+    await page.locator('a.list-row').filter({ hasNotText: 'Plus' }).nth(i).click();
+    await expect(reset).toBeVisible();
+    if (await reset.isEnabled()) break;
+  }
+  await reset.click();
+  const sheet = page.getByRole('dialog', { name: 'Reset free trial' });
+  await sheet.getByRole('button', { name: 'Reset trial' }).click();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet).toHaveCount(0);
+  refuse();
+  const message = page.getByText('The server didn’t answer');
+  await expect(message).toBeVisible();
+  await reset.click();
+  await expect(message).toHaveCount(0);
+});
+
+test('without a connection nobody is signed out, and the console says so', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await cutOff(page);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('.toast')).toContainText('You may still be signed in');
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await page.unroute('**/*');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test('a role that wasn’t saved stays picked, so the next try sends it again', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.goto('/admins');
+  const row = page.locator('.group-row').filter({ hasText: 'WG-Console-Viewers' });
+  const role = row.getByLabel('Role');
+  await expect(role).toHaveValue('viewer');
+  await cutOff(page);
+  await role.selectOption('editor');
+  await row.getByRole('button', { name: 'Save' }).click();
+  await expect(row.getByRole('alert')).toContainText('The server didn’t answer');
+  await expect(role).toHaveValue('editor');
+  await page.unroute('**/*');
+  await row.getByRole('button', { name: 'Save' }).click();
+  await expect(row.getByRole('status')).toContainText('WG-Console-Viewers now grants editor');
+  await role.selectOption('viewer');
+  await row.getByRole('button', { name: 'Save' }).click();
+  await expect(row.getByRole('status')).toContainText('WG-Console-Viewers now grants viewer');
+  await expect(role).toHaveValue('viewer');
+});
+
 test('a sheet stays open for a double click and a slip of the mouse, and closes on a click beside it', async ({ page }) => {
   await signIn(page, 'editor');
   await page.goto('/discover?show=events');
@@ -61,9 +123,15 @@ test('a sheet stays open for a double click and a slip of the mouse, and closes 
 });
 
 test('a new SCIM token can’t be clicked away before it is copied', async ({ page }) => {
+  const name = `Double click ${Date.now()}`; // the tokens of earlier runs stay in the list
   await signIn(page, 'owner');
   await page.goto('/settings');
-  await page.getByPlaceholder('Token name').fill('Double click');
+  await cutOff(page);
+  await page.getByPlaceholder('Token name').fill(name);
+  await page.getByRole('button', { name: 'New SCIM token' }).click();
+  await expect(page.getByText('The server didn’t answer')).toBeVisible();
+  await expect(page.getByPlaceholder('Token name')).toHaveValue(name);
+  await page.unroute('**/*');
   await page.getByRole('button', { name: 'New SCIM token' }).dblclick({ delay: 20 });
   const sheet = page.getByRole('dialog', { name: 'New SCIM token' });
   await expect(sheet).toContainText('scim_');
@@ -72,16 +140,36 @@ test('a new SCIM token can’t be clicked away before it is copied', async ({ pa
   await expect(sheet).toBeVisible();
   await sheet.getByRole('button', { name: 'Done' }).click();
   await expect(sheet).toHaveCount(0);
-  await expect(page.locator('.list-row').filter({ hasText: 'Double click' })).toHaveCount(1);
-  await page.locator('.list-row').filter({ hasText: 'Double click' }).getByRole('button', { name: 'Revoke' }).click();
-  await expect(page.locator('.list-row').filter({ hasText: 'Double click' }).getByRole('button', { name: 'Revoke' })).toHaveCount(0);
+  const row = page.locator('.list-row').filter({ hasText: name });
+  await expect(row).toHaveCount(1);
+  await row.getByRole('button', { name: 'Revoke' }).click();
+  await expect(row.getByRole('button', { name: 'Revoke' })).toHaveCount(0);
+});
+
+test('a filter that arrives late doesn’t take back what was typed since', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.goto('/users');
+  await page.waitForLoadState('networkidle');
+  await page.route('**/users?*', async (route) => {
+    await new Promise((done) => setTimeout(done, 600));
+    await route.fallback();
+  });
+  const users = page.getByLabel('Search users');
+  await users.fill('nobody');
+  await users.press('Enter');
+  await users.pressSequentially('-here');
+  await expect(page.getByText('No users match.')).toBeVisible();
+  await page.waitForTimeout(100);
+  expect(await users.inputValue()).toBe('nobody-here');
+  await users.press('Enter');
+  await expect(page).toHaveURL(/q=nobody-here/);
 });
 
 test('the filter fields show the filter in force', async ({ page }) => {
   await signIn(page, 'owner');
   await page.getByRole('link', { name: 'Users' }).first().click();
   const users = page.getByLabel('Search users');
-  await users.fill('zzz');
+  await users.fill('nobody');
   await users.press('Enter');
   await expect(page.getByText('No users match.')).toBeVisible();
   await expect(users).toBeFocused();

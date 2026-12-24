@@ -23,7 +23,7 @@ async function turnOff(page: Page) {
 }
 
 test('the switch counts for every tab', async ({ page, context }) => {
-  await signIn(page, 'editor');
+  await signIn(page, 'owner');
   const other = await context.newPage();
   await other.goto('/users');
   await expect(privacy(other)).toHaveAttribute('aria-checked', 'true');
@@ -48,7 +48,7 @@ test('the switch counts for every tab', async ({ page, context }) => {
 });
 
 test('Back can’t bring names out of the browser’s memory', async ({ page }) => {
-  await signIn(page, 'editor');
+  await signIn(page, 'owner');
   await turnOff(page);
   // Full page loads, as from the address bar. The browser keeps the one that is left whole, and hands it back.
   await page.goto('/users');
@@ -71,7 +71,7 @@ test('Back can’t bring names out of the browser’s memory', async ({ page }) 
 });
 
 test('names are unreadable while the masked page is on its way, and stay on screen if it never comes', async ({ page }) => {
-  await signIn(page, 'editor');
+  await signIn(page, 'owner');
   await turnOff(page);
   await page.getByRole('link', { name: 'Users' }).first().click();
   await expect(names(page).first()).toBeVisible();
@@ -93,7 +93,7 @@ test('names are unreadable while the masked page is on its way, and stay on scre
 });
 
 test('a session that ended somewhere else leaves nothing to go back to', async ({ page, context }) => {
-  await signIn(page, 'editor');
+  await signIn(page, 'owner');
   await page.getByRole('link', { name: 'Users' }).first().click();
   await expect(page.locator('a.list-row').first()).toBeVisible();
 
@@ -105,6 +105,28 @@ test('a session that ended somewhere else leaves nothing to go back to', async (
   await untilReloaded(page, () => page.getByRole('link', { name: 'Settings', exact: true }).first().click());
   await expect(page).toHaveURL(/\/login$/);
   await page.goBack();
+  await expect(page.locator('button[name="role"][value="owner"]')).toBeVisible();
+  await expect(page.locator('a.list-row')).toHaveCount(0);
+});
+
+test('pressing Back while the sign-in page loads anew doesn’t leave the tab blank', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.getByRole('link', { name: 'Users' }).first().click();
+  await expect(page.locator('a.list-row').first()).toBeVisible();
+  // The new page takes a while, and Back comes in between. From inside the tab: Playwright can't reach it then.
+  await page.route('**/login', async (route) => {
+    if (route.request().isNavigationRequest()) await new Promise((done) => setTimeout(done, 1500));
+    await route.fallback();
+  });
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      sessionStorage.setItem('blank', document.documentElement.style.visibility);
+      setTimeout(() => window.history.back(), 200);
+    }).observe(document.documentElement, { attributeFilter: ['style'] });
+  });
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.locator('button[name="role"][value="owner"]')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('blank')).catch(() => null)).toBe('hidden');
   await expect(page.locator('button[name="role"][value="owner"]')).toBeVisible();
   await expect(page.locator('a.list-row')).toHaveCount(0);
 });

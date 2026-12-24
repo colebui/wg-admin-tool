@@ -38,7 +38,7 @@ test('editor can unmask, which is audited, and set a budget', async ({ page }) =
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Monthly budget set to $12.50')).toBeVisible();
 
-  await page.goto('/audit?action=privacy.');
+  await page.goto('/audit?action=privacy.&q=jordan'); // the editor. privacy.spec.ts does the same as the owner, perhaps right now
   await expect(page.locator('details.admin-row').first()).toContainText('privacy.disable');
   // Turn it back on for the next run.
   await privacy.click();

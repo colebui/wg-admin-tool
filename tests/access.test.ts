@@ -85,7 +85,7 @@ describe('search', () => {
     const viewer = as('viewer', true);
     expect(await titles(viewer, 'copper')).toEqual([['Trending places', 'The Copper Heron'], ['Events', '100% vinyl', 'Thursday karaoke']]);
     expect(await titles(viewer, 'live music')).toEqual([['Events', '100% vinyl', 'Thursday karaoke']]);
-    expect((await search(viewer, 'karaoke'))[0]!.hits[0]).toMatchObject({ detail: 'The Copper Heron, Austin · Thursdays 9:00 PM', href: '/discover?show=events#event-e1' });
+    expect((await search(viewer, 'karaoke'))[0]!.hits[0]).toMatchObject({ detail: 'The Copper Heron, Austin · Every Thursday · 9:00 PM', href: '/discover?show=events#event-e1' });
     expect((await search(viewer, 'vinyl'))[0]!.hits[0]!.detail).toMatch(/hidden$/);
     expect(await titles(viewer, 'ABCDEF01')).toEqual([['Requests', 'POST /x']]);
   });

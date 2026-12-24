@@ -372,7 +372,9 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
           finish(q, end + 0.5, 502, '503');
           continue;
         }
-        usage.push({ id: `${DEMO_CALLS}${randomUUID()}`, uid: pick(uids), at: new Date(at), provider: 'google', model: kind.asks.model, operation: kind.asks.operation, requests: 1, cost: kind.asks.cost });
+        // A paid call has a time, so with a name on it Walk mode's would say when someone was out walking.
+        const uid = kind.route === '/walkNearby' ? 'system' : pick(uids);
+        usage.push({ id: `${DEMO_CALLS}${randomUUID()}`, uid, at: new Date(at), provider: 'google', model: kind.asks.model, operation: kind.asks.operation, requests: 1, cost: kind.asks.cost });
       }
       if (kind.reads) {
         const collection = kind.reads.split(' ')[1]!;

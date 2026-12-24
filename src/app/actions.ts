@@ -228,7 +228,8 @@ export async function setAdminRole(_: ActionState, formData: FormData): Promise<
           details: { from: before.role, to: role, effectiveFrom: before.effective_role, effectiveTo: after?.effective_role ?? null },
         }, db);
         revalidatePath('/admins');
-        return { ok: `${adminLabel(before)} is now ${after?.effective_role ?? 'without access'}` };
+        // Without a name: the message stands in that person's row, and would show who it is in privacy mode.
+        return { ok: after?.effective_role ? `The role is now ${after.effective_role}` : 'No access anymore' };
       });
     } catch (err) {
       if ((err as Error).message === 'LAST_OWNER') return fail('That would leave the console without an owner.');

@@ -71,8 +71,9 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
   if (!/^[0-9a-f]{32}$/.test(id)) notFound();
   const trace = await getTrace(id);
   if (!trace) notFound();
-  // A trace ties a person to a place and a time, so opening one is recorded like opening a user.
-  await auditAs(session, { action: 'trace.view', targetType: 'trace', targetId: id, details: { uid: trace.uid, masked: session.privacy } });
+  // A trace ties a person to a place and a time, so opening one is recorded like opening a user. Not whose it
+  // was: the trace forgets that after 30 days, and the audit log never could.
+  await auditAs(session, { action: 'trace.view', targetType: 'trace', targetId: id, details: { masked: session.privacy } });
 
   const [spans, cost] = await Promise.all([traceSpans(id), trace.request_id ? traceCost(trace.request_id) : Promise.resolve([])]);
   const p = session.privacy;

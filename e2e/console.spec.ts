@@ -110,3 +110,28 @@ test('owner sees the permission matrix and can verify the audit chain', async ({
   await page.getByRole('link', { name: 'World Guide', exact: true }).click();
   await expect(page.locator('details.admin-row').filter({ hasText: 'budget.warning' }).first()).toBeVisible();
 });
+
+test('opening a request is written down, but not whose it was', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.goto('/performance');
+  await page.locator('a.cell-link[href^="/performance/"]').first().click();
+  await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible();
+  await page.goto('/audit?action=trace.');
+  const entry = page.locator('details.admin-row').first();
+  await entry.locator('summary').click();
+  await expect(entry).toContainText('"masked": true');
+  await expect(entry).not.toContainText('uid');
+});
+
+test('changing a role names nobody while privacy mode is on', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.goto('/admins');
+  const row = page.locator('details.admin-row').filter({ hasText: 'Marketing' });
+  await row.locator('summary').click();
+  for (const [role, message] of [['viewer', 'The role is now viewer'], ['none', 'No access anymore']] as const) {
+    await row.locator('select[name="role"]').selectOption(role);
+    await row.getByRole('button', { name: 'Apply' }).click();
+    await expect(row.getByText(message)).toBeVisible();
+  }
+  expect(await page.content()).not.toMatch(/Quinn|Harper/);
+});

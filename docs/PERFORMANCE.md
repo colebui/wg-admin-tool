@@ -103,8 +103,8 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
   id out of traces that old (`forgetOldTraces()`), and of their spans everything but a short list of
   attributes: step, service, sizes, outcome. Times and errors stay, so releases can still be compared.
   What phones measured has no user or place, and is deleted after 90 days.
-- Opening a trace is audited (`trace.view`, with the uid and whether it was masked), like
-  opening a user.
+- Opening a trace is audited like opening a user: `trace.view`, with the trace id and whether it was
+  masked, but not whose trace it was. The audit log can't forget, so it would outlast the 30 days.
 - On `account.delete` the console rewrites the user's traces to `uid = 'deleted'` and replaces
   `user.id` in span attributes, matching what the backend does.
 - `page_timings` holds a page pattern (`/users/[uid]`), a time and a date. Not whose page, and not who.

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { hashTarget } from '@/lib/format';
 import { Chips, cityOptions } from './Chips';
 import { HeatBadge, HeatMeter, Sparkline, type Heat, type SparkPoint } from './Heat';
 import { IconChevron, IconExternal } from './Icons';
@@ -32,14 +33,12 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
   // A link such as /discover#place-abc (from search or Overview) opens that row.
   useEffect(() => {
     const show = () => {
-      if (!window.location.hash.startsWith('#place-')) return;
-      const id = decodeURIComponent(window.location.hash.slice('#place-'.length));
-      const row = rows.find((r) => r.id === id);
+      const row = rows.find((r) => r.id === hashTarget('place-'));
       if (!row) return;
       setPick(row.heat ? '' : NOT_SHOWN);
       setAll(true);
-      setOpen(id);
-      requestAnimationFrame(() => document.getElementById(`place-${id}`)?.scrollIntoView({ block: 'center' }));
+      setOpen(row.id);
+      requestAnimationFrame(() => document.getElementById(`place-${row.id}`)?.scrollIntoView({ block: 'center' }));
     };
     show();
     window.addEventListener('hashchange', show);

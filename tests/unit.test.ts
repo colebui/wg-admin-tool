@@ -5,6 +5,7 @@ import { parseFilter, filterToSql } from '@/lib/scim/filter';
 import { applyUserPatch, fieldsFromResource } from '@/lib/scim/users';
 import { canonicalJson, computeHash } from '@/lib/audit';
 import { ScimError } from '@/lib/scim/errors';
+import { hashTarget } from '@/lib/format';
 import { billedBy, operationLabel, providerColor, providerLabel } from '@/lib/providers';
 
 describe('masking', () => {
@@ -33,6 +34,14 @@ describe('masking', () => {
     const out = maskJson({ userName: 'a.b@c.com', nested: [{ uid: 'abcdefghij', note: 'mail z@q.org' }], count: 3 }, true) as Record<string, unknown>;
     expect(out).toEqual({ userName: 'a.***@***.com', nested: [{ uid: '***ghij', note: 'ma***@***.org' }], count: 3 });
     expect(maskJson({ email: 'a@b.com' }, false)).toEqual({ email: 'a@b.com' });
+  });
+});
+
+describe('links into a list', () => {
+  it('reads the id behind the #, and survives broken encoding', () => {
+    expect(hashTarget('place-', '#place-a%20b')).toBe('a b');
+    expect(hashTarget('place-', '#place-%E0%A4')).toBe('%E0%A4');
+    expect(hashTarget('place-', '#event-1')).toBeNull();
   });
 });
 

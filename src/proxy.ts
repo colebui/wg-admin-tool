@@ -3,6 +3,15 @@ import { NextResponse, type NextRequest } from 'next/server';
 /** Pages people see before they have a session. */
 const OPEN = new Set(['/login', '/forbidden']);
 
+const decodes = (path: string) => {
+  try {
+    decodeURIComponent(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Runs before every page.
  *
@@ -12,6 +21,8 @@ const OPEN = new Set(['/login', '/forbidden']);
  *    run, so markup that slipped in from synced data couldn't do anything, and nothing can be sent elsewhere.
  */
 export function proxy(req: NextRequest) {
+  // Next.js answers an address with broken encoding ("/users/%E0%A4") with a 500. It is the visitor's mistake, not ours.
+  if (!decodes(req.nextUrl.pathname)) return new NextResponse('Bad request', { status: 400 });
   if (!OPEN.has(req.nextUrl.pathname) && !req.cookies.has('wga_session')) return NextResponse.redirect(new URL('/login', req.url));
 
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64');

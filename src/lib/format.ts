@@ -55,3 +55,14 @@ export function duration(msValue: number | null | undefined): string {
 }
 
 export const pct = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;
+
+/** The part of an address after `prefix` in its #hash, or null. Broken encoding is left as it is: it matches nothing. */
+export function hashTarget(prefix: string, hash = window.location.hash): string | null {
+  if (!hash.startsWith(`#${prefix}`)) return null;
+  const rest = hash.slice(prefix.length + 1);
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}

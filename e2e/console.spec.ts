@@ -1,22 +1,14 @@
-import { test, expect, type Page } from '@playwright/test';
-
-async function signIn(page: Page, role: 'owner' | 'editor' | 'viewer') {
-  await page.goto('/login');
-  await page.locator(`button[name="role"][value="${role}"]`).click();
-  await page.waitForURL('/', { waitUntil: 'commit' });
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
-}
-
-// Any full email address (local part not ending in ***) in the served HTML is a leak.
-const UNMASKED_EMAIL = /[A-Za-z0-9._%+-]*[A-Za-z0-9]@[A-Za-z0-9-]+\.[A-Za-z.]+/;
+import { test, expect } from '@playwright/test';
+import { PAGES, signIn, UNMASKED_EMAIL } from './helpers';
 
 test('viewer is read-only and always masked', async ({ page }) => {
   await signIn(page, 'viewer');
   await expect(page.getByRole('switch', { name: 'Privacy mode' })).toBeDisabled();
   await expect(page.getByRole('link', { name: 'Audit' })).toHaveCount(0);
 
-  for (const path of ['/', '/users', '/admins', '/settings', '/performance', '/performance?show=errors']) {
+  for (const path of PAGES) {
     const res = await page.request.get(path);
+    expect(res.status(), path).toBe(200);
     expect(await res.text(), `unmasked email on ${path}`).not.toMatch(UNMASKED_EMAIL);
   }
 
@@ -27,12 +19,17 @@ test('viewer is read-only and always masked', async ({ page }) => {
   await page.goto('/users');
   await page.locator('a.list-row').first().click();
   await expect(page.getByText('Editors can set a monthly budget alert.')).toBeVisible();
+
+  await page.goto('/discover?show=events');
+  await expect(page.locator('.event-row').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Hide / })).toHaveCount(0);
 });
 
 test('editor can unmask, which is audited, and set a budget', async ({ page }) => {
   await signIn(page, 'editor');
-  await page.getByRole('switch', { name: 'Privacy mode' }).click();
-  await expect(page.getByRole('switch', { name: 'Privacy mode' })).toHaveAttribute('aria-checked', 'false');
+  const privacy = page.getByRole('switch', { name: 'Privacy mode' });
+  await privacy.click();
+  await expect(privacy).toHaveAttribute('aria-checked', 'false');
   await page.goto('/users');
   await expect(page.locator('a.list-row').filter({ hasText: /@(gmail|icloud|outlook|proton|yahoo)/ }).first()).toBeVisible();
 
@@ -44,8 +41,47 @@ test('editor can unmask, which is audited, and set a budget', async ({ page }) =
   await page.goto('/audit?action=privacy.');
   await expect(page.locator('details.admin-row').first()).toContainText('privacy.disable');
   // Turn it back on for the next run.
-  await page.getByRole('switch', { name: 'Privacy mode' }).click();
-  await expect(page.getByRole('switch', { name: 'Privacy mode' })).toHaveAttribute('aria-checked', 'true');
+  await privacy.click();
+  await expect(privacy).toHaveAttribute('aria-checked', 'true');
+});
+
+test('turning privacy mode on makes the browser forget the pages it had kept', async ({ page }) => {
+  await signIn(page, 'editor');
+  const privacy = page.getByRole('switch', { name: 'Privacy mode' });
+  const users = page.getByRole('link', { name: 'Users' }).first();
+  const row = page.locator('a.list-row').filter({ hasText: /@(gmail|icloud|outlook|proton|yahoo)/ }).first();
+  await privacy.click();
+  await expect(privacy).toHaveAttribute('aria-checked', 'false');
+  await users.click();
+  await expect(row).toBeVisible();
+  await page.getByRole('link', { name: 'Overview' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  // Fetched again by reaching for the link, while still unmasked.
+  await page.mouse.move(700, 700);
+  await users.hover();
+  await page.waitForLoadState('networkidle');
+
+  await privacy.click();
+  await expect(privacy).toHaveAttribute('aria-checked', 'true');
+  await expect(privacy).toBeEnabled();
+  await users.click();
+  await expect(page.getByRole('heading', { name: 'App users' })).toBeVisible();
+  await expect(page.locator('a.list-row').first()).toContainText('***');
+  expect(await page.content()).not.toMatch(UNMASKED_EMAIL);
+});
+
+test('after signing out, nothing is left to go back to', async ({ page }) => {
+  await signIn(page, 'owner');
+  await page.getByRole('link', { name: 'Users' }).first().click();
+  await expect(page.locator('a.list-row').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  for (let i = 0; i < 2; i++) {
+    await page.goBack();
+    await expect(page.locator('button[name="role"][value="owner"]')).toBeVisible();
+    await expect(page.locator('a.list-row, .stat-value')).toHaveCount(0);
+  }
+  expect((await page.request.post('/api/search', { data: { q: 'maya' } })).status()).toBe(401);
 });
 
 test('performance screen shows traces, and a trace opens as a waterfall', async ({ page }) => {
@@ -70,4 +106,7 @@ test('owner sees the permission matrix and can verify the audit chain', async ({
   await page.goto('/audit');
   await page.getByRole('button', { name: 'Verify integrity' }).click();
   await expect(page.getByText(/All \d+ entries verified/)).toBeVisible();
+  // World Guide's own log is next to it.
+  await page.getByRole('link', { name: 'World Guide', exact: true }).click();
+  await expect(page.locator('details.admin-row').filter({ hasText: 'budget.warning' }).first()).toBeVisible();
 });

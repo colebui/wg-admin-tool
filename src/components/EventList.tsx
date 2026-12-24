@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { EventVisibility } from './ActionForms';
+import { hashTarget } from '@/lib/format';
 import { Chips, cityOptions } from './Chips';
 import { IconExternal, IconEyeSlash } from './Icons';
 
@@ -36,8 +37,8 @@ export function EventList({ days, canHide }: { days: EventDayRows[]; canHide: bo
   // A link such as /discover?show=events#event-abc (from search) shows and marks that event.
   useEffect(() => {
     const show = () => {
-      if (!window.location.hash.startsWith('#event-')) return;
-      const id = decodeURIComponent(window.location.hash.slice('#event-'.length));
+      const id = hashTarget('event-');
+      if (id === null) return;
       setPick('');
       setTarget(id);
       requestAnimationFrame(() => document.getElementById(`event-${id}`)?.scrollIntoView({ block: 'center' }));

@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetDb } from './helpers';
+import { renderToStaticMarkup } from 'react-dom/server';
+import AdminsPage from '@/app/(console)/admins/page';
 import { resetTrial, runSync } from '@/app/actions';
 import { listAudit } from '@/lib/audit';
 import { closePool, one, pool, query } from '@/lib/db';
@@ -18,6 +20,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: () => (cookie.token ? { value: cookie.token } : undefined) }),
   headers: async () => new Headers(),
 }));
+vi.mock('@/components/KeepFresh', () => ({ KeepFresh: () => null })); // needs a browser
 
 const saved = { ...process.env };
 afterEach(() => {
@@ -54,6 +57,19 @@ describe('demo personas', () => {
     await setSetting('demo_data', null);
     expect([await open('demo'), await open('scim')]).toEqual([false, true]);
     expect(await query('select id_hash from sessions')).toEqual([{ id_hash: sha256('scim') }]);
+  });
+
+  it('are listed as people who can’t sign in, not as admins, next to real data', async () => {
+    await query(`insert into admins (user_name, display_name, role, source) values ('a@demo.example', 'Avery Demo', 'owner', 'demo'), ('z@contoso.example', 'Zoe Real', 'owner', 'scim')`);
+    await query(`insert into sessions (id_hash, admin_id, expires_at) select $1, id, now() + interval '1 hour' from admins where source = 'scim'`, [sha256('zoe')]);
+    cookie.token = 'zoe';
+    const page = async () => renderToStaticMarkup(await AdminsPage()).replace(/<[^>]+>/g, '|');
+    await setSetting('demo_data', true);
+    expect(await page()).not.toContain('Can’t sign in');
+    expect(await page()).toContain('2 active');
+    await setSetting('demo_data', null);
+    expect(await page()).toContain('Can’t sign in');
+    expect(await page()).toContain('1 active');
   });
 });
 

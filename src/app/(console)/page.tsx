@@ -151,7 +151,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           </div>
           {trending.length ? trending.map((p) => (
             <FastLink key={p.id} href={`/discover#place-${encodeURIComponent(p.id)}`} className="mini-row">
-              <span className="list-main"><strong>{p.name}</strong><span className="footnote">{[p.city, p.reasons[0]].filter(Boolean).join(' · ') || 'City unknown'}</span></span>
+              <span className="list-main"><strong>{p.name}</strong><span className="footnote">{[p.reasons[0], p.city].filter(Boolean).join(' · ') || 'City unknown'}</span></span>
               <HeatBadge heat={heatOf(p.score, p.level)} />
             </FastLink>
           )) : <p className="footnote">No place is trending yet. World Guide looks an area up when someone opens it in the app.</p>}

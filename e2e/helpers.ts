@@ -14,6 +14,9 @@ export async function untilReloaded(page: Page, act: () => Promise<void>) {
   await expect.poll(() => page.evaluate(() => !('stillHere' in window) && document.readyState === 'complete').catch(() => false), 'loaded anew').toBe(true);
 }
 
+/** Events on one day a week. Hiding one of a show with several days asks which of them. */
+export const weeklyEvents = (page: Page) => page.locator('.event-row').filter({ has: page.locator('.event-main .footnote', { hasText: /· Every [A-Z]\w+$/ }) });
+
 /** Any full email address (local part not ending in ***) in the served HTML is a leak. */
 export const UNMASKED_EMAIL = /[A-Za-z0-9._%+-]*[A-Za-z0-9]@[A-Za-z0-9-]+\.[A-Za-z.]+/;
 

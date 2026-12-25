@@ -2,7 +2,7 @@
 // people who may open the page it leads to. Results are masked here, like everywhere else.
 import { query } from './db';
 import type { Session } from './session';
-import { clock, heatOf, isRun, nextDate, NOT_EXPIRED, occurs } from './discover';
+import { clock, heatOf, isRun, nextDate, NOT_EXPIRED, occurs, shows } from './discover';
 import { isGuest, nameless } from './people';
 import { containing, typed } from './text';
 import type { Recurrence } from './worldguide';
@@ -53,16 +53,20 @@ export async function search(session: Session, input: string): Promise<SearchGro
         title: 'Trending places', icon: 'flame',
         hits: rows.map((h) => ({ id: h.id, href: `/discover#place-${encodeURIComponent(h.id)}`, title: h.name, detail: [h.city, heatOf(h.score, h.level)?.label ?? 'not shown'].filter(Boolean).join(' · ') })),
       })),
-      query<{ id: string; title: string; place_name: string; city: string | null; recurrence: Recurrence; time_zone: string | null; hidden: boolean }>(
-        `select id, title, place_name, city, recurrence, time_zone, hidden from local_events
-          where (title ilike $1 or place_name ilike $1 or city ilike $1 or replace(category, '_', ' ') ilike $1) and ${NOT_EXPIRED} order by title limit ${LIMIT}`, [like],
+      query<{ id: string; title: string; place_id: string | null; place_name: string; city: string | null; recurrence: Recurrence; time_zone: string | null; hidden: boolean }>(
+        // Karaoke every night is seven events and one result, so this reads more than it shows.
+        `select id, title, place_id, place_name, city, recurrence, time_zone, hidden from local_events
+          where (title ilike $1 or place_name ilike $1 or city ilike $1 or replace(category, '_', ' ') ilike $1) and ${NOT_EXPIRED} order by title, place_name limit ${LIMIT * 14}`, [like],
       ).then((rows) => ({
         title: 'Events', icon: 'calendar',
         // One that is over stays in the backend for a while. The page doesn't list it, so neither does this.
-        hits: rows.filter((e) => nextDate(e)).map((e) => ({
-          id: e.id, href: `/discover?show=events#event-${encodeURIComponent(e.id)}`, title: e.title,
-          detail: [`${e.place_name}${e.city ? `, ${e.city}` : ''}`, occurs(e), isRun(e.recurrence) ? null : clock(e.recurrence.startTime), e.hidden ? 'hidden' : null].filter(Boolean).join(' · '),
-        })),
+        hits: shows(rows.filter((e) => nextDate(e))).slice(0, LIMIT).map((show) => {
+          const e = show.reduce((next, other) => (nextDate(other)! < nextDate(next)! ? other : next));
+          return {
+            id: e.id, href: `/discover?show=events#event-${encodeURIComponent(e.id)}`, title: e.title,
+            detail: [`${e.place_name}${e.city ? `, ${e.city}` : ''}`, occurs(e, undefined, show), isRun(e.recurrence) ? null : clock(e.recurrence.startTime), e.hidden ? 'hidden' : null].filter(Boolean).join(' · '),
+          };
+        }),
       })),
     );
   }

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { complaints, PAGES, signIn } from './helpers';
+import { complaints, PAGES, signIn, weeklyEvents } from './helpers';
 
 test('Discover says why a place is trending, and filters by city', async ({ page }) => {
   await signIn(page, 'viewer');
@@ -19,7 +19,7 @@ test('Discover says why a place is trending, and filters by city', async ({ page
 test('an editor takes an event out of the app and brings it back, both on the record', async ({ page }) => {
   await signIn(page, 'editor');
   await page.goto('/discover?show=events');
-  const hide = page.getByRole('button', { name: /^Hide / }).first();
+  const hide = weeklyEvents(page).getByRole('button', { name: /^Hide / }).first();
   const title = (await hide.getAttribute('aria-label'))!.replace('Hide ', '');
   const takeOut = async () => {
     await page.getByRole('button', { name: `Hide ${title}` }).first().click();
@@ -56,10 +56,32 @@ test('an editor takes an event out of the app and brings it back, both on the re
   await expect(page.locator('details.admin-row').nth(1)).toContainText(`event.hide · ${title}`);
 });
 
+test('a show that is on every night can be hidden for one day or for all, and comes back in one go', async ({ page }) => {
+  await signIn(page, 'editor');
+  await page.goto('/discover?show=events');
+  const nights = page.locator('.event-row').filter({ hasText: 'Bedtime stories for grown-ups' });
+  const hidden = nights.filter({ hasText: 'Hidden' });
+  const sheet = page.getByRole('dialog');
+  await expect(nights).toHaveCount(7);
+  await expect(nights.first()).toContainText('Every day');
+  await nights.first().getByRole('button', { name: /^Hide / }).click();
+  await sheet.getByRole('button', { name: /^Only [A-Z]\w+days$/ }).click();
+  await expect(hidden).toHaveCount(1);
+  // Six days in a row are left, whichever that was.
+  await expect(nights.nth(1)).toContainText(/[A-Z]\w+day to [A-Z]\w+day/);
+  await nights.nth(1).getByRole('button', { name: /^Hide / }).click();
+  await sheet.getByRole('button', { name: 'All 6 days' }).click();
+  await expect(hidden).toHaveCount(7);
+  await nights.first().getByRole('button', { name: /^Bring back / }).click();
+  await sheet.getByRole('button', { name: 'All 7 days' }).click();
+  await expect(hidden).toHaveCount(0);
+  await expect(nights.last()).toContainText('Every day');
+});
+
 test('what went wrong with bringing an event back opens nothing later on', async ({ page, context }) => {
   await signIn(page, 'editor');
   await page.goto('/discover?show=events');
-  const titles = await page.getByRole('button', { name: /^Hide / }).evaluateAll((all) => [...new Set(all.map((b) => b.getAttribute('aria-label')!.replace('Hide ', '')))]);
+  const titles = await weeklyEvents(page).getByRole('button', { name: /^Hide / }).evaluateAll((all) => [...new Set(all.map((b) => b.getAttribute('aria-label')!.replace('Hide ', '')))]);
   const [first, second] = [titles[0]!, titles[1]!];
   const button = (on: Page, what: 'Hide' | 'Bring back', title: string) => on.getByRole('button', { name: `${what} ${title}`, exact: true }).first();
   const takeOut = async (title: string) => {

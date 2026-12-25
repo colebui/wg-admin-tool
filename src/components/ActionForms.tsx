@@ -88,34 +88,45 @@ export function CreditLimitButton({ monthly, resetDay }: { monthly: number | nul
   );
 }
 
-/** Takes an event out of the app, after asking why, or puts it back. */
-export function EventVisibility({ id, title, hidden }: { id: string; title: string; hidden: boolean }) {
+/**
+ * Takes an event out of the app, after asking why, or puts it back. For a show that is on several days a week it asks
+ * whether that goes for all of them: each day is an event of its own.
+ */
+export function EventVisibility({ id, title, hidden, show: days }: { id: string; title: string; hidden: boolean; show: { day: string; days: number } | null }) {
   const { open, state, run, show, close } = useSheetAttempt(setEventHidden);
-  if (hidden) {
+  const which = <><input type="hidden" name="id" value={id} /><input type="hidden" name="hidden" value={String(!hidden)} /></>;
+  if (hidden && !days) {
     return (
       <form action={run} className="in-row">
-        <input type="hidden" name="id" value={id} />
-        <input type="hidden" name="hidden" value="false" />
+        {which}
         <SubmitButton className="btn plain small" label={`Bring back ${title}`}><IconEye /><span className="btn-text">Bring back</span></SubmitButton>
         {state.error ? <Status state={state} /> : null}
       </form>
     );
   }
+  const [verb, Icon, tone] = hidden ? ['Bring back', IconEye, 'primary'] as const : ['Hide', IconEyeSlash, 'danger'] as const;
   return (
     <div className="in-row">
-      <button type="button" className="btn plain small" onClick={show} aria-label={`Hide ${title}`}><IconEyeSlash /><span className="btn-text">Hide</span></button>
+      <button type="button" className="btn plain small" onClick={show} aria-label={`${verb} ${title}`}><Icon /><span className="btn-text">{verb}</span></button>
       {!open && state.error ? <Status state={state} /> : null}
-      <Sheet open={open} onClose={close} label="Hide event">
-        <h2 className="title-3">Hide “{title}”?</h2>
-        <p className="subhead">It disappears from the app for everyone, and stays away when the job that looks for events finds it again. You can bring it back here.</p>
+      <Sheet open={open} onClose={close} label={`${verb} event`}>
+        <h2 className="title-3">{verb} “{title}”?</h2>
+        <p className="subhead">
+          {hidden ? 'People see it in the app again.' : 'It disappears from the app for everyone, and stays away when the job that looks for events finds it again. You can bring it back here.'}
+          {days ? ` ${hidden ? 'It’s hidden on' : 'It’s on'} ${days.days} days a week.` : null}
+        </p>
         <form action={run} className="stack" style={{ gap: 12 }}>
-          <input type="hidden" name="id" value={id} />
-          <input type="hidden" name="hidden" value="true" />
-          <input name="reason" className="input" placeholder="Reason (e.g. the bar stopped doing this)" aria-label="Reason" maxLength={200} defaultValue={state.values?.reason} autoFocus />
+          {which}
+          {hidden ? null : <input name="reason" className="input" placeholder="Reason (e.g. the bar stopped doing this)" aria-label="Reason" maxLength={200} defaultValue={state.values?.reason} autoFocus />}
           {state.error ? <Status state={state} /> : null}
           <div className="sheet-actions">
             <button type="button" className="btn" onClick={close}>Cancel</button>
-            <SubmitButton className="btn danger">Hide event</SubmitButton>
+            {days ? (
+              <>
+                <SubmitButton className="btn" name="days" value="one">Only {days.day}s</SubmitButton>
+                <SubmitButton className={`btn ${tone}`} name="days" value="all">{days.days === 2 ? 'Both days' : `All ${days.days} days`}</SubmitButton>
+              </>
+            ) : <SubmitButton className={`btn ${tone}`}>{verb} event</SubmitButton>}
           </div>
         </form>
       </Sheet>

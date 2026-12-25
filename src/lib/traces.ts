@@ -46,6 +46,7 @@ const ROUTE_LABEL: Record<string, string> = {
   '/walkHighlights': 'Walk mode favorites',
   '/walkNearby': 'Walk mode popular places',
   '/walkReport': 'Walk mode totals',
+  '/writeAhead': 'Guide written ahead',
 };
 /** The requests that write or fetch a guide. */
 const GUIDE_ROUTES = ['/streamPlaceContent', '/getPlaceContent'];

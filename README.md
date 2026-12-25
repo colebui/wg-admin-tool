@@ -30,7 +30,7 @@ service World Guide depends on is up.
 | **Role-based access** | Viewer, editor and owner roles mapped from Entra groups. One permission matrix, enforced on the server for every page, action and API route; denials are audited. |
 | **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, hidden events, spending limits) is one tab away. |
 | **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page with the latest paid calls and their input, cached and output tokens. The backend's daily and monthly spending limits and the ElevenLabs credits left are on top. |
-| **Discover** | The places on the app's hot meter with the reasons behind each score, the events it found (karaoke on Thursdays) with a link to where, and what Walk mode's alerts do. An editor can hide a wrong event from every phone. |
+| **Discover** | The places on the app's hot meter with the reasons behind each score, the events it found (karaoke on Thursdays) with a link to where, and what Walk mode's alerts do. An editor can hide a wrong event from every phone, on one day of the week or on all of them. |
 | **Connections** | All 25 databases, APIs and services World Guide and this console talk to: what for, which key, what it costs, and how it has been doing, measured from real requests. |
 | **Performance (OpenTelemetry)** | The backend emits one trace per request with a span per step and GenAI semantic conventions on the Claude call. The console compares releases on what people wait for, says when 10x can't be reached and why, and shows latency per step, a waterfall of a typical guide, top failures and the slowest requests, each joined to what it cost. [More](docs/PERFORMANCE.md) |
 | **Privacy mode** | On by default and locked on for viewers. Masking runs server-side, so masked names and emails never reach the browser, the CSV or a screen recording. After 30 days the record of a request no longer says who asked or where, and a paid call no longer says where. |
@@ -115,8 +115,8 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 172 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
-npm run test:e2e    # 44 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
+npm test            # 177 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
+npm run test:e2e    # 45 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
                     # signing out, every page works on a phone and logs no error, charts read as tables
 npm run measure     # how long every page takes, on the server and from click to page
 ```

@@ -58,13 +58,13 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
   return (
     <>
       {chips.length > 1 ? <div className="filters"><Chips label="Filter places" options={chips} value={at} onPick={setPick} /></div> : null}
-      {at === NOT_SHOWN ? <p className="list-note">Known to the backend, not shown in the app: they cooled down, nobody has looked up yet why more people read about them, or the attention was bad news.</p> : null}
+      {at === NOT_SHOWN ? <p className="list-note">Known to the backend, not shown in the app: the news about them is old, their readers are back to normal, nobody has looked up yet why more people read about them, or the attention was bad news.</p> : null}
       <div className="list">
         {shown.map((r) => (
           <details key={r.id} id={`place-${r.id}`} className="admin-row hot" open={open === r.id} onToggle={(e) => e.currentTarget.open ? setOpen(r.id) : open === r.id && setOpen(null)}>
             <summary className="hot-row">
               <span className="hot-rank">{r.rank}</span>
-              <span className="list-main"><strong>{r.name}</strong><span className="footnote">{[r.city, r.category, r.reasons[0]].filter(Boolean).join(' · ')}</span></span>
+              <span className="list-main"><strong>{r.name}</strong><span className="footnote">{[r.reasons[0], r.category, r.city].filter(Boolean).join(' · ')}</span></span>
               <HeatBadge heat={r.heat} />
               <span className="hot-spark"><Sparkline points={r.points} color={r.heat?.color ?? 'var(--series-other)'} label={`Score over the last 30 days, now ${Math.round(r.score)}`} /></span>
               <HeatMeter score={r.score} heat={r.heat} />

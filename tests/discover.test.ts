@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { resetDb } from './helpers';
+import { EventList, type EventRow } from '@/components/EventList';
 import { closePool, pool } from '@/lib/db';
 import {
-  alertDays, alertTotals, categoryLabel, clock, dayIn, heatOf, hotPlaces, jobStatus, localEvents, nextDate, occurs, sureness, upcoming, type AlertDayRow, type LocalEvent,
+  alertDays, alertTotals, categoryLabel, clock, dayIn, heatOf, hotPlaces, jobStatus, localEvents, nextDate, occurs, shows, sureness, upcoming, type AlertDayRow, type LocalEvent,
 } from '@/lib/discover';
 import { windows } from '@/lib/spend';
 import { insertJobRuns, upsertAlertDays, upsertHotPlaces, upsertLocalEvents } from '@/lib/worldguide';
@@ -56,6 +59,23 @@ describe('when events are next on', () => {
     const soon = { kind: 'once', date: '2026-12-25', lastDate: '2027-02-20', weekdays: [6] } satisfies Partial<LocalEvent['recurrence']>;
     expect([occurs(event('x', soon), now), occurs(event('x', soon, 'Asia/Tokyo'), now)]).toEqual(['Dec 25 to Feb 20, open Sat', 'Until Feb 20, open Sat']);
   });
+  it('names every day of a show in the app’s words', () => {
+    const on = (days: number[]) => {
+      const show = days.map((weekday) => event('jazz', { kind: 'weekly', weekday }));
+      return occurs(show[0]!, now, show);
+    };
+    expect([[4], [0, 1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5], [0, 5, 6], [0, 1, 2, 5, 6], [6, 5], [0, 3, 5]].map(on)).toEqual([
+      'Every Thursday', 'Every day', 'Monday to Friday', 'Friday to Sunday', 'Friday to Tuesday', 'Every Friday and Saturday', 'Every Wednesday, Friday and Sunday',
+    ]);
+  });
+  it('puts the days of a show together, but not two shows of one name', () => {
+    const night = (id: string, weekday: number, patch: Partial<LocalEvent> = {}, startTime = '20:00') =>
+      ({ ...event(id, { kind: 'weekly', weekday, startTime }), title: 'Open mic', place_id: 'ChIJ1', hidden: false, ...patch });
+    expect(shows([
+      night('mon', 1), night('tue', 2, { title: 'OPEN MIC' }), night('late', 1, {}, '23:00'), night('next door', 1, { place_id: 'ChIJ2' }), night('hidden', 3, { hidden: true }),
+      { ...night('new year', 5), recurrence: { kind: 'once', date: '2027-01-01', startTime: '20:00', endTime: null } }, night('thu', 4),
+    ]).map((show) => show.map((e) => e.id))).toEqual([['mon', 'tue', 'thu'], ['late'], ['next door'], ['hidden'], ['new year']]);
+  });
   it('groups the coming week by day, in order of start, and puts the rest last', () => {
     const days = upcoming([
       event('new year', { kind: 'once', date: '2027-01-10' }), event('over', { kind: 'once', date: '2026-12-01' }),
@@ -81,6 +101,18 @@ describe('when events are next on', () => {
   it('writes times and certainty in words', () => {
     expect(['00:05', '12:00', '21:00', null].map(clock)).toEqual(['12:05 AM', '12:00 PM', '9:00 PM', null]);
     expect([0.9, 0.65, 0.3, null].map((c) => sureness(c).label)).toEqual(['Confirmed', 'Likely', 'Unsure', 'Not rated']);
+  });
+});
+
+describe('the list of events', () => {
+  it('begins with the first of a busy day, so that big cities stay fast', () => {
+    const row = (n: number) => ({ id: `e${n}`, title: `Event ${n}`, place: 'The Copper Heron', occurs: 'Every day', sure: sureness(0.9) }) as EventRow;
+    const list = (events: number) => {
+      const html = renderToStaticMarkup(createElement(EventList, { days: [{ key: 'today', title: 'Today', note: '', rows: Array.from({ length: events }, (_, i) => row(i)) }], canHide: false }));
+      return [html.match(/id="event-/g)!.length, /aria-label="(Show [^"]+)"/.exec(html)?.[1]];
+    };
+    // Nobody has to press a button for five more.
+    expect([20, 21, 115, 116].map(list)).toEqual([[20, undefined], [15, 'Show all 21, Today'], [15, 'Show all 115, Today'], [15, 'Show 100 more, Today']]);
   });
 });
 

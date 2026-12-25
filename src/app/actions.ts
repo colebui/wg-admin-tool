@@ -11,6 +11,7 @@ import { getAdmin, adminLabel, ownersLeft } from '@/lib/admins';
 import { createToken, revokeToken } from '@/lib/tokens';
 import { verifyAuditChain, recordAudit, type ChainReport } from '@/lib/audit';
 import { WorldGuideApi, describeSync, liveBackend, syncWorldGuide } from '@/lib/worldguide';
+import { localEvents, shows } from '@/lib/discover';
 import { demoSignInOpen } from '@/lib/demo-login';
 import { getSetting, setSetting } from '@/lib/settings';
 import { requestMeta } from '@/lib/request';
@@ -173,7 +174,10 @@ export async function setCreditLimit(_: ActionState, formData: FormData): Promis
 
 // ---------- Local events ----------
 
-/** Hides an event from everyone using the app, or brings it back. */
+/**
+ * Hides an event from everyone using the app, or brings it back. With `days=all` that goes for each day of the week
+ * the show is on. World Guide knows those as separate events, so each is asked for and recorded on its own.
+ */
 export async function setEventHidden(_: ActionState, formData: FormData): Promise<ActionState> {
   return guarded(async () => {
     const hidden = formData.get('hidden') === 'true';
@@ -181,27 +185,32 @@ export async function setEventHidden(_: ActionState, formData: FormData): Promis
     const session = await requirePermission('events:write', action);
     const id = String(formData.get('id') ?? '');
     const reason = typed(formData.get('reason'), 200);
-    const event = await one<{ title: string; place_id: string | null; place_name: string }>('select title, place_id, place_name from local_events where id = $1', [id]);
+    const all = await localEvents();
+    const event = all.find((e) => e.id === id);
     if (!event) return fail('That event is gone. It may have been replaced by the last sync.');
-    const target = { action, targetType: 'event', targetId: id, targetName: `${event.title}, ${event.place_name}` };
+    const others = formData.get('days') === 'all' ? shows(all).find((show) => show.includes(event))!.filter((e) => e !== event) : [];
+    // The picked one goes last. Until it has changed, its sheet stays open and can say what went wrong.
+    const events = [...others, event];
     const api = await liveBackend();
-    if (api) {
+    if (!api && !(await getSetting('demo_data'))) return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
+    // One after the other: with each, the backend puts together anew what the app gets for that area.
+    for (const [done, e] of events.entries()) {
+      const target = { action, targetType: 'event', targetId: e.id, targetName: `${e.title}, ${e.place_name}` };
       try {
-        await api.setEventHidden(id, hidden, { id: session.admin.id, email: session.admin.email }, reason);
+        await api?.setEventHidden(e.id, hidden, { id: session.admin.id, email: session.admin.email }, reason);
       } catch (err) {
         await auditAs(session, { ...target, outcome: 'failure', details: { reason: reason ?? null, error: (err as Error).message } });
-        return fail('World Guide’s backend didn’t accept that. The audit log has the details.');
+        if (done) revalidatePath('/discover');
+        return fail(`World Guide’s backend didn’t accept that${done ? ` for all days, only for ${done} of ${events.length}` : ''}. The audit log has the details.`);
       }
-    } else if (!(await getSetting('demo_data'))) {
-      return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
+      await changeData(async (db) => {
+        await db.query('update local_events set hidden = $2 where id = $1', [e.id, hidden]);
+        if (!api) await demoAppLog(session, action, null, { eventId: e.id, placeId: e.place_id, title: e.title, reason: reason ?? null }, db);
+        await auditAs(session, { ...target, details: { reason: reason ?? null, simulated: !api } }, db);
+      });
     }
-    await changeData(async (db) => {
-      await db.query('update local_events set hidden = $2 where id = $1', [id, hidden]);
-      if (!api) await demoAppLog(session, action, null, { eventId: id, placeId: event.place_id, title: event.title, reason: reason ?? null }, db);
-      await auditAs(session, { ...target, details: { reason: reason ?? null, simulated: !api } }, db);
-    });
     revalidatePath('/discover');
-    return { ok: hidden ? `“${event.title}” is hidden from the app` : `“${event.title}” is back in the app` };
+    return { ok: `“${event.title}” is ${hidden ? 'hidden from' : 'back in'} the app` };
   });
 }
 

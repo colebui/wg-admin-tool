@@ -1,8 +1,8 @@
 # World Guide Admin
 
 **An enterprise-style admin console for [World Guide](https://github.com/colebui/world-tour-guide),
-an AI tour-guide iPhone app.** Admins sign in with Microsoft Entra ID, are provisioned and
-deprovisioned over SCIM 2.0, get viewer / editor / owner permissions from their Entra groups,
+an AI tour-guide iPhone app.** Admins sign in with Microsoft Entra ID, can be provisioned and
+deprovisioned over SCIM 2.0, get viewer / editor / owner permissions by hand or from their Entra groups,
 and every action lands in a tamper-evident audit log. The main screen shows what each app user
 costs in Anthropic, OpenAI, ElevenLabs and Google Maps calls, down to the tokens of a single request.
 Others show what is trending near the app's users, how long each step of a guide takes, and whether every
@@ -14,9 +14,11 @@ service World Guide depends on is up.
 > emails, names and IP addresses are replaced with `***` on the server.
 
 <p align="center">
-  <img src="docs/screenshots/world-guide-app.gif" alt="The World Guide iPhone app: tapping a place on the map and opening its AI-written guide" width="300">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/colebui/world-tour-guide/main/docs/screens/map-dark.webp"><img src="https://raw.githubusercontent.com/colebui/world-tour-guide/main/docs/screens/map.webp" width="24%" alt="The map with the card of a place: its rating, a line about it, Listen and Directions"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/colebui/world-tour-guide/main/docs/screens/place-dark.webp"><img src="https://raw.githubusercontent.com/colebui/world-tour-guide/main/docs/screens/place.webp" width="24%" alt="A place's page: a picture, Listen, Directions, Add to list, Share, and the hot meter with the reason"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/colebui/world-tour-guide/main/docs/screens/discover-dark.webp"><img src="https://raw.githubusercontent.com/colebui/world-tour-guide/main/docs/screens/discover.webp" width="24%" alt="Discover: the trip planner, places that are hot right now, and what's on tonight"></picture>
   <br>
-  <sub>The <a href="https://github.com/colebui/world-tour-guide">World Guide</a> iPhone app this console administers.</sub>
+  <sub>The <a href="https://github.com/colebui/world-tour-guide">World Guide</a> iPhone app this console administers, in its demo mode with made-up guides, ratings and events.</sub>
 </p>
 
 ## Highlights
@@ -60,7 +62,7 @@ flowchart LR
   Entra["Microsoft Entra ID"] -- "OIDC sign-in" --> Console
   Entra -- "SCIM 2.0 (users, groups)" --> Console
   Console["World Guide Admin<br/>Next.js + TypeScript"] --> PG[("Postgres")]
-  Console -- "pull users, spend, traces, trending places, events" --> API["World Guide adminApi<br/>(Firebase Functions)"]
+  Console -- "pull users, spend, traces, trending places, events" --> API["World Guide backend<br/>(Firebase Functions)"]
   App["World Guide iPhone app"] --> API
 ```
 
@@ -119,4 +121,4 @@ npm run test:e2e    # 44 Playwright tests: a viewer sees nothing unmasked on any
 npm run measure     # how long every page takes, on the server and from click to page
 ```
 
-CI runs type checking, both suites and a production build against Postgres on every push.
+CI runs type checking, both suites and a production build against Postgres on every pull request and every push to `main`.

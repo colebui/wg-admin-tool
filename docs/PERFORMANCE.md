@@ -32,8 +32,8 @@ flowchart LR
   by id). No extra credentials, collector or vendor account.
 - **Joined to cost.** The root span carries `wg.request_id`, the same id as the guide's
   `usage_events` rows, so a trace shows what it cost and the slow-requests table has a cost column.
-- **Older backend? No problem.** If adminApi answers `404` for a stream, the sync records "backend
-  not deployed" for it (Settings shows it) and the others still succeed.
+- **Older backend? No problem.** If adminApi answers `404` for a stream, Settings shows "Not in the live
+  backend yet" for it, and the others still succeed.
 
 ## What the screen shows
 
@@ -68,7 +68,7 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
   and all the text were there (`first_words_ms`, `photos_ms`, `first_audio_ms`, `complete_ms`).
 - The backend reports those moments from release 2.1.0 on. For older traces they are worked out from the
   spans, by the same rules in `milestonesOf()` and in migration 006: a streamed guide's text arrived while
-  Claude was writing it, and its photos and narration came with the last message.
+  the AI was writing it, and its photos and narration came with the last message.
 - **10x, or why not.** Each line says whether it is 10 times shorter. If it isn't, and Claude alone needs
   longer than the goal, it says that: nothing on World Guide's side can go below the time Claude takes
   for its first word, or for writing the guide. That floor is measured in the same traces.
@@ -101,11 +101,11 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
   kept before release 2.1.0. `user.id` in span attributes is masked as an id, and so is one in the middle of
   an error (`No document to update: …/documents/users/***gXar`).
 - Requests that say where someone is (map pins, Walk mode, what's nearby) arrive without who it was.
-- **Forgotten after 30 days.** World Guide's privacy policy promises that the record of a request is
-  gone by then, and the backend deletes its copy. So every sync takes the user, the place and the request
-  id out of traces that old (`forgetOldTraces()`), and of their spans everything but a short list of
-  attributes: step, service, sizes, outcome. Times and errors stay, so releases can still be compared.
-  What phones measured has no user or place, and is deleted after 90 days.
+- **Forgotten after 30 days.** World Guide's privacy policy promises that by then the record of a request no
+  longer says who asked or for which place, and the backend deletes its copy. So every sync takes the user,
+  the place and the request id out of traces that old (`forgetOldTraces()`), and of their spans everything
+  but a short list of attributes: step, service, sizes, outcome. Times and errors stay, so releases can still
+  be compared. What phones measured has no user or place, and is deleted after 90 days.
 - Opening a trace is audited like opening a user: `trace.view`, with the trace id and whether it was
   masked, but not whose trace it was. The audit log can't forget, so it would outlast the 30 days.
 - On `account.delete` the console rewrites the user's traces to `uid = 'deleted'`, like the backend, and

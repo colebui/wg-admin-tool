@@ -144,7 +144,7 @@ async function AlertFigures({ session, days }: { session: Session; days: number 
                 <div key={k.key}>
                   <div className="hbar-top"><span className="row" style={{ gap: 8 }}><i className="swatch" style={{ background: k.color }} /><strong className="strong">{k.label}</strong></span><span className="num strong">{sent ? pct(rate, 0) : '—'}</span></div>
                   <div className="hbar-track"><div className="hbar-fill" style={{ width: `${rate * 100}%`, background: k.color }} /></div>
-                  <p className="caption" style={{ marginTop: 4 }}>{sent ? `${num(t.opened[k.key] ?? 0)} of ${num(sent)}` : 'None sent yet. The app starts these once it gets trending places and events.'}</p>
+                  <p className="caption" style={{ marginTop: 4 }}>{sent ? `${num(t.opened[k.key] ?? 0)} of ${num(sent)}` : 'None sent yet'}</p>
                 </div>
               );
             })}

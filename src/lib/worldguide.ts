@@ -545,17 +545,26 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** A day that exists, as YYYY-MM-DD. */
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && isoOrNull(v)?.toISOString().slice(0, 10) === v;
 
-export type Recurrence =
-  | { kind: 'weekly'; weekday: number; startTime: string | null; endTime: string | null } // 0 = Sunday
+export type Recurrence = (
+  | { kind: 'weekly'; weekday: number } // 0 = Sunday
   // Something that runs for days or weeks, such as an exhibition, also has a last day, and the days of
   // the week it's open when that isn't every day.
-  | { kind: 'once'; date: string; lastDate?: string; weekdays?: number[]; startTime: string | null; endTime: string | null };
+  | { kind: 'once'; date: string; lastDate?: string; weekdays?: number[] }
+) & {
+  startTime: string | null;
+  endTime: string | null;
+  /** Dates when it's off although the rest says otherwise. */
+  notOn?: string[];
+  /** Dates for which a page lists a weekly night. Only then is it on over the holidays. */
+  listedOn?: string[];
+};
 
 /** The two kinds of event the console can place on a calendar. Null for anything else. */
 export function parseRecurrence(v: unknown): Recurrence | null {
   const r = (v ?? {}) as Record<string, unknown>;
   const time = (x: unknown) => (typeof x === 'string' && HHMM.test(x) ? x : null);
-  const at = { startTime: time(r.startTime), endTime: time(r.endTime) };
+  const [notOn, listedOn] = [r.notOn, r.listedOn].map((days: unknown) => (Array.isArray(days) ? days.filter(isDay) : []));
+  const at = { startTime: time(r.startTime), endTime: time(r.endTime), ...(notOn!.length && { notOn }), ...(listedOn!.length && { listedOn }) };
   if (r.kind === 'weekly' && Number.isInteger(r.weekday) && Number(r.weekday) >= 0 && Number(r.weekday) <= 6) return { kind: 'weekly', weekday: Number(r.weekday), ...at };
   if (r.kind !== 'once' || !isDay(r.date)) return null;
   if (!isDay(r.lastDate) || r.lastDate <= r.date) return { kind: 'once', date: r.date, ...at };

@@ -105,15 +105,22 @@ const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00
 
 type Dated = Pick<LocalEvent, 'recurrence' | 'time_zone'>;
 
+/** Most bars are closed then. So a weekly night is off, unless its own website lists it: the backend's rule, in isOn() there. */
+const QUIET_DAYS = ['12-24', '12-25', '12-31', '01-01'];
+const isOff = (r: Recurrence, day: string) =>
+  !!r.notOn?.includes(day) || (r.kind === 'weekly' && QUIET_DAYS.includes(day.slice(5)) && !r.listedOn?.includes(day));
+/** How far ahead the backend knows the breaks of a weekly night. */
+const WEEKS_KNOWN = 6;
+
 /** The next date (YYYY-MM-DD, local to the event) it's on, today included. Null when it's over. */
 export function nextDate({ recurrence: r, time_zone }: Dated, now = new Date()): string | null {
   const today = dayIn(time_zone, now);
-  const from = r.kind === 'once' && r.date > today ? r.date : today;
-  const last = r.kind === 'once' ? (r.lastDate ?? r.date) : null;
+  const last = r.kind === 'once' ? (r.lastDate ?? r.date) : addDays(today, WEEKS_KNOWN * 7);
   const open = r.kind === 'once' ? r.weekdays : [r.weekday];
-  // Seven days have every day of the week in them, so it's one of these or none.
-  return [0, 1, 2, 3, 4, 5, 6].map((n) => addDays(from, n))
-    .find((day) => (!last || day <= last) && (!open || open.includes(new Date(`${day}T00:00:00Z`).getUTCDay()))) ?? null;
+  for (let day = r.kind === 'once' && r.date > today ? r.date : today; day <= last; day = addDays(day, 1)) {
+    if ((!open || open.includes(new Date(`${day}T00:00:00Z`).getUTCDay())) && !isOff(r, day)) return day;
+  }
+  return null;
 }
 
 /** Does it run for days or weeks, like an exhibition? */
@@ -212,8 +219,9 @@ export function clock(hhmm: string | null): string | null {
 
 /**
  * How sure the backend is about an event, in words. It judges the page, not Claude's opinion: 0.9 for the
- * place's own up-to-date page, 0.75 for another site's, 0.25 less when the page doesn't say how old it is.
- * It drops anything under 0.6, so "Unsure" would only show up if that changed.
+ * place's own up-to-date page, 0.75 for another site's, and 0.65 when nobody can tell how old it is. The last
+ * only counts for the place itself and for whoever runs the night there, such as a quiz company. So "Unsure"
+ * would only show up if that changed.
  */
 export const sureness = (confidence: number | null): { label: string; tone: 'good' | 'warn' | '' } =>
   confidence === null ? { label: 'Not rated', tone: '' } : confidence >= 0.8 ? { label: 'Confirmed', tone: 'good' } : confidence >= 0.5 ? { label: 'Likely', tone: '' } : { label: 'Unsure', tone: 'warn' };

@@ -256,6 +256,15 @@ describe('Discover and speed streams', () => {
     expect(parseRecurrence({ kind: 'weekly', weekday: 7 })).toBeNull();
   });
 
+  it('keeps the days when an event is off, and those for which a page lists it', () => {
+    const night = (patch: Record<string, unknown>) => parseRecurrence({ kind: 'weekly', weekday: 4, startTime: '21:00', endTime: null, ...patch });
+    const days = { notOn: ['2027-01-07'], listedOn: ['2026-12-31', '2027-01-14'] };
+    expect(night(days)).toEqual({ ...night({}), ...days });
+    expect(night({ notOn: ['2027-02-30', 'soon', 7], listedOn: 'daily' })).toEqual(night({}));
+    const show = { kind: 'once', date: '2026-11-27', startTime: null, endTime: null, notOn: ['2026-11-27'] };
+    expect(parseRecurrence(show)).toEqual(show);
+  });
+
   it('keeps the last day and the open days of an event that runs for weeks', () => {
     const run = (patch: Record<string, unknown>) => parseRecurrence({ kind: 'once', date: '2026-11-27', lastDate: '2027-01-03', startTime: '10:00', endTime: '22:00', ...patch });
     const at = { startTime: '10:00', endTime: '22:00' };

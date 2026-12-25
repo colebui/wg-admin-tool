@@ -57,10 +57,10 @@ What the console protects, how, and what's left for a production deployment.
 
 ## What the console forgets
 
-World Guide's privacy policy promises that the record of a request is gone after 30 days. The backend
-deletes its traces at that age. The console keeps the times, to compare releases, but every sync takes
-the user, the place and the request id out of traces older than that, and all but a short list of
-attributes out of their spans. What phones measured never had a user or a place, and goes after 90 days.
+World Guide's privacy policy promises that after 30 days the record of a request no longer says who asked or
+for which place. The backend deletes its traces at that age. The console keeps the times, to compare releases,
+but every sync takes the user, the place and the request id out of traces older than that, and all but a short
+list of attributes out of their spans. What phones measured never had a user or a place, and goes after 90 days.
 
 Paid calls lose the place at the same age. They keep who made them, when, and what they cost until the
 account is deleted, because a user's cost is counted from them. Both keep their times, so someone with the

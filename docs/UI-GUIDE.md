@@ -62,7 +62,8 @@ Rules:
 
 ### The hot meter
 
-How much attention a place gets right now. Same levels, words and colors in the app and the console.
+How much attention a place gets right now. Same levels, words and colors in the app and the console, except
+that Red hot is `#ff8078` in the app's dark mode.
 
 | Level | From a score of | Light | Dark |
 |---|---|---|---|
@@ -134,7 +135,7 @@ Rounded: `ui-rounded, 'SF Pro Rounded'`. Code and masked values: `ui-monospace, 
   gap between them. The console's sidebar is 24px with 10px of padding, so its rows are 14px. On iOS,
   `ConcentricRectangle` does it for you.
 - Use continuous corners on iOS (`RoundedRectangle(cornerRadius:style: .continuous)`).
-- Spacing is on a 4px grid: 4, 8, 12, 16, 20, 24, 32. Page gutters: 16px phone, up to 36px desktop; 20pt on iOS.
+- Spacing is on a 4px grid: 4, 8, 12, 16, 20, 24, 32. Page gutters: 16px phone, up to 36px desktop; 16pt in World Guide's app.
 - Card padding: 20px. List rows: min height 52px, 16px side padding, separators inset to the text.
 
 Shadows are soft and low: `0 1px 2px rgba(0,0,0,.03), 0 8px 24px -14px rgba(0,0,0,.12)`.
@@ -250,7 +251,8 @@ Never: infinite decorative loops, parallax, bounce on data, animations over 600m
 
 ## 9. Privacy and sensitive data
 
-All three products follow the same masking rules so demos and recordings are safe:
+A screen that shows other people's data follows these masking rules, so demos and recordings are safe. Today
+that's the console. World Guide's app only shows people their own name or email, so it masks nothing.
 
 | Data | Masked as | Example |
 |---|---|---|
@@ -278,8 +280,9 @@ set in the mono font so it reads as intentionally redacted.
 
 - **World Guide (iOS):** four tabs: Map, Discover, Saved and Search (the system's search tab). The map fills
   its screen and glass controls float over it; a place opens as a preview card, then as a page with one
-  main button. Tier badges ("Premium" narration) use the `badge sub` gradient.
+  main button.
 - **Larpify:** dark-only marketing site; uses the dark tokens, `--r-xl` cards and the
   violet glow on the hero media. The app follows the same tokens in SwiftUI.
 - **World Guide Admin:** light and dark; a floating sidebar on desktop, tab bar and round search
-  button on phones, ⌘K search everywhere; privacy mode on by default.
+  button on phones, ⌘K search everywhere; privacy mode on by default. Tier badges ("Premium" narration)
+  use the `badge sub` gradient.

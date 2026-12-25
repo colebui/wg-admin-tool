@@ -47,6 +47,9 @@ const TELLING: [RegExp, (found: string) => string][] = [
   // than 64 characters before the @, and without that limit a long text without spaces would hold up the page.
   [/(?:[^\s"'<>(){}[\],;:/\\]|\b'\b){1,64}(?:@|%40)[^\s"'<>(){}[\],;:/\\]+/gi, maskEmail],
   [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, maskIp],
+  // The newer kind (IPv6) has eight parts, or two colons in a row where it leaves out zeros. A port may come after it.
+  // The time in a text, such as 10:27:45, has neither.
+  [/(?<![\w:])(?=:{0,2}[\da-f])(?:(?:[\da-f]{1,4}:){7}[\da-f]{1,4}|(?:[\da-f]{1,4}(?::[\da-f]{1,4}){0,6})?::(?:[\da-f]{1,4}(?::[\da-f]{1,4}){0,6})?)(?::\d{1,5})?(?![\w:])/gi, maskIp],
   // /users/<id>, documents/places/<id>. Where it says {uid} or [uid], there is nobody to hide.
   [/(?<=\b(?:users|places)\/)[^\s"'<>{}[\]/?#]+/g, maskId],
   // A recording is named after its place: audio%2F<id>.mp3. Not every id starts with ChIJ, and some hold a street address.

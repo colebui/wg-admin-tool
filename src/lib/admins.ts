@@ -56,10 +56,16 @@ export async function listAdmins(db?: Queryable): Promise<AdminWithRole[]> {
   return rows.map(withEffectiveRole);
 }
 
-/** Owners who can sign in. The demo's personas can't where the database isn't marked as a demo. */
+/**
+ * A demo persona in a database that isn't marked as a demo, say from before the console got real data. Personas
+ * need no password, so here they have no way in: no button (demo-login.ts), and no session that still works.
+ */
+export const shutOut = (a: Pick<AdminRow, 'source'>, demoData: boolean) => a.source === 'demo' && !demoData;
+
+/** Owners who can sign in. */
 export async function ownersLeft(db?: Queryable): Promise<AdminWithRole[]> {
-  const demo = await getSetting('demo_data', db);
-  return (await listAdmins(db)).filter((a) => a.effective_role === 'owner' && (demo || a.source !== 'demo'));
+  const demo = Boolean(await getSetting('demo_data', db));
+  return (await listAdmins(db)).filter((a) => a.effective_role === 'owner' && !shutOut(a, demo));
 }
 
 export interface GroupRow {

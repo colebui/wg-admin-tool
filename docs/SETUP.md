@@ -68,7 +68,8 @@ Once it's deployed with an `ADMIN_API_KEY`:
    database that has the seed's mark. It can't tell one that was seeded before there was a mark, and made-up
    people would end up in the real numbers.
 3. Sign in with Microsoft: connect Entra ID ([ENTRA-SETUP.md](ENTRA-SETUP.md)) and put yourself in
-   `BOOTSTRAP_OWNER_EMAILS`. There is no way in without a password: the demo personas only work on demo data.
+   `BOOTSTRAP_OWNER_EMAILS`. There is no way in without a password: the demo personas only work on demo data. If an
+   older version put them in this database, the Admins page lists them as "Can’t sign in".
 4. Optional: if your real users haven't made many paid calls yet, `npm run sample:usage` adds 90 days
    of fictional usage for them. Every sample row's id starts with `sample-`, and
    `npm run sample:usage -- --clear` removes exactly those rows. Until you clear them, totals include made-up spend.

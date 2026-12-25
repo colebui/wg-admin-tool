@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { one, query } from './db';
 import { cachedFor, type Cached } from './cache';
 import { randomToken, sha256 } from './crypto';
-import { adminLabel, withEffectiveRole, type AdminWithRole, type RawWithRole } from './admins';
+import { adminLabel, shutOut, withEffectiveRole, type AdminWithRole, type RawWithRole } from './admins';
 import { can, type Permission, type Role } from './rbac';
 import { recordAudit } from './audit';
 import { allowRequest } from './rate-limit';
@@ -87,8 +87,8 @@ export const getSession = cache(async (): Promise<Session | null> => {
   const now = Date.now();
   const expired = expires_at.getTime() < now || last_seen_at.getTime() + IDLE_TTL_MS < now;
   // Deprovisioned in Entra (SCIM active=false) or lost every role: the session dies immediately.
-  // A demo persona only ever gets to see demo data (see demoSignInOpen).
-  if (expired || !admin.active || !admin.effective_role || (admin.source === 'demo' && !demo_data)) {
+  // A demo persona only ever gets to see demo data.
+  if (expired || !admin.active || !admin.effective_role || shutOut(admin, demo_data)) {
     await query('delete from sessions where id_hash = $1', [idHash]);
     return null;
   }

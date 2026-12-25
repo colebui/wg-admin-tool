@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { requirePagePermission } from '@/lib/session';
-import { listAdmins, listGroups, adminLabel } from '@/lib/admins';
+import { listAdmins, listGroups, adminLabel, shutOut, type AdminWithRole } from '@/lib/admins';
 import { PERMISSIONS, ROLES, ROLE_LABEL, can, type Permission } from '@/lib/rbac';
 import { ago } from '@/lib/format';
 import { PageHead } from '@/components/PageHead';
@@ -17,7 +17,9 @@ const SOURCE_LABEL = { scim: 'SCIM', bootstrap: 'Bootstrap', jit: 'Just-in-time'
 export default async function AdminsPage() {
   const session = await requirePagePermission('admins:read', '/admins');
   // Always asked again, never from memory: who has which role has to be right the moment it changes.
-  const [admins, groups] = await Promise.all([listAdmins(), listGroups()]);
+  const [all, groups] = await Promise.all([listAdmins(), listGroups()]);
+  const leftover = (a: AdminWithRole) => shutOut(a, session.demoData);
+  const admins = [...all.filter((a) => !leftover(a)), ...all.filter(leftover)];
   const p = session.privacy;
   const canWrite = session.can('admins:write');
 
@@ -25,13 +27,13 @@ export default async function AdminsPage() {
     <>
       <PageHead title="Admins & roles" about="People are provisioned from Microsoft Entra ID over SCIM. Their role comes from the Entra groups they’re in, or from a role set directly here. The highest one wins." />
 
-      <h2 className="section-label enter" style={{ '--i': 1 } as CSSProperties}>Admins · {admins.filter((a) => a.active).length} active</h2>
+      <h2 className="section-label enter" style={{ '--i': 1 } as CSSProperties}>Admins · {admins.filter((a) => a.active && !leftover(a)).length} active</h2>
       <div className="list enter" style={{ '--i': 1 } as CSSProperties}>
         {admins.map((a) => {
           const name = adminLabel(a);
           return (
             <details key={a.id} className="admin-row">
-              <summary className={`list-row indent${a.active ? '' : ' off'}`}>
+              <summary className={`list-row indent${a.active && !leftover(a) ? '' : ' off'}`}>
                 <Avatar id={a.id} name={p ? session.mask(name, 'name') : name} />
                 <div className="list-main">
                   <strong><Sensitive value={a.display_name ?? a.user_name} kind="name" privacy={p} />{a.id === session.admin.id ? <span className="footnote"> (you)</span> : null}</strong>
@@ -41,7 +43,7 @@ export default async function AdminsPage() {
                   </span>
                 </div>
                 <span className="badge hide-phone">{SOURCE_LABEL[a.source]}</span>
-                {!a.active ? <span className="badge bad">Deactivated</span> : <RoleBadge role={a.effective_role} />}
+                {leftover(a) ? <span className="badge bad">Can’t sign in</span> : !a.active ? <span className="badge bad">Deactivated</span> : <RoleBadge role={a.effective_role} />}
                 <IconChevron className="chev disclosure" />
               </summary>
               <div style={{ padding: '4px 16px 16px 62px' }} className="stack">
@@ -49,7 +51,9 @@ export default async function AdminsPage() {
                   Added by: {SOURCE_LABEL[a.source]} · Direct role: <strong>{a.role ? ROLE_LABEL[a.role] : 'none'}</strong> · Groups: {a.group_names.length ? a.group_names.join(', ') : 'none'}
                   {a.external_id ? <> · Entra id <span className="mono"><Sensitive value={a.external_id} kind="id" privacy={p} /></span></> : null}
                 </div>
-                {canWrite ? (
+                {leftover(a) ? (
+                  <p className="footnote">A made-up person from the demo. They need no password, so they only work in a console with made-up data.</p>
+                ) : canWrite ? (
                   a.active ? (
                     <div className="row wrap" style={{ gap: 14 }}>
                       <AdminRoleForm adminId={a.id} role={a.role} />

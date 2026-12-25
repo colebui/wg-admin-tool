@@ -168,7 +168,9 @@ describe('search', () => {
     await upsertHotPlaces(pool(), [{ ...place, id: 'h1', name: 'The Copper Heron' }, { ...place, id: 'h2', name: 'Copper Gone', expiresAt: '2026-01-01T00:00:00Z' }] as never);
     const event = { placeName: 'The Copper Heron', city: 'Austin', category: 'live_music', recurrence: { kind: 'weekly', weekday: 4, startTime: '21:00' } };
     await upsertLocalEvents(pool(), [{ ...event, id: 'e1', title: 'Thursday karaoke' }, { ...event, id: 'e2', title: '100% vinyl', hidden: true }] as never);
-    const nights = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ id: `n${weekday}`, title: 'Late-night trivia', placeName: 'The Night Owl', recurrence: { kind: 'weekly', weekday, startTime: '22:00' } }));
+    // On today, also when that is Christmas.
+    const listedOn = [new Date().toISOString().slice(0, 10)];
+    const nights = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ id: `n${weekday}`, title: 'Late-night trivia', placeName: 'The Night Owl', recurrence: { kind: 'weekly', weekday, startTime: '22:00', listedOn } }));
     await upsertLocalEvents(pool(), [...nights, { ...nights[0]!, id: 'x', title: 'Zither hour' }] as never);
     await insertTraces(pool(), [{ id: 'abcdef0123456789abcdef0123456789', occurredAt: '2026-12-20T00:00:00Z', name: 'POST /x', status: 'ok', durationMs: 5 }]);
   });

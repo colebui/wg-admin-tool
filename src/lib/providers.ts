@@ -46,6 +46,10 @@ const JOB_LABEL: Record<string, string> = {
   area: 'See what’s in an area',
   sights: 'Count Wikipedia readers',
   articles: 'Search the press',
+  publishers: 'Count publishers',
+  karaoke: 'Search for karaoke',
+  trivia: 'Search for quiz nights',
+  nights: 'Search for other weekly nights',
   events: 'Search for events',
   venue_events: 'Look up one place’s events',
 };

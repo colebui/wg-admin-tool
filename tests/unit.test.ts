@@ -59,6 +59,9 @@ describe('a longer text in privacy mode, such as an error or a message from Micr
       ['No such object: audio/GhIJQWDl0CIeQUARxks3icF8U8A.mp3', 'No such object: audio/***8U8A.mp3'],
       [`No document at users/support-7/lists/1, counters/${uid}_2026-12-24 or by%3D${uid}`, 'No document at users/***rt-7/lists/1, counters/***gXar_2026-12-24 or by%3D***gXar'],
       ['no user maya.chen%40letters.example, asked from 203.0.113.42', 'no user ***, asked from ***.***.***.42'],
+      ['connect ETIMEDOUT 2001:db8::8a2e:370:7334:443, asked from 2001:DB8:0:1:2:3:4:5', 'connect ETIMEDOUT ***:443, asked from ***:5'],
+      ['connect ECONNREFUSED 2001:db8:a:b:c:d:e:f:5432, then [2001:db8::42]:443 - Local (2001:db8::7:54321), 2001:db8:7:: and ::1.', 'connect ECONNREFUSED ***:5432, then [***:42]:443 - Local (***:54321), ***:7 and ***:1.'],
+      ['asked from ::ffff:203.0.113.42', 'asked from ::ffff:***.***.***.42'],
       ['a@b.io,maya.chen@letters.example;<z@q.org>', 'a***@***.io,ma***@***.example;<z***@***.org>'],
     ] as const) {
       expect(mask(text, 'message')).toBe(masked);
@@ -73,12 +76,13 @@ describe('a longer text in privacy mode, such as an error or a message from Micr
     for (const text of [
       'POST /users/{uid}/reset-trial', '/users/[uid]', '/v1/places:searchNearby', '/scim/v2/Users', 'The operation was aborted due to timeout', 'Request timed out.', 'gpt-4o-2024-08-06', 'release 2.1.0',
       '/v1/audio/speech', '/v1/audio/transcriptions', 'World Guide API GET /users failed: 500 {"error":"internal"}', 'trace 4bf92f3577b34da6a3ce929d0e0e4736', 'event 65f1c0ffee65f1c0ffee65f1', 'msg_01XFDUDYJgAACzvnptvVoYEL', 'Karaoke @ 9, every Thursday',
+      'at 10:27:45.120 on 2026-12-25T10:27:45+01:00', "cannot cast '2026-12-25'::date, $1::text or id::bigint", 'std::bad_alloc: a :: b, 1:2:3:4:5:6:7',
     ]) expect(mask(text, 'message')).toBe(text);
   });
 
   it('holds up no page, however long it is', () => {
     const started = performance.now();
-    for (const piece of ['a', 'a.', "a'", '%4', '1.', 'ChIJ', 'deadbeef-', '/page/a-']) mask(piece.repeat(50_000), 'message');
+    for (const piece of ['a', 'a.', "a'", '%4', '1.', 'ChIJ', 'deadbeef-', '/page/a-', ':', 'a:', 'a::', ' a:b']) mask(piece.repeat(50_000), 'message');
     expect(performance.now() - started).toBeLessThan(2000);
     expect(mask(`${'a'.repeat(500)}&user=maya.chen@letters.example`, 'message')).toMatch(/^a+\*{3}@\*{3}\.example$/);
   });

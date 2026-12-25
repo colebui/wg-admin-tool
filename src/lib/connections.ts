@@ -59,8 +59,8 @@ export const CONNECTION_GROUPS: { title: string; about: string; items: Connectio
     title: 'Maps and places',
     about: 'What is around, and how to get there.',
     items: [
-      { id: 'google-places', name: 'Google Places', usedFor: 'Pins, search, Walk mode, the facts a guide starts from, and matching trending places and venues to the map', calledBy: ['Phone', 'Backend'], price: 'paid', key: 'GOOGLE_API_KEY, googlePlacesKey', provider: 'google', hosts: ['places.googleapis.com'] },
-      { id: 'google-routes', name: 'Google Routes', usedFor: 'Transit directions', calledBy: ['Phone', 'Backend'], price: 'paid', key: 'GOOGLE_API_KEY, googlePlacesKey', provider: 'google', models: ['routes-essentials'], hosts: ['routes.googleapis.com'] },
+      { id: 'google-places', name: 'Google Places', usedFor: 'Pins, search, Walk mode, the facts a guide starts from, and matching trending places and venues to the map', calledBy: ['Backend'], price: 'paid', key: 'GOOGLE_API_KEY', provider: 'google', hosts: ['places.googleapis.com'] },
+      { id: 'google-routes', name: 'Google Routes', usedFor: 'Transit directions', calledBy: ['Backend'], price: 'paid', key: 'GOOGLE_API_KEY', provider: 'google', models: ['routes-essentials'], hosts: ['routes.googleapis.com'] },
       { id: 'mapkit', name: 'Apple MapKit', usedFor: 'The map itself, walking and driving directions, addresses', calledBy: ['Phone'], price: 'free' },
     ],
   },

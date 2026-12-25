@@ -1,7 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { requirePagePermission, type Session } from '@/lib/session';
 import {
-  ALERT_KINDS, ALERT_SETTINGS, alertDays, alertTotals, categoryLabel, clock, heatOf, hotPlaces, localEvents, occurs, sureness, upcoming, type LocalEvent,
+  ALERT_KINDS, ALERT_SETTINGS, alertDays, alertTotals, categoryLabel, clock, heatOf, hotPlaces, localEvents, occurs, shows, sureness, upcoming, weekdayName, weekdaysOf,
+  type LocalEvent,
 } from '@/lib/discover';
 import { NOT_DEPLOYED, syncStatus, type Stream } from '@/lib/worldguide';
 import { parseRange, rangeOptions, RANGES } from '@/lib/spend';
@@ -55,6 +56,7 @@ async function Trending({ session }: { session: Session }) {
       points: p.history.map((h) => ({ ago: Math.round((today - Date.parse(h.day)) / DAY), score: h.score })),
       source: p.source_url ? { label: p.source_name ?? hostOf(p.source_url)!, href: p.source_url } : null,
       facts: [
+        ...(p.city ? [{ label: 'Where', value: p.city }] : []),
         ...(p.week_pct !== null ? [{ label: 'Wikipedia readers, this week', value: change(p.week_pct) }] : []),
         ...(p.month_pct !== null ? [{ label: 'Wikipedia readers, this month', value: change(p.month_pct) }] : []),
         // The readers are already above, with both numbers.
@@ -74,11 +76,13 @@ async function Trending({ session }: { session: Session }) {
 
 const dayName = (day: string, opts: Intl.DateTimeFormatOptions) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { ...opts, timeZone: 'UTC' });
 
-function eventRow(e: LocalEvent & { date: string }): EventRow {
+function eventRow(e: LocalEvent & { date: string }, show: LocalEvent[]): EventRow {
   const host = e.source_name ?? hostOf(e.source_url);
+  const days = weekdaysOf(show);
   return {
     id: e.id, title: e.title, place: e.place_name, city: e.city, from: clock(e.recurrence.startTime), to: clock(e.recurrence.endTime),
-    occurs: occurs(e),
+    occurs: occurs(e, undefined, show),
+    show: e.recurrence.kind === 'weekly' && days.length > 1 ? { day: weekdayName(e.recurrence.weekday), days: days.length } : null,
     category: e.category ? categoryLabel(e.category) : null, sure: sureness(e.confidence), source: host || e.source ? { label: host ?? e.source!, href: e.source_url } : null,
     checked: e.last_verified_at ? ago(e.last_verified_at) : null, hidden: e.hidden,
   };
@@ -88,12 +92,13 @@ async function Events({ session }: { session: Session }) {
   const events = await session.cached('events', localEvents);
   const days = upcoming(events);
   if (!days.length) return <Empty session={session} stream="events" icon={<IconCalendar />} title="No events yet" waiting={LOOKED_UP} />;
+  const showOf = new Map(shows(events).flatMap((show) => show.map((e) => [e.id, show])));
   const rows = days.map((d): EventDayRows => ({
     key: d.day,
     title: { today: 'Today', tomorrow: 'Tomorrow', later: 'Later' }[d.day] ?? dayName(d.day, { weekday: 'long' }),
     // Today can be two dates at once, one on each side of the world.
     note: d.day === 'later' ? 'a week or more away' : [...new Set(d.events.map((e) => e.date))].map((day) => dayName(day, { month: 'long', day: 'numeric' })).join(' and '),
-    rows: d.events.map(eventRow),
+    rows: d.events.map((e) => eventRow(e, showOf.get(e.id)!)),
   }));
   return (
     <div className="enter" style={i(1)}>

@@ -169,6 +169,9 @@ request to the last byte.
   come in a single round trip.
 - **Less to send.** The audit log's page went from 308 to 115 KB, because an entry's details are only
   put together when it is opened. The search panel loads once the page is idle.
+- **Long lists begin short.** A big city has 400 events in a week, so each day of Discover's Events begins
+  with 15 of them and a button for more. With 1,652 events in four cities it opens 114 ms after the click,
+  before that 835 ms, and the server is done after 52 ms instead of 255.
 
 ### Why it isn't 10x
 

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { signIn } from './helpers';
+import { signIn, weeklyEvents } from './helpers';
 
 /** Every server action is a POST to the page it is on. */
 const cutOff = (page: Page) => page.route('**/*', (route) => (route.request().method() === 'POST' ? route.abort() : route.fallback()));
@@ -35,7 +35,7 @@ test('without a connection a form says so, and the page and the text stay', asyn
   await signIn(page, 'editor');
   await page.goto('/discover?show=events');
   await cutOff(page);
-  await page.getByRole('button', { name: /^Hide / }).first().click();
+  await weeklyEvents(page).getByRole('button', { name: /^Hide / }).first().click();
   const sheet = page.getByRole('dialog', { name: 'Hide event' });
   await sheet.getByLabel('Reason').fill('The bar stopped doing this');
   await sheet.getByRole('button', { name: 'Hide event' }).click();
@@ -78,7 +78,7 @@ test('what went wrong with an event leaves room for the event’s name', async (
   let refuse = () => {};
   const refused = new Promise<void>((done) => (refuse = done));
   await page.route('**/*', async (route) => (route.request().method() === 'POST' ? refused.then(() => route.abort()) : route.fallback()));
-  await page.getByRole('button', { name: /^Hide / }).first().click();
+  await weeklyEvents(page).getByRole('button', { name: /^Hide / }).first().click();
   const sheet = page.getByRole('dialog', { name: 'Hide event' });
   await sheet.getByRole('button', { name: 'Hide event' }).click();
   await sheet.getByRole('button', { name: 'Cancel' }).click();

@@ -80,7 +80,8 @@ const SURE = { own: 0.9, listing: 0.75, undated: 0.65 } as const;
 type When = { weekday: number } | { inDays: number } | { from: number; until: number; open?: number[] };
 
 /** place, title, category, when, start, end, where it was found. */
-const EVENTS: [string, string, string, When, string | null, string | null, keyof typeof SURE][] = [
+type Night = [string, string, string, When, string | null, string | null, keyof typeof SURE];
+const EVENTS: Night[] = [
   ['Night Heron Karaoke Lounge', 'Thursday karaoke', 'karaoke', { weekday: 4 }, '20:00', '01:00', 'own'],
   ['Night Heron Karaoke Lounge', 'Sunday duets night', 'karaoke', { weekday: 0 }, '19:00', '23:00', 'listing'],
   ['Otter & Anvil Taproom', 'Pub quiz', 'trivia', { weekday: 2 }, '19:30', '21:30', 'own'],
@@ -107,6 +108,8 @@ const EVENTS: [string, string, string, When, string | null, string | null, keyof
   ['Low Tide Listening Room', 'Ambient Sunday', 'dj', { weekday: 0 }, '17:00', '20:00', 'listing'],
   ['Foxglove Open Air Cinema', 'Classic film night', 'theater', { weekday: 5 }, '20:30', '23:00', 'own'],
   ['Paper Comet Books', 'Poetry in two languages', 'open_mic', { weekday: 2 }, '18:30', '20:00', 'own'],
+  // Every night, which the backend sends as seven events.
+  ...[0, 1, 2, 3, 4, 5, 6].map((weekday): Night => ['Paper Comet Books', 'Bedtime stories for grown-ups', 'theater', { weekday }, '21:00', '22:00', 'own']),
   ['Little Meridian Observatory', 'Public star viewing', 'tour', { inDays: 5 }, '21:00', '23:30', 'own'],
   ['Bluebell Pinball Arcade', 'Pinball league', 'sports', { weekday: 3 }, '19:00', '22:00', 'own'],
   ['Bluebell Pinball Arcade', 'High score Saturday', 'other', { weekday: 6 }, '15:00', '21:00', 'listing'],

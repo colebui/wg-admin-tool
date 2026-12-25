@@ -83,14 +83,23 @@ export interface LocalEvent {
 
 export const localEvents = () => query<LocalEvent>(`select * from local_events where ${NOT_EXPIRED} order by place_name, title`);
 
-/** Today's date where the event is, or in UTC if its time zone is missing or unknown. */
-export function dayIn(timeZone: string | null, now = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: timeZone ?? 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-  } catch {
-    return now.toISOString().slice(0, 10);
+// Formatters are made once and kept: making one takes far longer than using it, and a few cities have thousands of events.
+const dayFormats = new Map<string, Intl.DateTimeFormat | null>();
+function dayFormat(timeZone: string): Intl.DateTimeFormat | null {
+  let format = dayFormats.get(timeZone);
+  if (format === undefined) {
+    try {
+      format = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    } catch {
+      format = null;
+    }
+    dayFormats.set(timeZone, format);
   }
+  return format;
 }
+/** Today's date where the event is, or in UTC if its time zone is missing or unknown. */
+export const dayIn = (timeZone: string | null, now = new Date()): string =>
+  dayFormat(timeZone ?? 'UTC')?.format(now) ?? now.toISOString().slice(0, 10);
 
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
@@ -111,20 +120,54 @@ export function nextDate({ recurrence: r, time_zone }: Dated, now = new Date()):
 export const isRun = (r: Recurrence) => r.kind === 'once' && r.lastDate !== undefined;
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const shortDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const monthAndDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const shortDay = (day: string) => monthAndDay.format(new Date(`${day}T00:00:00Z`));
+const listOf = new Intl.ListFormat('en-GB');
 
 /** [0, 2, 3, 4, 5, 6] is "Tue to Sun", [1, 3] is "Mon and Wed". */
-function weekdayRange(days: number[]): string {
-  const name = (d: number) => WEEKDAYS[d % 7]!.slice(0, 3);
+function weekdayRange(days: number[], name = (d: number) => WEEKDAYS[d]!.slice(0, 3)): string {
   // Days in a row have one first day, also over a weekend.
   const first = days.filter((d) => !days.includes((d + 6) % 7));
-  if (days.length > 2 && first.length === 1) return `${name(first[0]!)} to ${name(first[0]! + days.length - 1)}`;
-  return new Intl.ListFormat('en-GB').format([...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(name));
+  if (days.length > 2 && first.length === 1) return `${name(first[0]!)} to ${name((first[0]! + days.length - 1) % 7)}`;
+  return listOf.format([...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(name));
 }
 
-/** When it's on, in words: "Every Thursday", "Dec 31", "Until Jan 3, open Tue to Sun" or, before it begins, "Jan 8 to Feb 20". */
-export function occurs({ recurrence: r, time_zone }: Dated, now = new Date()): string {
-  if (r.kind === 'weekly') return `Every ${WEEKDAYS[r.weekday]}`;
+/** The app's words for a weekly event: "Every Thursday", "Every Friday and Saturday", "Monday to Friday" or "Every day". */
+function everyWeek(days: number[]): string {
+  if (days.length === 7) return 'Every day';
+  const range = weekdayRange(days, weekdayName);
+  return range.includes(' to ') ? range : `Every ${range}`;
+}
+
+type ShowPart = Pick<LocalEvent, 'id' | 'title' | 'place_id' | 'place_name' | 'city' | 'recurrence' | 'hidden'>;
+/**
+ * Karaoke every night arrives as seven events, one for each day of the week, and people think of it as one. This puts
+ * them together: the same name and hours at one place, as in the app (weekdaysOf() in its backend), and all of them
+ * in the app or all hidden. Anything else is a show of its own.
+ */
+export function shows<T extends ShowPart>(events: T[]): T[][] {
+  const found = new Map<string, T[]>();
+  for (const e of events) {
+    const { kind, startTime, endTime } = e.recurrence;
+    const key = kind === 'weekly' ? JSON.stringify([e.place_id ?? [e.place_name, e.city], e.title.toLowerCase(), startTime, endTime, e.hidden]) : e.id;
+    const show = found.get(key);
+    if (show) show.push(e);
+    else found.set(key, [e]);
+  }
+  return [...found.values()];
+}
+/** The days of the week a show is on, 0 for Sunday. None for a one-off. */
+export const weekdaysOf = (show: Pick<LocalEvent, 'recurrence'>[]): number[] =>
+  [...new Set(show.flatMap(({ recurrence: r }) => (r.kind === 'weekly' ? [r.weekday] : [])))].sort();
+export const weekdayName = (day: number) => WEEKDAYS[day]!;
+
+/**
+ * When it's on, in words: "Every Thursday", "Every day", "Dec 31", "Until Jan 3, open Tue to Sun" or, before it
+ * begins, "Jan 8 to Feb 20". With the other events of its show, a weekly one names all its days.
+ */
+export function occurs(event: Dated, now = new Date(), show: Pick<LocalEvent, 'recurrence'>[] = [event]): string {
+  const { recurrence: r, time_zone } = event;
+  if (r.kind === 'weekly') return everyWeek(weekdaysOf(show));
   if (!r.lastDate) return shortDay(r.date);
   const run = r.date > dayIn(time_zone, now) ? `${shortDay(r.date)} to ${shortDay(r.lastDate)}` : `Until ${shortDay(r.lastDate)}`;
   return r.weekdays ? `${run}, open ${weekdayRange(r.weekdays)}` : run;
@@ -148,7 +191,9 @@ export function upcoming(events: LocalEvent[], now = new Date()): EventDay[] {
     if (!date) continue;
     const away = (Date.parse(date) - Date.parse(dayIn(e.time_zone, now))) / 86_400_000;
     const day = away === 0 ? 'today' : away === 1 ? 'tomorrow' : away < 7 ? date : 'later';
-    groups.set(day, [...(groups.get(day) ?? []), { ...e, date }]);
+    const group = groups.get(day);
+    if (group) group.push({ ...e, date });
+    else groups.set(day, [{ ...e, date }]);
   }
   // What is there for weeks comes after what is only on that day, as in the app.
   const start = (e: LocalEvent) => (isRun(e.recurrence) ? 'C' : (e.recurrence.startTime ?? 'B'));

@@ -478,6 +478,8 @@ dialog::backdrop { background: rgba(10, 8, 20, 0.32); animation: fade-in var(--t
   dialog.sheet { margin: auto 8px 8px; width: calc(100vw - 16px); max-width: none; border-radius: 34px; margin-bottom: max(8px, env(safe-area-inset-bottom)); }
   dialog.sheet[open] { animation-name: sheet-up; animation-duration: var(--t-slow); }
   @keyframes sheet-up { from { transform: translateY(110%); } }
+  .sheet-actions { flex-wrap: wrap; }
+  .sheet-actions .btn { flex: 1 1 auto; }
 }
 
 /* Search panel (⌘K) */
@@ -551,8 +553,11 @@ dialog.finder[open] { animation: finder-in 180ms var(--ease-ios) both; }
 .event-bar { align-self: stretch; border-radius: 3px; background: var(--accent); }
 .event-row[data-hidden='true'] .event-bar { background: var(--faint); }
 .event-row[data-hidden='true'] .event-main { color: var(--muted); }
+/* Real events have long names, and this is the only place that says them. */
+.event-main strong { white-space: normal; overflow-wrap: break-word; }
+.list-more { margin-top: 12px; }
 .event-side, .event-tags { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.event-side .btn { padding: 0 8px; }
+.event-side .btn:not(dialog *) { padding: 0 8px; }
 .source-link { gap: 5px; width: fit-content; margin-top: 6px; }
 .event-row[data-target='true'] { background: var(--accent-soft); }
 @media (max-width: 640px) {

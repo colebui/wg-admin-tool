@@ -176,13 +176,13 @@ box-shadow: inset 0 0 0 1px var(--glass-rim), 0 0 0 0.5px var(--glass-edge), var
 
 | Component | Behavior | iOS equivalent |
 |---|---|---|
-| **Inset grouped list** | White rounded list on grey page, hairlines inset, chevron on tappable rows, row highlights on press | `List { }.listStyle(.insetGrouped)` |
+| **Inset grouped list** | White rounded list on grey page, hairlines inset, chevron on tappable rows, row highlights on press. The line under a name begins with what sets it apart (why a place is hot) and ends with what repeats (kind, city): the end is what gets cut off. A list that can grow shows its first rows and a button for more | `List { }.listStyle(.insetGrouped)` |
 | **Card** | Surface + `--r-l` + soft shadow; title-3 heading left, footnote meta right | `.card()` in Theme.swift |
 | **Button** | Capsule. Primary = violet, one per screen or card. Default = `--fill`. Destructive = red text on red-soft. Plain = violet text. Press: scale 0.96 | `.mainButton()` / `.bordered` |
 | **Segmented control** | Grey capsule, white thumb that slides (280ms iOS curve) | `Picker(...).pickerStyle(.segmented)` |
 | **Filter chips** | A row of capsules, one on at a time, violet when on, with how many it holds; scrolls sideways on phones | `FilterChip` |
 | **Switch** | 63×28 with a wide knob (iOS 26), green when on, the knob springs and stretches while pressed | `Toggle` |
-| **Sheet** | On phones it slides up and floats 8px off the edges; on desktop a centered card scales in; dimmed backdrop | `.sheet` with `.presentationDetents` |
+| **Sheet** | On phones it slides up and floats 8px off the edges, and its buttons share the width; on desktop a centered card scales in; dimmed backdrop | `.sheet` with `.presentationDetents` |
 | **Search** | ⌘K, or the round button beside the tab bar on phones: a glass panel with one field and grouped results, arrows and Return | `Tab(role: .search)` |
 | **Badge** | 22px capsule, 12px semibold; soft tint of its meaning | Capsule label |
 | **Hot badge, hot meter** | Flame and word on a tint; meter with the score in rounded bold beside it (§2) | `HeatBadge` |

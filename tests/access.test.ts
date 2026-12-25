@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { resetDb } from './helpers';
 import { renderToStaticMarkup } from 'react-dom/server';
 import AdminsPage from '@/app/(console)/admins/page';
-import { resetTrial, runSync } from '@/app/actions';
+import { resetTrial, runSync, setEventHidden } from '@/app/actions';
 import { listAudit } from '@/lib/audit';
 import { closePool, one, pool, query } from '@/lib/db';
 import { cachedFor } from '@/lib/cache';
@@ -20,6 +20,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({ get: () => (cookie.token ? { value: cookie.token } : undefined) }),
   headers: async () => new Headers(),
 }));
+vi.mock('next/cache', () => ({ revalidatePath: () => {} })); // needs a request
 vi.mock('@/components/KeepFresh', () => ({ KeepFresh: () => null })); // needs a browser
 
 const saved = { ...process.env };
@@ -102,6 +103,56 @@ describe('a backend that says no', () => {
   });
 });
 
+describe('hiding a show that is on three days a week', () => {
+  let asked: string[];
+  let refused: string | undefined;
+  beforeEach(async () => {
+    await resetDb();
+    const admin = await one<{ id: string }>(`insert into admins (user_name, role, source) values ('ed@contoso.example', 'editor', 'scim') returning id`);
+    await query(`insert into sessions (id_hash, admin_id, expires_at) values ($1, $2, now() + interval '1 hour')`, [sha256('editor'), admin!.id]);
+    const night = (id: string, weekday: number, startTime = '20:00') => ({ id, title: 'Open mic', placeId: 'ChIJ1', placeName: 'The Copper Heron', recurrence: { kind: 'weekly', weekday, startTime } });
+    await upsertLocalEvents(pool(), [night('mon', 1), night('tue', 2), night('wed', 3), night('late', 1, '23:00')] as never);
+    cookie.token = 'editor';
+    Object.assign(process.env, { WORLD_GUIDE_ADMIN_API_URL: 'https://fn.example/adminApi', WORLD_GUIDE_ADMIN_API_KEY: 'k' });
+    [asked, refused] = [[], undefined];
+    vi.stubGlobal('fetch', async (url: string | URL) => {
+      const id = String(url).split('/').at(-2)!;
+      asked.push(id);
+      return id === refused ? new Response('gone', { status: 404 }) : Response.json({ ok: true });
+    });
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+
+  const send = (fields: Record<string, string>) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.set(name, value);
+    return setEventHidden({}, form);
+  };
+  const hidden = async () => (await query<{ id: string }>('select id from local_events where hidden order by id')).map((e) => e.id);
+
+  it('takes one day out, or all of them, and brings them back', async () => {
+    expect(await send({ id: 'tue', hidden: 'true', days: 'one' })).toEqual({ ok: '“Open mic” is hidden from the app' });
+    expect([asked, await hidden()]).toEqual([['tue'], ['tue']]);
+    // The two days that are left. Not the late show, which has the same name.
+    await send({ id: 'mon', hidden: 'true', days: 'all', reason: 'closed on weekdays' });
+    expect([[...asked].sort(), await hidden()]).toEqual([['mon', 'tue', 'wed'], ['mon', 'tue', 'wed']]);
+    expect((await listAudit({ limit: 2 }, false)).map((e) => [e.action, e.outcome, e.details?.reason])).toEqual([['event.hide', 'success', 'closed on weekdays'], ['event.hide', 'success', 'closed on weekdays']]);
+    expect(await send({ id: 'wed', hidden: 'false', days: 'all' })).toEqual({ ok: '“Open mic” is back in the app' });
+    expect(await hidden()).toEqual([]);
+  });
+
+  it('says how far it got when the backend refuses one of them, and keeps the picked one for last', async () => {
+    refused = 'mon';
+    expect(await send({ id: 'mon', hidden: 'true', days: 'all' })).toEqual({ error: 'World Guide’s backend didn’t accept that for all days, only for 2 of 3. The audit log has the details.' });
+    expect([asked.at(-1), await hidden()]).toEqual(['mon', ['tue', 'wed']]);
+    expect((await listAudit({ limit: 3 }, false)).map((e) => [e.target_id, e.outcome])[0]).toEqual(['mon', 'failure']);
+    expect(await send({ id: 'late', hidden: 'true' })).toEqual({ ok: '“Open mic” is hidden from the app' });
+    refused = 'wed';
+    expect(await send({ id: 'wed', hidden: 'false' })).toEqual({ error: 'World Guide’s backend didn’t accept that. The audit log has the details.' });
+    expect(await send({ id: 'fri', hidden: 'true' })).toEqual({ error: 'That event is gone. It may have been replaced by the last sync.' });
+  });
+});
+
 describe('search', () => {
   const as = (role: Role, privacy: boolean) => ({ role, privacy, can: (p: Parameters<Session['can']>[0]) => can(role, p), mask: masker(privacy) }) as Session;
   const titles = async (session: Session, q: string) => (await search(session, q)).map((g) => [g.title, ...g.hits.map((h) => h.title)]);
@@ -117,6 +168,8 @@ describe('search', () => {
     await upsertHotPlaces(pool(), [{ ...place, id: 'h1', name: 'The Copper Heron' }, { ...place, id: 'h2', name: 'Copper Gone', expiresAt: '2026-01-01T00:00:00Z' }] as never);
     const event = { placeName: 'The Copper Heron', city: 'Austin', category: 'live_music', recurrence: { kind: 'weekly', weekday: 4, startTime: '21:00' } };
     await upsertLocalEvents(pool(), [{ ...event, id: 'e1', title: 'Thursday karaoke' }, { ...event, id: 'e2', title: '100% vinyl', hidden: true }] as never);
+    const nights = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ id: `n${weekday}`, title: 'Late-night trivia', placeName: 'The Night Owl', recurrence: { kind: 'weekly', weekday, startTime: '22:00' } }));
+    await upsertLocalEvents(pool(), [...nights, { ...nights[0]!, id: 'x', title: 'Zither hour' }] as never);
     await insertTraces(pool(), [{ id: 'abcdef0123456789abcdef0123456789', occurredAt: '2026-12-20T00:00:00Z', name: 'POST /x', status: 'ok', durationMs: 5 }]);
   });
 
@@ -134,6 +187,11 @@ describe('search', () => {
     expect(await titles(viewer, 'live music')).toEqual([['Events', '100% vinyl', 'Thursday karaoke']]);
     expect((await search(viewer, 'karaoke'))[0]!.hits[0]).toMatchObject({ detail: 'The Copper Heron, Austin · Every Thursday · 9:00 PM', href: '/discover?show=events#event-e1' });
     expect((await search(viewer, 'vinyl'))[0]!.hits[0]!.detail).toMatch(/hidden$/);
+    // A show on every night is one result, and opens at the next one.
+    expect((await search(viewer, 'owl'))[0]!.hits).toEqual([
+      { id: `n${new Date().getUTCDay()}`, title: 'Late-night trivia', detail: 'The Night Owl · Every day · 10:00 PM', href: `/discover?show=events#event-n${new Date().getUTCDay()}` },
+      expect.objectContaining({ title: 'Zither hour' }),
+    ]);
     expect(await titles(viewer, 'ABCDEF01')).toEqual([['Requests', 'POST /x']]);
   });
 

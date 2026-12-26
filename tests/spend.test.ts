@@ -255,9 +255,19 @@ describe('connections', () => {
     expect(of('google-routes').health).toMatchObject({ calls: 2, cost: 0.1 });
     expect(of('google-places').health).toMatchObject({ calls: 1, cost: 0.3 });
     expect(of('backend').health).toMatchObject({ state: 'ok', calls: 11, recent: 10, recentErrors: 1 });
-    expect(of('app-check').health.note).toBe('90% of this week’s came from the app');
+    expect(of('app-check').health).toMatchObject({ state: 'ok', note: '90% of this week’s came from the app' });
     // Nothing that is called stays hidden, even if nobody has described it.
     expect(found.map((c) => [c.name, c.health.calls])).toEqual([['New service', 1], ['api.unknown.example', 10]]);
+  });
+
+  it('turns App Check red when no request had it all week, because the backend answers those too', async () => {
+    const asked = (id: string, day: number, result: string) => trace(id, { occurredAt: minutesAgo(day * 1440).toISOString(), spans: [span(`s-${id}`, 'auth', { 'wg.app_check': result })] });
+    await insertTraces(pool(), [asked('old', 20, 'valid')]);
+    expect((await all()).of('app-check').health).toMatchObject({ state: 'ok', note: undefined }); // nobody used the app
+    await insertTraces(pool(), [asked('a', 1, 'missing'), asked('b', 0, 'invalid')]);
+    expect((await all()).of('app-check').health).toMatchObject({ state: 'failing', note: expect.stringMatching(/^No request had it this week/) });
+    await insertTraces(pool(), [asked('c', 0, 'valid')]);
+    expect((await all()).of('app-check').health).toMatchObject({ state: 'ok', note: '33.3% of this week’s came from the app' });
   });
 
   it('turns the admin API red after a failed sync, but not for a stream the backend doesn’t have yet', async () => {

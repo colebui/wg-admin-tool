@@ -79,7 +79,7 @@ one or all of it is used up. Google's free calls each month don't count, so its 
 what the charts add up to at list price.
 
 Connections shows how many requests came with Apple's word that they are from the real app (App Check),
-which is what to look at before making that a requirement.
+which is what to look at before making that a requirement. It turns red when no request had that all week.
 
 ## Machine credentials
 

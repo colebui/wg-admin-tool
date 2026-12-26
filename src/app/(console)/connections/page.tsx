@@ -93,7 +93,7 @@ export default async function ConnectionsPage() {
       </div>
 
       <p className="list-footer" style={{ marginTop: 16 }}>
-        Health covers the last 30 days and comes from the traces, paid calls and sync state in this database. A service turns red when more than one in ten of a week’s calls fail. What only the phone calls can’t be seen from here.
+        Health covers the last 30 days and comes from the traces, paid calls and sync state in this database. A service turns red when more than one in ten of a week’s calls fail, and App Check when no request had it all week. What only the phone calls can’t be seen from here.
       </p>
     </>
   );

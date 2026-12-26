@@ -242,7 +242,12 @@ export async function connections(cached: Cached): Promise<{ groups: { title: st
       return { ...blank, state: sync.failing || stopped ? 'failing' : 'ok', lastAt: sync.last_at, note: sync.failing ? 'The last sync had an error. See Settings' : stopped ? `No sync since ${date(sync.last_at)}. See Settings` : undefined };
     }
     if (c.special === 'entra') return sso?.last_at ? { ...blank, state: 'ok', calls: sso.calls, lastAt: sso.last_at } : { ...blank, state: 'idle' };
-    if (c.special === 'appCheck') return app?.last_at ? { ...blank, state: 'ok', calls: app.calls, lastAt: app.last_at, note: app.week ? `${Math.floor((app.valid / app.week) * 1000) / 10}% of this week’s came from the app` : undefined } : blank;
+    if (c.special === 'appCheck') {
+      if (!app?.last_at) return blank;
+      // Requests without it are answered too, so nothing else shows that it doesn't work.
+      if (app.week && !app.valid) return { ...blank, state: 'failing', lastAt: app.last_at, note: 'No request had it this week. Is the app registered for it in Firebase?' };
+      return { ...blank, state: 'ok', calls: app.calls, lastAt: app.last_at, note: app.week ? `${Math.floor((app.valid / app.week) * 1000) / 10}% of this week’s came from the app` : undefined };
+    }
     if (c.special === 'scim') return scim?.last_at ? { ...blank, state: 'ok', lastAt: scim.last_at } : { ...blank, state: 'idle' };
     if (!c.provider && !c.hosts && !c.db && !c.step) return blank;
     c.hosts?.forEach((h) => usedHosts.add(h));

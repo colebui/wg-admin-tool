@@ -51,10 +51,11 @@ export async function manualGuides(): Promise<ManualGuides> {
         where request_id in (select request_id from usage_events where uid = 'system' and ${FOR_A_GUIDE})`,
     ),
     one<{ n: number }>(`select count(*)::int as n from traces where ${GUIDE_TEXT} = 'ahead' and route is distinct from '/writeAhead'`),
+    // Only Claude's: the model before it wrote for much less, and looked nothing up on the web.
     one<{ usd: number | null }>(
       `select avg(usd)::float8 as usd from (
          select sum(cost_usd) as usd from usage_events
-          where operation = 'place_content' and uid <> 'system' and occurred_at >= now() - interval '30 days' group by request_id) x`,
+          where operation = 'place_content' and provider = 'anthropic' and uid <> 'system' and occurred_at >= now() - interval '30 days' group by request_id) x`,
     ),
   ]);
   return {

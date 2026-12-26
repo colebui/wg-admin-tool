@@ -35,6 +35,7 @@ describe('guides made by hand', () => {
       call({ uid: 'system', requestId: 'w1', provider: 'google', operation: 'place_details', cost: 0.02 }),
       // Neither a search in the background nor somebody's own guide belongs to them.
       call({ uid: 'system', requestId: 's1', operation: 'event_discovery', cost: 5 }), call({ requestId: 'g1', cost: 0.05 }), call({ requestId: 'g1', model: 'web-search', cost: 0.03 }), call({ requestId: 'g2', cost: 0.04 }),
+      call({ requestId: 'g3', provider: 'openai', model: 'gpt-4o', cost: 0.004 }), // from before Claude wrote them
     ]);
     const m = await manualGuides();
     expect(m.batches.map((b) => b.id)).toEqual(['landmarks', 'spring']); // the latest first

@@ -35,31 +35,34 @@ npm run build && npm start
 4. **Tokens (25s).** The four figures, the people at the top of the list, then the price list. *"Whatever costs
    us money takes tokens, one for each cent it costs on average. Everyone gets $20 a month. An answer that is
    there already takes none, and here is what those would have cost."*
-5. **Privacy mode (15s).** *"Emails and names are masked on the server, so they never reach
+5. **Risk (25s).** Read out the reasons of the account at the top, then open it: how the points add up to its
+   score. *"Every account gets a score for how much it looks like a bot. For now it only watches. This page
+   shows who would have been checked or blocked, so I can set the points right before anyone is."*
+6. **Privacy mode (15s).** *"Emails and names are masked on the server, so they never reach
    the browser."* Point at the locked switch.
-6. **Discover (30s).** Open the hottest place and read the reasons behind its score. Switch to
+7. **Discover (30s).** Open the hottest place and read the reasons behind its score. Switch to
    Events, find the karaoke night, hide it from the app with a reason. *"The app finds these on its
    own. If one is wrong, I can take it off every phone from here."*
-7. **Performance (40s).** The before and now lines: what is 10 times faster, and what can't be because
+8. **Performance (40s).** The before and now lines: what is 10 times faster, and what can't be because
    Claude alone needs longer. Hover the chart around the slow days about 11 days back and the line where
    2.1.0 went live. Open the slowest request, then the Claude span: tokens, time to first chunk, cost
    below. *"The backend is instrumented with OpenTelemetry: one span per step, GenAI semantic conventions
    on the model call, and every trace joins to what it cost."*
-8. **Manual guides (15s).** Open the bigger batch: cities, cost per guide, what wasn't used. *"These were
+9. **Manual guides (15s).** Open the bigger batch: cities, cost per guide, what wasn't used. *"These were
    written ahead for half the price, so the first person who opens one of these places doesn't wait."*
-9. **Connections (15s).** Scroll once. *"Every database, API and service behind the app, with its health
-   measured from real requests."*
-10. **Admins & roles (40s).** Expand an admin: groups from Entra, effective role. Show the
+10. **Connections (15s).** Scroll once. *"Every database, API and service behind the app, with its health
+    measured from real requests."*
+11. **Admins & roles (40s).** Expand an admin: groups from Entra, effective role. Show the
     group → role mapping and the permission matrix. If Entra is connected: move a test user
     between groups, **Provision on demand**, refresh to show the new role.
-11. **Audit log (30s).** Filter **Denied**, open an entry (IP masked, hash chain). Click
+12. **Audit log (30s).** Filter **Denied**, open an entry (IP masked, hash chain). Click
     **Verify integrity**. Export CSV. Switch to World Guide's own log and find the limit you changed and
     the event you hid.
-12. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
+13. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
     no way to change a limit. Visit `/audit` → "You don't have access". Sign back in as Owner and
     show the new `access.denied` entry.
-13. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
-14. **Close (10s).** GitHub repo: README, tests passing, docs.
+14. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
+15. **Close (10s).** GitHub repo: README, tests passing, docs.
 
 ## Talking points
 

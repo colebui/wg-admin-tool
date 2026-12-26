@@ -75,12 +75,32 @@ Once it's deployed with an `ADMIN_API_KEY`:
    `npm run sample:usage -- --clear` removes exactly those rows. Until you clear them, totals include made-up spend.
 5. Every stream arrives with the same sync: users, spend, World Guide's own audit log, traces, trending
    places, local events, walking alerts, background jobs, batches of guides, everyone's tokens with the price
-   list, and the phones' speed timings. For one the deployed backend doesn't have yet, Settings says "Not in the
-   live backend yet" and the rest carries on.
+   list, risk scores with what gives how many points, and the phones' speed timings. For one the deployed
+   backend doesn't have yet, Settings says "Not in the live backend yet" and the rest carries on.
 6. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
+7. Say once how many points each sign gives in the risk score, see below. Until then the Risk page says "No points
+   yet".
 
 Tip: keep two databases, one for real data and one seeded with `npm run db:reset` for recording
 demos, and switch `DATABASE_URL` between them.
+
+### Points for the risk score
+
+The backend collects the signs from its first day, and works out a score as soon as it knows what each of them
+counts. Both repositories are public, and whoever knows the points knows how to stay below them, so they are in
+neither. Write them to a file outside of the repositories, in the format of `rules` under
+["Risk score" in the backend's docs](https://github.com/colebui/world-tour-guide/blob/main/docs/usage-and-audit.md#risk-score),
+and send it:
+
+```bash
+jq '{ actor: { id: "setup" }, reason: "First points", rules: . }' rules.json |
+  curl -X POST "$WORLD_GUIDE_ADMIN_API_URL/risk/rules" -H "Authorization: Bearer $WORLD_GUIDE_ADMIN_API_KEY" \
+    -H "Content-Type: application/json" -d @-
+```
+
+The scores of the last four weeks are there with the next sync, since the backend keeps the signs and not the
+scores. To change the points, send all of them again. World Guide's log keeps who did it and what they were. The
+ones in `scripts/risk-gen.ts` are made up for the demo.
 
 ## Deploying
 

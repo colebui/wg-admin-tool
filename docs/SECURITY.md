@@ -40,6 +40,9 @@ What the console protects, how, and what's left for a production deployment.
   the Trace ID in Microsoft's messages are shortened too. Nothing can tell a name from other words, so the
   console never puts one into such a text. What an admin types as a reason can hold one: for a trial reset it
   is masked whole.
+- What gives how many points in the risk score is masked as well, on every page and in World Guide's log. In a
+  recording it would tell everyone how to stay below them. The scores and the reasons stay readable, and so do the
+  points of the demo, which are made up.
 - While masked, a search for users matches uids only, and a search of the audit log leaves names out:
   finding a name would confirm who uses the app.
 - The search panel sends what people type in the body of the request, because addresses end up in logs. The
@@ -67,8 +70,8 @@ account is deleted, because a user's cost is counted from them. Both keep their 
 database in hand could still match an old request to a user. Where that user was is gone.
 
 When someone deletes their account, the next sync removes their name and email, and takes their id off
-every paid call and request, also where an error names it. Audit entries keep the id: they are the record
-that it happened.
+every paid call and request, also where an error names it. Their months of tokens, their risk score and the note
+which other accounts are theirs are deleted. Audit entries keep the id: they are the record that it happened.
 
 ## Spending limits
 
@@ -86,6 +89,18 @@ what the charts add up to at list price.
 Connections shows how many requests came with Apple's word that they are from the real app (App Check),
 which is what to look at before making that a requirement. It turns red when no request had that all week.
 
+## Risk scores
+
+World Guide's backend looks for signs that an account is a bot, or one of many that somebody made to get
+around the limits. The console shows what it makes of them: a score from 0 to 100, the reasons, and what it would
+lead to. Nothing happens to anyone because of it yet. A score is a guess about someone, so it never comes without
+its reasons. The backend sends those in words. The network addresses behind some of them, which it keeps for 30
+days and only scrambled, never get here.
+
+Which accounts belong to one person follows from the Apple Account that the app was installed with. The backend
+turns that into a value that names nobody. The console only uses it to find the accounts that share it, and no
+page shows it.
+
 ## Machine credentials
 
 - SCIM tokens: 256-bit random, shown once, stored as SHA-256, revocable, `last_used_at` tracked.
@@ -101,9 +116,9 @@ which is what to look at before making that a requirement. It turns red when no 
 - Security headers: `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, HSTS, permissions policy.
 - Data from the backend is treated as untrusted. Links found on the open web are kept only if they are
   `http(s)`, and characters Postgres can't store are taken out. A trending place, event, job run, alert day,
-  phone timing, batch of guides or month of tokens in an unknown shape is skipped. A broken user, paid call, log entry or trace stops that
-  stream and shows as an error in Settings: costs and account deletions depend on those, so none is dropped
-  in silence.
+  phone timing, batch of guides, month of tokens or risk score in an unknown shape is skipped. A broken user,
+  paid call, log entry or trace stops that stream and shows as an error in Settings: costs and account deletions
+  depend on those, so none is dropped in silence.
 - Server actions get Next.js's built-in origin check (CSRF); state-changing routes are POST only.
 - All SQL is parameterised. SCIM filters are parsed into a whitelist of columns, never interpolated.
 - CSV export quotes every cell and neutralises formula injection (`=`, `+`, `-`, `@`).

@@ -5,8 +5,9 @@
 // generations, a two-day "the model was slow" incident, and the small requests behind the map.
 //
 // The last days run on release 2.1.0, which works side by side where the release before it went one
-// step at a time. How long each step takes is made up, but near what World Guide measured (its
-// docs/perf/results.json), so the before and after in the demo looks like the real one.
+// step at a time, and a little later the first texts that were written ahead are there. How long each
+// step takes is made up, but near what World Guide measured (its docs/perf), so the before and after in
+// the demo looks like the real one.
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { milestonesOf, type ApiTrace } from '../src/lib/worldguide';
@@ -19,6 +20,8 @@ export const DEMO_CALLS = 'demo-trace-';
 /** Release 2.1.0 went out this many days ago, and with it the spending limits. */
 export const FAST_DAYS = 8;
 export const FAST_RELEASE = '2.1.0';
+/** And this many days ago the first texts were written ahead. */
+export const AHEAD_DAYS = 6;
 const DAY = 86_400_000;
 
 interface GenSpan {
@@ -63,8 +66,9 @@ interface GuideRequest {
   input_tokens: number;
   cached_tokens: number;
   output_tokens: number;
-  tts_model: string | null;
   characters: number;
+  /** Claude wrote the text. Otherwise there was one already. */
+  written: boolean;
 }
 type TripRequest = Pick<GuideRequest, 'request_id' | 'uid' | 'at' | 'input_tokens' | 'cached_tokens' | 'output_tokens'>;
 
@@ -82,6 +86,7 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
   const incidentStart = now - 11 * DAY;
   const inIncident = (at: number) => at >= incidentStart && at < incidentStart + 2 * DAY;
   const shipped = now - FAST_DAYS * DAY;
+  const textsAhead = now - AHEAD_DAYS * DAY;
 
   /** Starts a trace with its root span and the sign-in check. `t.duration` is filled in by finish(). */
   function begin(o: { at: number; route: string; uid: string | null; placeId?: string; requestId?: string }) {
@@ -171,11 +176,12 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
     return hit ? found : limits('metering.generation', found + 0.4, between(95, 175));
   }
 
-  function wikipedia(q: Request, start: number): GenSpan {
-    const slow = rand() < 0.04;
+  /** Looks up the place’s article. `exists`: there is one for sure. */
+  function wikipedia(q: Request, start: number, exists = false): GenSpan {
+    const slow = !exists && rand() < 0.04;
     const [first, second] = [between(205, 273), rand() < 0.6 ? between(26, 60) : between(300, 600)];
     const limit = q.fast ? 3000 : between(5000, 8000); // the new release gives up sooner
-    const wiki = q.add({ name: 'wikipedia.grounding', step: 'wikipedia', start, duration: slow ? limit : first + (q.fast ? 1 : second + 1.5), attributes: { 'wg.wikipedia.found': !slow && rand() < 0.78 } });
+    const wiki = q.add({ name: 'wikipedia.grounding', step: 'wikipedia', start, duration: slow ? limit : first + (q.fast ? 1 : second + 1.5), attributes: { 'wg.wikipedia.found': exists || (!slow && rand() < 0.78) } });
     const call = q.http('wikipedia', 'en.wikipedia.org', '/w/api.php', wiki.start + 0.5, slow ? limit - 1 : first, wiki);
     if (slow) {
       const why = 'The operation was aborted due to timeout';
@@ -211,6 +217,8 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
     premium ? { provider: 'elevenlabs', model: 'eleven_multilingual_v2', host: 'api.elevenlabs.io', path: '/v1/text-to-speech/r1KmysJdVYZjJCm4mL3b', atOnce: 3 }
       : { provider: 'openai', model: 'tts-1-hd', host: 'api.openai.com', path: '/v1/audio/speech', atOnce: 6 };
   const speech = (characters: number) => 420 + characters * between(3.6, 5.8);
+  /** One piece of a narration. The standard voice takes about four seconds, however little it says. */
+  const piece = (premium: boolean, characters: number) => (premium ? speech(characters) : between(2900, 4300) + characters * between(1.6, 3.2));
   const narration = (q: Request, v: ReturnType<typeof voice>, start: number, characters: number, chunks: number) =>
     q.add({
       name: `text_to_speech ${v.model}`, step: 'tts', start, duration: 0,
@@ -242,9 +250,12 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
     return endOf(save(q, Math.max(endOf(photos), endOf(tts)) + 0.4));
   }
 
-  /** A new guide in the new release: everything that can start starts, and chapters are spoken while the next ones are written. */
+  /**
+   * A new guide in the new release: everything that can start starts, and chapters are spoken while the next ones are
+   * written. If a text about the place's article was written ahead, all of it is there at once.
+   */
   function newGuide(q: Request, u: GuideRequest, stream: boolean) {
-    const wiki = wikipedia(q, 0.6); // free, so it doesn't wait for the limits
+    const wiki = wikipedia(q, 0.6, !u.written); // free, so it doesn't wait for the limits
     const places = q.http('places', 'places.googleapis.com', `/v1/places/${u.place_id}`, open(q, false), between(98, 165));
     const known = Math.max(endOf(places), endOf(wiki)) + 0.4;
 
@@ -254,8 +265,14 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
     const [host, ms] = wiki.attributes['wg.wikipedia.found'] ? ['en.wikipedia.org', between(80, 210)] as const : ['commons.wikimedia.org', between(320, 580)] as const;
     photos.duration = r2(endOf(q.http('photos', host, '/w/api.php', endOf(list) + 0.4, ms, photos)) + 0.4 - known);
 
-    const { llm, firstWords } = chat(q, known, stream, u, { 'wg.prompt_version': '3.0.0' });
-    const written = endOf(llm);
+    let [firstWords, written] = [known, known];
+    if (wiki.attributes['wg.wikipedia.found'] && q.t.at.getTime() >= textsAhead) {
+      firstWords = written = endOf(q.firestore({ name: 'firestore.get prepared_guides', step: 'cache', kind: 'client', start: known, duration: between(22, 48), attributes: { ...FIRESTORE, 'db.collection.name': 'prepared_guides' } }));
+    }
+    if (u.written) {
+      const answer = chat(q, written, stream, u, { 'wg.prompt_version': '3.0.0' });
+      [firstWords, written] = [answer.firstWords, endOf(answer.llm)];
+    }
     // One recording per chapter, the opening sentences first, as many at once as the plan allows.
     const premium = u.tier === 'premium';
     const v = voice(premium);
@@ -271,7 +288,7 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
       spoken += characters;
       const slot = slots.indexOf(Math.min(...slots));
       const from = Math.max(slots[slot]!, firstWords + (written - firstWords) * Math.min(1, spoken / u.characters)) + 0.5;
-      const call = q.http('tts', v.host, v.path, from, busy ? between(90, 240) : speech(characters), tts, busy ? 429 : 200, 'POST');
+      const call = q.http('tts', v.host, v.path, from, busy ? between(90, 240) : piece(premium, characters), tts, busy ? 429 : 200, 'POST');
       call.attributes['wg.tts.characters'] = characters;
       slots[slot] = endOf(call);
       if (i === 0 && !busy) heard = endOf(upload(q, tts, endOf(call) + 0.5, characters));
@@ -445,23 +462,22 @@ async function insertDemoTraces(db: Pool | PoolClient, traces: GenTrace[]) {
 
 /** Builds and inserts demo traces for the usage already in `db` (last `days` days), and the usage of the small requests. */
 export async function seedDemoTraces(db: Pool | PoolClient, { days = 60, now = Date.now(), seed = 20261203 } = {}) {
-  const { rows } = await db.query<GuideRequest & { operation: string }>(
+  const { rows } = await db.query<GuideRequest & { trip: boolean }>(
     `select request_id, min(uid) as uid, min(occurred_at) as at, min(place_id) as place_id, max(tier) as tier,
-            max(operation) filter (where provider = 'anthropic') as operation,
+            bool_or(operation = 'itinerary_chat') as trip, bool_or(operation = 'place_content') as written,
             coalesce(sum(input_tokens), 0)::int as input_tokens, coalesce(sum(cached_input_tokens), 0)::int as cached_tokens,
-            coalesce(sum(output_tokens), 0)::int as output_tokens, max(model) filter (where operation = 'tts') as tts_model,
-            coalesce(sum(characters), 0)::int as characters
+            coalesce(sum(output_tokens), 0)::int as output_tokens, coalesce(sum(characters), 0)::int as characters
        from usage_events
       where occurred_at >= $1 and request_id is not null
       group by request_id
-     having count(*) filter (where operation in ('place_content', 'itinerary_chat')) > 0
+     having bool_or(operation in ('place_content', 'tts', 'itinerary_chat'))
       order by min(occurred_at), request_id`,
     [new Date(now - days * DAY)],
   );
   const { rows: users } = await db.query<{ uid: string }>(`select uid from app_users where not auth_deleted order by uid`);
   if (!users.length) return 0;
   const { traces, usage } = buildDemoTraces(
-    rows.filter((r) => r.operation === 'place_content'), rows.filter((r) => r.operation === 'itinerary_chat'), users.map((u) => u.uid), rng(seed), { now, days },
+    rows.filter((r) => !r.trip), rows.filter((r) => r.trip), users.map((u) => u.uid), rng(seed), { now, days },
   );
   await insertUsageRows(db, usage);
   return insertDemoTraces(db, traces);

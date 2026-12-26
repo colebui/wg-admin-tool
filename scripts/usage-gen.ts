@@ -58,7 +58,8 @@ export interface UsageRow {
 /** weight scales guides per day; joined is how many days ago usage may start. */
 export type UsageUser = { uid: string; weight: number; joined: number; premiumShare: number };
 
-export function generateUsage(users: UsageUser[], rand: () => number, { now = Date.now(), days = 90, idPrefix = '' } = {}): UsageRow[] {
+/** From `aheadFrom` on, some of the guides find a text that was written ahead, so Claude isn't asked for one. */
+export function generateUsage(users: UsageUser[], rand: () => number, { now = Date.now(), days = 90, idPrefix = '', aheadFrom = Infinity } = {}): UsageRow[] {
   const { between, int, pick } = helpers(rand);
   const rows: UsageRow[] = [];
   const last = days - 1;
@@ -82,9 +83,10 @@ export function generateUsage(users: UsageUser[], rand: () => number, { now = Da
         const call = { uid: u.uid, placeId, requestId: randomUUID() };
         const tier = premium ? 'premium' : 'standard';
         const [inputTokens, cachedInputTokens, outputTokens, characters] = [int(2300, 4200), rand() < 0.4 ? int(800, 1800) : 0, int(520, 980), int(1200, 2900)];
+        const ahead = at.getTime() >= aheadFrom && rand() < 0.3;
+        rows.push({ ...call, at, provider: 'google', model: 'places-details-enterprise', operation: 'place_details', requests: 1, cost: price.placeDetails(1) });
+        if (!ahead) rows.push({ ...call, at: new Date(at.getTime() + 300), provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'place_content', inputTokens, cachedInputTokens, outputTokens, cost: price.sonnet(inputTokens, cachedInputTokens, outputTokens), tier });
         rows.push(
-          { ...call, at, provider: 'google', model: 'places-details-enterprise', operation: 'place_details', requests: 1, cost: price.placeDetails(1) },
-          { ...call, at: new Date(at.getTime() + 300), provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'place_content', inputTokens, cachedInputTokens, outputTokens, cost: price.sonnet(inputTokens, cachedInputTokens, outputTokens), tier },
           premium
             ? { ...call, at: new Date(at.getTime() + 9000), provider: 'elevenlabs', model: 'eleven_multilingual_v2', operation: 'tts', characters, requests: 1, cost: price.eleven(characters), tier }
             : { ...call, at: new Date(at.getTime() + 9000), provider: 'openai', model: 'tts-1-hd', operation: 'tts', characters, requests: 1, cost: price.tts1hd(characters), tier },

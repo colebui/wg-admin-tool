@@ -5,7 +5,7 @@ import { auditView, requirePagePermission } from '@/lib/session';
 import { getAppUser, userTotals, dailySpend, byModel, recentEvents, appAuditFor } from '@/lib/spend';
 import { operationLabel, providerColor } from '@/lib/providers';
 import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
-import { routeLabel, userPerf, slowTraces } from '@/lib/traces';
+import { GUIDE_TEXT_LABEL, routeLabel, userPerf, slowTraces } from '@/lib/traces';
 import { TraceStatus } from '@/components/TraceStatus';
 import { maskDetails } from '@/lib/mask';
 import { SpendChart } from '@/components/SpendChart';
@@ -115,7 +115,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
                 <Link key={t.trace_id} href={`/performance/${t.trace_id}`} prefetch={false} className="mini-row">
                   <span className="list-main">
                     <strong>{duration(t.duration_ms)}</strong>
-                    <span className="footnote">{routeLabel(t.route)}{t.cache === 'hit' ? ', saved' : t.cache === 'miss' ? ', new' : ''} · {ago(t.occurred_at)}</span>
+                    <span className="footnote">{routeLabel(t.route)}{t.guide ? `, ${GUIDE_TEXT_LABEL[t.guide].toLowerCase()}` : ''} · {ago(t.occurred_at)}</span>
                   </span>
                   <TraceStatus status={t.status} code={t.status_code} />
                 </Link>

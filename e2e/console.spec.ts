@@ -92,7 +92,9 @@ test('performance screen shows traces, and a trace opens as a waterfall', async 
   await expect(page.getByRole('heading', { name: 'Performance' })).toBeVisible();
   await expect(page.getByText('By step')).toBeVisible();
   await expect(page.getByRole('img', { name: /latency/ })).toBeVisible();
-  await page.locator('a.cell-link[href^="/performance/"]').first().click();
+  // Guides whose text was written ahead have their own numbers, and no Claude span.
+  await expect(page.getByText(/^saved .+ · written ahead .+/)).toBeVisible();
+  await page.locator('a.cell-link[href^="/performance/"]').filter({ has: page.getByText('New', { exact: true }) }).first().click();
   await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible();
   const html = await page.content();
   expect(html, 'unmasked email on a trace').not.toMatch(UNMASKED_EMAIL);

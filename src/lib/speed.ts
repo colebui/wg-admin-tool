@@ -7,6 +7,7 @@
 import { query } from './db';
 import { PAGES, type Page } from './pages';
 import { readable } from './providers';
+import { GUIDE_TEXT } from './traces';
 
 /** The goal for the December 2026 rebuild. */
 export const TARGET = 10;
@@ -18,16 +19,33 @@ export const times = (factor: number) => `${factor >= TARGET ? factor.toFixed(0)
  */
 export const MIN_SAMPLE = 20;
 
-export const MEASURES = [
-  { key: 'saved_ready', label: 'Open a saved guide', waitsFor: null },
-  { key: 'new_words', label: 'New guide: first words', waitsFor: 'first_token' },
-  { key: 'new_photos', label: 'New guide: photos', waitsFor: null },
-  { key: 'new_audio', label: 'New guide: listening can start', waitsFor: null },
-  { key: 'new_complete', label: 'New guide: all the text', waitsFor: 'writing' },
+/** What isn't ours to make faster: Claude's first word, Claude writing all of a guide, and the voice's first sentences. */
+export type Floor = 'first_token' | 'writing' | 'voice';
+
+interface Measure {
+  key: string;
+  label: string;
+  detail?: string;
+  waitsFor: Floor | null;
+  /** The wait it is held against, when the old backend didn't have this one. */
+  before?: string;
+}
+
+const NEW = 'new guide';
+const AHEAD = 'text written ahead';
+export const MEASURES: Measure[] = [
+  { key: 'saved_complete', label: 'Open a saved guide', waitsFor: null },
+  { key: 'new_words', label: 'First words', detail: NEW, waitsFor: 'first_token' },
+  { key: 'new_photos', label: 'Photos', detail: NEW, waitsFor: null },
+  { key: 'new_audio', label: 'Listening can start', detail: NEW, waitsFor: 'voice' },
+  { key: 'new_complete', label: 'All the text', detail: NEW, waitsFor: 'writing' },
   // The last chapter can only be spoken once it is written.
-  { key: 'new_everything', label: 'New guide: everything, narration included', waitsFor: 'writing' },
-] as const;
-export type MeasureKey = (typeof MEASURES)[number]['key'];
+  { key: 'new_everything', label: 'Everything, narrated', detail: NEW, waitsFor: 'writing' },
+  // The first to open one of these places had to wait for a new guide before.
+  { key: 'ahead_words', label: 'First words', detail: AHEAD, waitsFor: null, before: 'new_words' },
+  { key: 'ahead_complete', label: 'All the text', detail: AHEAD, waitsFor: null, before: 'new_complete' },
+  { key: 'ahead_audio', label: 'Listening can start', detail: AHEAD, waitsFor: 'voice', before: 'new_audio' },
+];
 
 export const ACTIONS: Record<string, string> = {
   launch_to_pins: 'Open the app, see pins',
@@ -59,11 +77,11 @@ export type Verdict =
   | { kind: 'early'; n: number }
   | { kind: 'reached' }
   /** 10x can't be reached, because one step that isn't ours already takes longer than the target. */
-  | { kind: 'limit'; target: number; floor: number; what: 'first_token' | 'writing' }
+  | { kind: 'limit'; target: number; floor: number; what: Floor }
   | { kind: 'short'; target: number };
 
-/** Judges one comparison against the 10x goal, with Claude's own time as the floor where it applies. */
-export function judge(before: Stat | null, now: Stat | null, floor: { what: 'first_token' | 'writing'; ms: number | null } | null): Verdict | null {
+/** Judges one comparison against the 10x goal, with Claude's or the voice's own time as the floor where it applies. */
+export function judge(before: Stat | null, now: Stat | null, floor: { what: Floor; ms: number | null } | null): Verdict | null {
   if (!before || !now || !now.p50) return null;
   if (now.n < MIN_SAMPLE) return { kind: 'early', n: now.n };
   const target = before.p50 / TARGET;
@@ -81,8 +99,8 @@ export interface GuideSpeed {
   release: string | null;
   since: Date | null;
   rows: Comparison[];
-  /** Median time Claude itself needs, from the same traces: nothing on our side can go below it. */
-  claude: { firstToken: number | null; writing: number | null };
+  /** Median time Claude and the voice themselves need, from the same traces: nothing on our side can go below it. */
+  floors: Record<Floor, number | null>;
 }
 
 /**
@@ -95,44 +113,53 @@ export async function guideSpeed(days = 90): Promise<GuideSpeed> {
       where service_release is not null group by 1 order by max(occurred_at) desc limit 1`,
   );
   const release = newest?.release ?? null;
-  const [stats, [claude]] = await Promise.all([
-    query<Stat & { release: string; measure: MeasureKey }>(
+  // The newest release's guides that Claude or the voice worked on.
+  const MADE = `t.cache = 'miss' and t.status = 'ok' and s.status <> 'error'
+    and t.occurred_at >= now() - make_interval(days => $1) and t.service_release is not distinct from $2`;
+  const [stats, [floor]] = await Promise.all([
+    query<Stat & { release: string; measure: string }>(
       `select coalesce(t.service_release, '') as release, m.measure, count(*)::int as n,
               percentile_cont(0.5) within group (order by m.ms) as p50, percentile_cont(0.95) within group (order by m.ms) as p95
-         from traces t cross join lateral (values
-           ('saved_ready', case when t.cache = 'hit' then t.complete_ms end),
-           ('new_words', case when t.cache = 'miss' and t.route = '/streamPlaceContent' then t.first_words_ms end),
-           ('new_photos', case when t.cache = 'miss' then t.photos_ms end),
-           ('new_audio', case when t.cache = 'miss' then t.first_audio_ms end),
-           ('new_complete', case when t.cache = 'miss' then t.complete_ms end),
-           ('new_everything', case when t.cache = 'miss' then t.duration_ms end)
+         from traces t cross join lateral (select ${GUIDE_TEXT} as guide) g cross join lateral (values
+           (g.guide || '_words', case when t.route = '/streamPlaceContent' then t.first_words_ms end),
+           (g.guide || '_photos', t.photos_ms),
+           (g.guide || '_audio', t.first_audio_ms),
+           (g.guide || '_complete', t.complete_ms),
+           (g.guide || '_everything', t.duration_ms)
          ) as m (measure, ms)
-        where t.status = 'ok' and m.ms is not null
+        where t.status = 'ok' and g.guide is not null and m.ms is not null
           and (t.service_release is null or (t.service_release = $2 and t.occurred_at >= now() - make_interval(days => $1)))
         group by 1, 2`,
       [days, release],
     ),
-    query<{ first_token: number | null; writing: number | null }>(
-      `select percentile_cont(0.5) within group (order by (s.attributes->>'gen_ai.response.time_to_first_chunk')::float8 * 1000) as first_token,
-              percentile_cont(0.5) within group (order by s.duration_ms) as writing
-         from trace_spans s join traces t using (trace_id)
-        where s.step = 'llm' and s.depth = 1 and s.status <> 'error' and t.cache = 'miss' and t.status = 'ok'
-          and t.occurred_at >= now() - make_interval(days => $1) and t.service_release is not distinct from $2`,
+    query<Record<Floor, number | null>>(
+      `select
+         (select percentile_cont(0.5) within group (order by (s.attributes->>'gen_ai.response.time_to_first_chunk')::float8 * 1000)
+            from trace_spans s join traces t using (trace_id) where s.step = 'llm' and s.depth = 1 and ${MADE}) as first_token,
+         (select percentile_cont(0.5) within group (order by s.duration_ms)
+            from trace_spans s join traces t using (trace_id) where s.step = 'llm' and s.depth = 1 and ${MADE}) as writing,
+         -- The first of a guide's recordings is its beginning.
+         (select percentile_cont(0.5) within group (order by b.ms) from (
+            select distinct on (s.trace_id) s.duration_ms as ms
+              from trace_spans s join traces t using (trace_id) where s.step = 'tts' and s.depth = 2 and ${MADE}
+             order by s.trace_id, s.start_offset_ms
+          ) b) as voice`,
       [days, release],
     ),
   ]);
-  const floor = { first_token: claude?.first_token ?? null, writing: claude?.writing ?? null };
-  const find = (rel: string, key: MeasureKey): Stat | null => {
+  const find = (rel: string, key: string): Stat | null => {
     const r = stats.find((s) => s.release === rel && s.measure === key);
     return r ? { n: r.n, p50: r.p50, p95: r.p95 } : null;
   };
   return {
     release,
     since: newest?.since ?? null,
-    claude: { firstToken: floor.first_token, writing: floor.writing },
-    rows: MEASURES.map((m) =>
-      compare(m.key, m.label, find('', m.key), release ? find(release, m.key) : null, m.waitsFor ? { what: m.waitsFor, ms: floor[m.waitsFor] } : null),
-    ).filter((r) => r.before || r.now),
+    floors: floor!,
+    rows: MEASURES.flatMap((m) => {
+      const [before, now] = [find('', m.before ?? m.key), release ? find(release, m.key) : null];
+      if (!now && (!before || m.before)) return []; // a borrowed "before" alone says nothing
+      return [{ ...compare(m.key, m.label, before, now, m.waitsFor ? { what: m.waitsFor, ms: floor![m.waitsFor] } : null), detail: m.detail }];
+    }),
   };
 }
 

@@ -1,17 +1,22 @@
 import type { ReactNode } from 'react';
-import type { Comparison, Stat, Verdict } from '@/lib/speed';
+import type { Comparison, Floor, Stat, Verdict } from '@/lib/speed';
 import { MIN_SAMPLE, TARGET, times } from '@/lib/speed';
 import { duration, num } from '@/lib/format';
 import { IconCheck, IconClock } from './Icons';
 
-const Claude = { first_token: 'say its first word', writing: 'write a guide' } as const;
+const NEEDS: Record<Floor, [who: string, forWhat: string]> = {
+  first_token: ['Claude', 'to say its first word'],
+  writing: ['Claude', 'to write a guide'],
+  voice: ['the voice', 'for the first sentences'],
+};
 
 function VerdictNote({ v }: { v: Verdict | null }): ReactNode {
   if (!v) return null;
   if (v.kind === 'early') return <span className="badge"><IconClock /> Early, {num(v.n)} of {MIN_SAMPLE} requests</span>;
   if (v.kind === 'reached') return <span className="badge good"><IconCheck /> {TARGET}x reached</span>;
   if (v.kind === 'short') return <span className="caption">{TARGET}x would be {duration(v.target)}</span>;
-  return <span className="caption">{TARGET}x would be {duration(v.target)}, but Claude alone needs {duration(v.floor)} to {Claude[v.what]}</span>;
+  const [who, forWhat] = NEEDS[v.what];
+  return <span className="caption">{TARGET}x would be {duration(v.target)}, but {who} alone needs {duration(v.floor)} {forWhat}</span>;
 }
 
 /** Before and now, side by side. Each pair of bars has its own scale: the longer of the two fills it. */
@@ -74,7 +79,7 @@ export function verdictLine(rows: Comparison[]): string {
   if (n('early') === judged.length) return `Too early for a verdict: the new release needs ${MIN_SAMPLE} requests first.`;
   const some = (k: Verdict['kind'], one: string, many: string) => `${n(k)} ${n(k) === 1 ? one : many}`;
   const parts = [`${n('reached')} of ${judged.length} waits ${n('reached') === 1 ? 'is' : 'are'} at least ${TARGET}x shorter.`];
-  if (n('limit')) parts.push(`${n('limit')} can’t be, because Claude itself takes longer than the goal.`);
+  if (n('limit')) parts.push(`${n('limit')} can’t be, because Claude or the voice alone takes longer than the goal.`);
   if (n('short')) parts.push(`${some('short', 'isn’t', 'aren’t')} there yet.`);
   if (n('early')) parts.push(`${some('early', 'needs', 'need')} more requests before it counts.`);
   const fewest = Math.min(...judged.map((r) => r.before!.n));

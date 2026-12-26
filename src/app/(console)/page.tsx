@@ -102,7 +102,7 @@ function ManualCard({ manual }: { manual: ManualGuides }) {
       </div>
       {t.guides ? (
         <>
-          <p className="footnote num" style={{ marginBottom: 6 }}>{num(t.guides)} guides made by hand{t.cost ? ` for ${usd(t.cost)}` : ''}. People opened {num(manual.opened)} of them.</p>
+          <p className="footnote num" style={{ marginBottom: 6 }}>{num(t.guides)} guides made by hand{t.cost && !unreported ? ` for ${usd(t.cost)}` : ''}. People opened {num(manual.opened)} of them.</p>
           {unreported ? <div className="mini-row"><span className="tile quiet"><IconClock /></span><span className="list-main"><strong>{num(unreported.texts)} texts from a batch</strong><span className="footnote">{ago(unreported.at)}</span></span></div> : null}
           {batches.slice(0, 3).map((b) => (
             <div key={b.id} className="mini-row">

@@ -14,7 +14,7 @@ import { ADMINS, FIRST, LAST } from './demo-people';
 import { seedDiscover } from './discover-gen';
 import { generateUsage, helpers, insertUsageRows, rng } from './usage-gen';
 import { isMain } from './main';
-import { FAST_DAYS, seedDemoTraces } from './trace-gen';
+import { AHEAD_DAYS, FAST_DAYS, seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
 const { between, int, pick } = helpers(rand);
@@ -94,7 +94,7 @@ export async function seedDemo({ log = console.log } = {}) {
   }
 
   // ---------- 90 days of usage ----------
-  const usage = await insertUsageRows(db, generateUsage(users, rand, { now }));
+  const usage = await insertUsageRows(db, generateUsage(users, rand, { now, aheadFrom: now - AHEAD_DAYS * 86_400_000 }));
   log(`seeded ${usage} usage events for ${users.length} app users`);
 
   // ---------- World Guide's own audit trail ----------
@@ -137,7 +137,10 @@ export async function seedDemo({ log = console.log } = {}) {
   const appLog = (id: string, at: Date, action: string, actor: [type: string, id: string, email: string | null], source: string, details: object) =>
     db.query('insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, source, details) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, at, action, ...actor, source, details]);
   await appLog(randomUUID(), new Date(now - 4 * 86_400_000), 'event.hide', ['admin', adminIds.editor!, jordan], 'admin_api', { eventId: discover.hidden.id, placeId: discover.hidden.placeId, title: discover.hidden.title, reason: 'The bar says it has stopped' });
-  await appLog(randomUUID(), new Date(now - 6 * 86_400_000), 'guide.prepare', ['admin', adminIds.editor!, jordan], 'admin_api', { count: 80 });
+  // A hundred at a time, as the backend takes them.
+  for (const [i, count] of [100, 100, 60].entries()) {
+    await appLog(randomUUID(), new Date(now - AHEAD_DAYS * 86_400_000 - (3 - i) * 2000), 'guide.prepare', ['admin', adminIds.editor!, jordan], 'admin_api', { count });
+  }
   const limit = DEMO_LIMITS.ai.day;
   const close = await db.query<{ day: string; percent: number; at: Date }>(
     `select day, percent, min(at) as at from (

@@ -115,7 +115,7 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 177 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
+npm test            # 182 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
 npm run test:e2e    # 45 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
                     # signing out, every page works on a phone and logs no error, charts read as tables
 npm run measure     # how long every page takes, on the server and from click to page

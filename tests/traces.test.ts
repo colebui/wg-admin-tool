@@ -7,7 +7,7 @@ import { perfSummary, stepStats, typicalGeneration, topFailures, slowTraces, get
 import { duration } from '@/lib/format';
 import { maskJson } from '@/lib/mask';
 import { generateUsage, insertUsageRows, rng } from '../scripts/usage-gen';
-import { DEMO_REVISIONS, FAST_RELEASE, seedDemoTraces } from '../scripts/trace-gen';
+import { AHEAD_DAYS, DEMO_REVISIONS, FAST_RELEASE, seedDemoTraces } from '../scripts/trace-gen';
 import fixture from './fixtures/traces.json';
 
 beforeAll(resetDb);
@@ -44,7 +44,7 @@ describe('trace queries (Performance screen)', () => {
     await query('delete from traces');
     const now = Date.now();
     await query(`insert into app_users (uid, is_anonymous, plan, created_at) values ('u1', false, 'free', now() - interval '90 days'), ('u2', true, 'free', now() - interval '90 days')`);
-    const rows = generateUsage([{ uid: 'u1', weight: 1, joined: 89, premiumShare: 0.3 }, { uid: 'u2', weight: 0.6, joined: 89, premiumShare: 0.1 }], rng(7), { now, days: 90 });
+    const rows = generateUsage([{ uid: 'u1', weight: 1, joined: 89, premiumShare: 0.3 }, { uid: 'u2', weight: 0.6, joined: 89, premiumShare: 0.1 }], rng(7), { now, days: 90, aheadFrom: now - AHEAD_DAYS * 86_400_000 });
     await insertUsageRows(pool(), rows);
 
     const n = await seedDemoTraces(pool(), { now });
@@ -56,6 +56,18 @@ describe('trace queries (Performance screen)', () => {
          from traces t where cache = 'miss' and status = 'ok'`,
     );
     expect(joined!.with_cost).toBe(joined!.n);
+    // Claude cost nothing for the ones whose text was written ahead, and their text is there right away.
+    const ahead = await query<{ written: boolean; at: Date }>(
+      `select occurred_at as at, exists (select 1 from usage_events e where e.request_id = t.request_id and e.operation = 'place_content') as written
+         from traces t where cache = 'miss' and status = 'ok' and model is null order by 1`,
+    );
+    expect(ahead.length).toBeGreaterThan(5);
+    expect(ahead.some((t) => t.written)).toBe(false);
+    expect(ahead[0]!.at.getTime()).toBeGreaterThan(now - AHEAD_DAYS * 86_400_000 - 1000);
+    const week = (await perfSummary(7)).current;
+    expect(week.ahead).toBe(ahead.length);
+    expect(week.p50Ahead).toBeGreaterThan(300);
+    expect(week.p50Ahead).toBeLessThan(1500);
     // Nothing older than 60 days, nothing in the future.
     expect(await one(`select count(*)::int as n from traces where occurred_at < now() - interval '61 days' or occurred_at > now()`)).toEqual({ n: 0 });
 
@@ -97,6 +109,27 @@ describe('trace queries (Performance screen)', () => {
     const withCost = slow.find((r) => r.request_id);
     if (withCost) expect((await traceCost(withCost.request_id!)).length).toBeGreaterThanOrEqual(3);
     expect((await userPerf('u1', 30)).requests).toBeGreaterThan(0);
+  });
+
+  it('counts a guide as new only when Claude wrote it', async () => {
+    await resetDb();
+    const step = (name: string, step: string, durationMs: number) => ({ spanId: name, name, depth: 1, step, startOffsetMs: 300, durationMs, events: [] });
+    const guide = (id: string, durationMs: number, patch: Partial<ApiTrace>): ApiTrace => ({
+      id, occurredAt: new Date().toISOString(), name: 'POST /streamPlaceContent', route: '/streamPlaceContent', status: 'ok', statusCode: 200, durationMs, uid: 'u1', cache: 'miss', spans: [], ...patch,
+    });
+    await insertTraces(pool(), [
+      guide('written', 31_000, { model: 'claude-sonnet-5-6', milestones: { firstWordsMs: 1100, photosMs: 600, firstAudioMs: 6000, guideMs: 27_000 }, spans: [step('write text', 'llm', 26_000)] }),
+      guide('ahead', 12_000, { milestones: { firstWordsMs: 350, photosMs: 600, firstAudioMs: 5500, guideMs: 600 }, spans: [step('firestore.get prepared_guides', 'cache', 30)] }),
+      guide('failed', 900, { status: 'error' }), // before anyone knew where its text would come from
+      guide('saved', 150, { cache: 'hit', milestones: { firstWordsMs: 100, guideMs: 100 } }),
+      guide('no such place', 90, { statusCode: 404 }),
+    ]);
+    expect((await slowTraces(7)).map((t) => [t.trace_id, t.guide])).toEqual([['written', 'new'], ['ahead', 'ahead'], ['saved', 'saved'], ['no such place', null]]);
+    expect((await getTrace('failed'))!.guide).toBe('new');
+    expect((await perfSummary(7)).current).toMatchObject({ generations: 2, ahead: 1, hits: 1, p50Gen: 27_000, p95Gen: 27_000, p50Ahead: 600, p50Hit: 100, firstWords: 1100 });
+    expect(await userPerf('u1', 7)).toMatchObject({ requests: 5, p50: 27_000, p95: 27_000 });
+    expect((await dailyLatency(7)).at(-1)).toMatchObject({ requests: 5, p50: 27_000, p95: 27_000 });
+    expect(await typicalGeneration(7)).toMatchObject({ n: 1, total: 31_000, rows: [{ name: 'write text' }] });
   });
 
   it('lists every kind of request, and keeps small ones out of a guide’s steps', async () => {

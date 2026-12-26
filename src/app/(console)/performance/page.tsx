@@ -12,6 +12,7 @@ import { duration, pct, num, usd, ago, date } from '@/lib/format';
 import { Segmented } from '@/components/Segmented';
 import { PageHead } from '@/components/PageHead';
 import { Delta } from '@/components/Delta';
+import { GuideBadge } from '@/components/GuideBadge';
 import { Person } from '@/components/Person';
 import { LatencyChart } from '@/components/LatencyChart';
 import { Versus, VersusLegend, verdictLine, Waits } from '@/components/Versus';
@@ -75,7 +76,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const typical = await cached(`typical:${days}:${guides.release}`, () => typicalGeneration(days, guides.release));
   const priorOk = prev.generations >= MIN_PRIOR_SAMPLE;
   const errRate = rate(s.errors, s.requests);
-  const hitRate = rate(s.hits, s.hits + s.generations);
+  const there = rate(s.hits + s.ahead, s.hits + s.ahead + s.generations);
   const maxP95 = Math.max(1, ...steps.map((x) => x.p95));
 
   return (
@@ -96,9 +97,9 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <Delta current={s.p95Gen} previous={priorOk ? prev.p95Gen : null} />
         </div>
         <div className="card stat enter" style={i(3)}>
-          <span className="stat-label">Saved guides</span>
-          <span className="stat-value">{hitRate === null ? '—' : pct(hitRate, 0)}</span>
-          <span className="caption">ready in {duration(s.p50Hit)} · {num(s.rejected)} hit a limit</span>
+          <span className="stat-label">Text already there</span>
+          <span className="stat-value">{there === null ? '—' : pct(there, 0)}</span>
+          <span className="caption">{s.ahead ? `saved ${duration(s.p50Hit)} · written ahead ${duration(s.p50Ahead)}` : `saved guides in ${duration(s.p50Hit)}`}</span>
         </div>
         <div className="card stat enter" style={i(4)}>
           <span className="stat-label">Failed requests</span>
@@ -136,10 +137,10 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
           <div className="card fill enter" style={i(6)}>
             <div className="card-head">
               <h2 className="title-3">New guides, day by day</h2>
-              <span className="footnote num">{num(s.requests)} requests · {num(s.generations)} generated</span>
+              <span className="footnote num">{num(s.generations)} written by Claude</span>
             </div>
             <LatencyChart data={daily} releases={releases} />
-            <p className="caption" style={{ marginTop: 10 }}>From the tap reaching the backend until all the text is there.</p>
+            <p className="caption" style={{ marginTop: 10 }}>From the tap reaching the backend until all the text is there{s.ahead ? `. Without the ${num(s.ahead)} whose text was written ahead` : ''}.</p>
           </div>
           <div className="card enter" style={i(6)}>
             <div className="card-head">
@@ -210,7 +211,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       <section className="card section enter" style={i(6)}>
         <div className="card-head">
           <h2 className="title-3">Every kind of request</h2>
-          <span className="footnote">last {days} days</span>
+          <span className="footnote num">last {days} days: {num(s.requests)} requests, {num(s.rejected)} turned away at a limit</span>
         </div>
         <div className="table-wrap">
           <table className="table">
@@ -254,8 +255,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                   <td>
                     {/* Not prefetched: opening a trace is recorded in the audit log. */}
                     <Link className="cell-link" href={`/performance/${t.trace_id}`} prefetch={false} style={{ display: 'block' }}>
-                      {routeLabel(t.route)}{' '}
-                      {t.cache === 'hit' ? <span className="badge">Saved</span> : t.cache === 'miss' ? <span className="badge sub">New</span> : null}
+                      {routeLabel(t.route)}<GuideBadge guide={t.guide} />
                       {t.tier === 'premium' ? <> <span className="badge sub">Premium</span></> : null}
                       <span className="caption mono" style={{ display: 'block' }}>{t.trace_id.slice(0, 12)}… · {t.span_count} spans</span>
                     </Link>

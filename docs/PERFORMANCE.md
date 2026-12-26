@@ -39,7 +39,7 @@ flowchart LR
 
 | Section | Question it answers | Query |
 |---|---|---|
-| Stat tiles | How long until a new guide's text is there (median, p95), how much is served from saved guides, how often do requests fail? | `perfSummary` |
+| Stat tiles | How long until a new guide's text is there (median, p95)? How often is it there already, because the guide is saved or its text was written ahead? How often do requests fail? | `perfSummary` |
 | Before and now: the backend | How much faster is the newest release than the backend before releases were recorded? Per part of a guide, against a goal of 10x. | `guideSpeed` |
 | Before and now: on the phone | The same from a person's side: tap to first words, to photos, to the whole guide, Listen to sound, with network and drawing included. | `appSpeed` |
 | New guides, day by day | Did it change, and when? Daily p95 and median, with a line where a release went live. | `dailyLatency` |
@@ -69,16 +69,24 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
 - The backend reports those moments from release 2.1.0 on. For older traces they are worked out from the
   spans, by the same rules in `milestonesOf()` and in migration 006: a streamed guide's text arrived while
   the AI was writing it, and its photos and narration came with the last message.
-- **10x, or why not.** Each line says whether it is 10 times shorter. If it isn't, and Claude alone needs
-  longer than the goal, it says that: nothing on World Guide's side can go below the time Claude takes
-  for its first word, or for writing the guide. That floor is measured in the same traces.
+- **Texts written ahead have their own lines.** Thousands of guides had their text written before anyone
+  asked. The first person to open one of those places gets it at once, and only the narration is new. Mixed
+  with the guides that Claude writes on the spot, they would make those look faster than they are. They are
+  held against a new guide on the old backend, because that is what this person had to wait for.
+- **10x, or why not.** Each line says whether it is 10 times shorter. If it isn't, and Claude or the voice alone
+  needs longer than the goal, it says that: nothing on World Guide's side can go below the time Claude takes
+  for its first word or for writing the guide, or the voice for the first sentences. These floors are measured
+  in the same traces.
 - Fewer than 20 requests on the new release: no verdict yet.
 - On the phone, a guide it already had and one it had to ask for are separate lines. Mixed, a week with
   more of the first would look like faster code.
 
 ### Definitions
 
-- **New guide** = cache miss (`wg.cache = miss`). Percentiles use successful ones only, so a model
+- **Saved** = the guide was there already (`wg.cache = hit`).
+- **Written ahead** = there was no guide yet, but its text was waiting (`wg.cache = miss`, and the trace names no
+  `model`). Claude isn't asked, so such a guide has no Claude row in `usage_events` either.
+- **New** = every other cache miss: Claude wrote the text. Percentiles use successful ones only, so a model
   timeout shows up as a failure, not as a latency spike.
 - **Failed** = the root span has `ERROR` status (5xx, or a streamed request whose generation
   failed after the 200). A best-effort step can fail without failing the request: Wikipedia
@@ -208,7 +216,8 @@ are made up like the rest, and the public demo doesn't store what its visitors' 
 counts and cost. It also adds saved guides, free-tier rejections, Wikipedia timeouts, ElevenLabs
 429s, failed model calls, the small requests behind the map, and a two-day "the model was slow" incident
 about 11 days ago that shows on the latency chart. The last 8 days run on release 2.1.0, so there is a
-before and a now. How long each step takes is made up, but near what World Guide measured.
+before and a now, and since 6 days ago some guides have a text that was written ahead. How long each step takes
+is made up, but near what World Guide measured.
 
 For a demo database that was seeded before tracing existed:
 
@@ -224,10 +233,10 @@ paid calls that come with them an id that starts with `demo-trace-`. That is wha
 ## Tests
 
 - `tests/traces.test.ts`: real traces captured from the backend in the Firebase emulator
-  (`tests/fixtures/traces.json`) go through sync and every query; demo traces line up with cost;
-  masking of uids and place ids; duration formatting.
-- `tests/speed.test.ts`: before and now, the verdicts and their floors, phone timings by cache, and what
-  a browser may report about a page.
+  (`tests/fixtures/traces.json`) go through sync and every query; demo traces line up with cost; a guide
+  whose text was written ahead never counts as a new one; masking of uids and place ids; duration formatting.
+- `tests/speed.test.ts`: before and now, the verdicts and their floors, texts written ahead on their own lines,
+  phone timings by cache, and what a browser may report about a page.
 - `tests/sync.test.ts`: paging and idempotency of every stream, the moments worked out for older traces
   (the code and the migration agree), anonymisation on account delete, forgetting after 30 days, and a
   backend without a stream not failing the sync.

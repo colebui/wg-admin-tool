@@ -25,7 +25,7 @@ export const SPAN_LABEL: Record<string, string> = {
   'metering.request': 'Free-tier check',
   'metering.generation': 'Daily limit check',
   'firestore.get places': 'Guide cache lookup',
-  'firestore.get prepared_guides': 'Prepared text lookup',
+  'firestore.get prepared_guides': 'Prepared text',
   'firestore.set places': 'Save guide to cache',
   'photos.backfill': 'Photos looked up again',
   'firestore.getAll places': 'Saved guides lookup',
@@ -47,7 +47,7 @@ const ROUTE_LABEL: Record<string, string> = {
   '/walkHighlights': 'Walk mode favorites',
   '/walkNearby': 'Walk mode popular places',
   '/walkReport': 'Walk mode totals',
-  '/writeAhead': 'Guide written ahead',
+  '/writeAhead': 'Guide an admin had made',
 };
 /** The requests that write or fetch a guide. */
 const GUIDE_ROUTES = ['/streamPlaceContent', '/getPlaceContent'];
@@ -57,6 +57,15 @@ export const routeLabel = (route: string | null) =>
 
 /** Below this many generations in the prior window, a "vs prior" comparison is noise. */
 export const MIN_PRIOR_SAMPLE = 20;
+
+/**
+ * Where a guide's text came from: it was "saved", Claude wrote it as a "new" one, or it had been written "ahead" and
+ * waited for the first person to open the place (guide.prepare in the backend's log). Then only the narration is new.
+ */
+export type GuideText = 'saved' | 'ahead' | 'new';
+export const GUIDE_TEXT_LABEL: Record<GuideText, string> = { saved: 'Saved', ahead: 'Written ahead', new: 'New' };
+/** SQL for it. The backend says "miss" for the last two, and names the model whenever one wrote the text. Null for other requests. */
+export const GUIDE_TEXT = `case when cache = 'hit' then 'saved' when cache = 'miss' and model is null and complete_ms is not null then 'ahead' when cache = 'miss' then 'new' end`;
 
 export const stepOrder = (s: string | null) => {
   const i = STEPS.indexOf(s as Step);
@@ -70,11 +79,13 @@ export interface PerfSummary {
   requests: number;
   generations: number;
   hits: number;
+  ahead: number;
   errors: number;
   rejected: number;
   p50Gen: number | null;
   p95Gen: number | null;
   p50Hit: number | null;
+  p50Ahead: number | null;
   firstWords: number | null; // median time to the first words of a new guide
 }
 
@@ -84,15 +95,17 @@ const READY = 'coalesce(complete_ms, duration_ms)';
 async function summaryFor(start: Date, end: Date): Promise<PerfSummary> {
   const row = await one<PerfSummary>(
     `select count(*)::int as "requests",
-            count(*) filter (where cache = 'miss')::int as "generations",
-            count(*) filter (where cache = 'hit')::int as "hits",
+            count(*) filter (where guide = 'new')::int as "generations",
+            count(*) filter (where guide = 'saved')::int as "hits",
+            count(*) filter (where guide = 'ahead')::int as "ahead",
             count(*) filter (where status = 'error')::int as "errors",
             count(*) filter (where status_code = any($3::int[]))::int as "rejected",
-            percentile_cont(0.5) within group (order by ${READY}) filter (where cache = 'miss' and status = 'ok') as "p50Gen",
-            percentile_cont(0.95) within group (order by ${READY}) filter (where cache = 'miss' and status = 'ok') as "p95Gen",
-            percentile_cont(0.5) within group (order by ${READY}) filter (where cache = 'hit' and status = 'ok') as "p50Hit",
-            percentile_cont(0.5) within group (order by first_words_ms) filter (where cache = 'miss' and status = 'ok') as "firstWords"
-       from traces where occurred_at >= $1 and occurred_at < $2`,
+            percentile_cont(0.5) within group (order by ${READY}) filter (where guide = 'new' and status = 'ok') as "p50Gen",
+            percentile_cont(0.95) within group (order by ${READY}) filter (where guide = 'new' and status = 'ok') as "p95Gen",
+            percentile_cont(0.5) within group (order by ${READY}) filter (where guide = 'saved' and status = 'ok') as "p50Hit",
+            percentile_cont(0.5) within group (order by complete_ms) filter (where guide = 'ahead') as "p50Ahead",
+            percentile_cont(0.5) within group (order by first_words_ms) filter (where guide = 'new' and status = 'ok') as "firstWords"
+       from traces cross join lateral (select ${GUIDE_TEXT} as guide) g where occurred_at >= $1 and occurred_at < $2`,
     [start, end, REJECTED_CODES],
   );
   return row!;
@@ -170,7 +183,7 @@ export interface Anatomy {
 }
 
 /**
- * A typical successful guide generation: median start and duration of each step span, so the
+ * A typical guide that Claude wrote: median start and duration of each step span, so the
  * page can draw one representative waterfall (and show what runs in parallel). Uses only guides of
  * `release` once there are enough of them: the average of two ways of working is neither.
  */
@@ -178,7 +191,7 @@ export async function typicalGeneration(days: number, release: string | null = n
   const { start } = windows(days);
   const base = await one<{ n: number; total: number | null }>(
     `select count(*)::int as n, percentile_cont(0.5) within group (order by duration_ms) as total
-       from traces where occurred_at >= $1 and cache = 'miss' and status = 'ok' and ($2::text is null or service_release = $2)`,
+       from traces where occurred_at >= $1 and ${GUIDE_TEXT} = 'new' and status = 'ok' and ($2::text is null or service_release = $2)`,
     [start, release],
   );
   if (release && (base?.n ?? 0) < MIN_PRIOR_SAMPLE) return typicalGeneration(days);
@@ -191,7 +204,7 @@ export async function typicalGeneration(days: number, release: string | null = n
             count(distinct x.trace_id)::float8 / $2 as share
        from (select s.*, g.grp, row_number() over (partition by s.trace_id, g.grp order by s.start_offset_ms) as nth
                from trace_spans s join traces t using (trace_id) cross join lateral (select case when s.step in ('llm', 'tts') then s.step else s.name end as grp) g
-              where t.occurred_at >= $1 and t.cache = 'miss' and t.status = 'ok' and s.depth = 1 and ($3::text is null or t.service_release = $3)) x
+              where t.occurred_at >= $1 and ${GUIDE_TEXT} = 'new' and t.status = 'ok' and s.depth = 1 and ($3::text is null or t.service_release = $3)) x
       group by x.step, x.grp, x.nth
      having count(distinct x.trace_id)::float8 / $2 >= 0.2
       order by start`,
@@ -215,14 +228,14 @@ export interface DailyLatency {
   errors: number;
 }
 
-/** Per day: p50 / p95 of successful generations, plus request and error counts. */
+/** Per day: p50 / p95 of the guides that Claude wrote, plus request and error counts. */
 export async function dailyLatency(days: number): Promise<DailyLatency[]> {
   const { start, end } = windows(days);
   return query<DailyLatency>(
     `with d as (select generate_series($1::timestamptz, $2::timestamptz - interval '24 hours', interval '24 hours') as day)
      select to_char(d.day at time zone 'UTC', 'YYYY-MM-DD') as day,
-            percentile_cont(0.5) within group (order by ${READY}) filter (where t.cache = 'miss' and t.status = 'ok') as p50,
-            percentile_cont(0.95) within group (order by ${READY}) filter (where t.cache = 'miss' and t.status = 'ok') as p95,
+            percentile_cont(0.5) within group (order by ${READY}) filter (where ${GUIDE_TEXT} = 'new' and t.status = 'ok') as p50,
+            percentile_cont(0.95) within group (order by ${READY}) filter (where ${GUIDE_TEXT} = 'new' and t.status = 'ok') as p95,
             count(t.trace_id)::int as requests,
             count(t.trace_id) filter (where t.status = 'error')::int as errors
        from d left join traces t on t.occurred_at >= d.day and t.occurred_at < d.day + interval '24 hours'
@@ -269,6 +282,7 @@ export interface TraceRow {
   request_id: string | null;
   place_id: string | null;
   cache: 'hit' | 'miss' | null;
+  guide: GuideText | null;
   tier: string | null;
   model: string | null;
   span_count: number;
@@ -287,7 +301,7 @@ export interface TraceRow {
   cost: number | null;
 }
 
-const TRACE_COLS = `t.*, u.email, u.display_name, u.is_anonymous,
+const TRACE_COLS = `t.*, ${GUIDE_TEXT} as guide, u.email, u.display_name, u.is_anonymous,
   (select sum(e.cost_usd)::float8 from usage_events e where t.request_id is not null and e.request_id = t.request_id) as cost`;
 
 /** Slowest successful requests, or the latest failed ones, in the window; optionally for one user. */
@@ -351,8 +365,8 @@ export async function userPerf(uid: string, days = 30) {
   const { start } = windows(days);
   return (await one<{ requests: number; errors: number; p50: number | null; p95: number | null }>(
     `select count(*)::int as requests, count(*) filter (where status = 'error')::int as errors,
-            percentile_cont(0.5) within group (order by ${READY}) filter (where cache = 'miss' and status = 'ok') as p50,
-            percentile_cont(0.95) within group (order by ${READY}) filter (where cache = 'miss' and status = 'ok') as p95
+            percentile_cont(0.5) within group (order by ${READY}) filter (where ${GUIDE_TEXT} = 'new' and status = 'ok') as p50,
+            percentile_cont(0.95) within group (order by ${READY}) filter (where ${GUIDE_TEXT} = 'new' and status = 'ok') as p95
        from traces where uid = $1 and occurred_at >= $2`,
     [uid, start],
   ))!;

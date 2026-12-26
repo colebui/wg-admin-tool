@@ -9,6 +9,7 @@ import { maskJson } from '@/lib/mask';
 import { Sensitive } from '@/components/Sensitive';
 import { Person } from '@/components/Person';
 import { FastLink } from '@/components/FastLink';
+import { GuideBadge } from '@/components/GuideBadge';
 import { Waterfall } from '@/components/Waterfall';
 import { TraceStatus } from '@/components/TraceStatus';
 import { IconBack } from '@/components/Icons';
@@ -77,7 +78,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
   const [spans, cost] = await Promise.all([traceSpans(id), trace.request_id ? traceCost(trace.request_id) : Promise.resolve([])]);
   const p = session.privacy;
   const reader = [['First words', trace.first_words_ms], ['Photos', trace.photos_ms], ['Narration can start', trace.first_audio_ms], ['All the text', trace.complete_ms]] as const;
-  const milestones = trace.cache !== 'hit' ? reader.filter(([, ms]) => ms !== null).toSorted(([, a], [, b]) => a! - b!) : []; // a saved guide comes in one go
+  const milestones = trace.guide !== 'saved' ? reader.filter(([, ms]) => ms !== null).toSorted(([, a], [, b]) => a! - b!) : []; // a saved guide comes in one go
   const failed = spans.filter((s) => s.status === 'error' && s.depth > 0);
   const totalCost = cost.reduce((a, c) => a + c.cost_usd, 0);
 
@@ -88,8 +89,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
       <section className="card enter" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 240 }}>
           <h1 className="title-2">
-            {routeLabel(trace.route)}{' '}
-            {trace.cache === 'hit' ? <span className="badge">Saved</span> : trace.cache === 'miss' ? <span className="badge sub">New</span> : null}
+            {routeLabel(trace.route)}<GuideBadge guide={trace.guide} />
           </h1>
           <p className="caption" style={{ marginTop: 4 }}>
             <span className="mono">{trace.name}</span> · {dateTime(trace.occurred_at)} · trace <span className="mono">{trace.trace_id}</span>
@@ -105,7 +105,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
         <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}>
           <span className="stat-label">Duration</span>
           <span className="stat-value">{duration(trace.duration_ms)}</span>
-          <span className="caption">{trace.cache === 'hit' && trace.complete_ms !== null ? `the reader had it after ${duration(trace.complete_ms)}` : `${num(trace.span_count)} spans`}</span>
+          <span className="caption">{trace.guide === 'saved' && trace.complete_ms !== null ? `the reader had it after ${duration(trace.complete_ms)}` : `${num(trace.span_count)} spans`}</span>
         </div>
         <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}>
           <span className="stat-label">Cost</span>
@@ -115,7 +115,7 @@ export default async function TracePage({ params }: { params: Promise<{ traceId:
         <div className="card stat enter" style={{ '--i': 3 } as CSSProperties}>
           <span className="stat-label">Model</span>
           <span className="stat-value" style={{ fontSize: '1.25rem' }}>{trace.model ?? '—'}</span>
-          <span className="caption">{trace.tier ? `${trace.tier} narration` : 'no generation'}</span>
+          <span className="caption">{trace.guide === 'ahead' ? 'text written ahead, ' : ''}{trace.tier ? `${trace.tier} narration` : 'no generation'}</span>
         </div>
         <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}>
           <span className="stat-label">User</span>

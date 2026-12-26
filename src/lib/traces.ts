@@ -25,6 +25,7 @@ export const SPAN_LABEL: Record<string, string> = {
   'metering.request': 'Free-tier check',
   'metering.generation': 'Daily limit check',
   'firestore.get places': 'Guide cache lookup',
+  'firestore.get prepared_guides': 'Prepared text lookup',
   'firestore.set places': 'Save guide to cache',
   'photos.backfill': 'Photos looked up again',
   'firestore.getAll places': 'Saved guides lookup',

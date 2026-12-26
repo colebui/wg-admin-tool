@@ -38,6 +38,20 @@ describe('what a guide costs', () => {
     // The same on a person's own page.
     expect(await userTotals('u1')).toMatchObject({ guides: 1, guide_cost: expect.closeTo(0.07, 6), lifetime: expect.closeTo(0.47, 6) });
   });
+
+  it('counts a guide whose text was written ahead, and one that an admin had written', async () => {
+    await query(`insert into app_users (uid) values ('u1')`);
+    const lookup = (patch: Partial<UsageRow>) => call({ provider: 'google', model: 'places-details-enterprise', operation: 'place_details', cost: 0.02, ...patch });
+    const narration = (patch: Partial<UsageRow>) => call({ provider: 'elevenlabs', model: 'eleven_multilingual_v2', operation: 'tts', cost: 0.3, ...patch });
+    await insertUsageRows(pool(), [
+      lookup({ requestId: 'ahead' }), narration({ requestId: 'ahead' }),
+      lookup({ requestId: 'admin', uid: 'system' }), call({ requestId: 'admin', uid: 'system', cost: 0.08 }), narration({ requestId: 'admin', uid: 'system' }),
+      lookup({ requestId: 'venue', uid: 'system' }), call({ requestId: 'venue', uid: 'system', operation: 'event_discovery', cost: 0.1 }),
+    ]);
+    expect(await spendSummary(7)).toMatchObject({ guides: 2, guideCost: expect.closeTo(0.72, 6), cost: expect.closeTo(0.84, 6) });
+    expect(await userTotals('u1')).toMatchObject({ guides: 1, guide_cost: expect.closeTo(0.32, 6), last_guide_at: expect.any(Date) });
+    expect((await topUsers(7))[0]).toMatchObject({ uid: 'u1', guides: 1 });
+  });
 });
 
 describe('the days a figure covers', () => {

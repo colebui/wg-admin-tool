@@ -99,11 +99,12 @@ describe('measured from real requests', () => {
     // One release: nothing to compare with yet.
     expect(await appSpeed()).toMatchObject({ release: '1.1.0', previous: null, rows: [{ key: 'tap_to_first_words:miss', before: null, now: { n: 20, p50: 900 }, factor: null }] });
 
-    await insertTimings(pool(), [...twenty('b', '1.2.0', 600, 'miss', 4), ...twenty('c', '1.2.0', 40, 'hit', 3), ...twenty('d', '1.2.0', 700, null, 2)]);
+    await insertTimings(pool(), [...twenty('b', '1.2.0', 600, 'miss', 4), ...twenty('c', '1.2.0', 40, 'hit', 3), ...twenty('d', '1.2.0', 700, null, 2), { ...timing('e', '1.2.0', 300, null, 1), cache: 'hit' }]);
     const speed = await appSpeed();
     expect(speed).toMatchObject({ release: '1.2.0', previous: '1.1.0' });
     expect(speed.rows.map((r) => [r.label, r.detail, r.before?.p50 ?? null, r.now?.p50 ?? null])).toEqual([
       ['Open the app, see pins', undefined, null, 700],
+      ['Open the app, see pins', 'already running', null, 300],
       ['Tap a place, first words', 'already on the phone', null, 40],
       ['Tap a place, first words', 'not on the phone yet', 900, 600],
     ]);

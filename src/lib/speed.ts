@@ -195,11 +195,13 @@ export async function appSpeed(days = 90): Promise<AppSpeed> {
     const r = rel === null ? undefined : stats.find((s) => s.release === rel && s.key === key);
     return r ? { n: r.n, p50: r.p50, p95: r.p95 } : null;
   };
-  const had = (cache: string | null) => (cache === 'hit' ? 'already on the phone' : cache === 'miss' ? 'not on the phone yet' : undefined);
+  // For opening the app, a "hit" is an app that iOS had already started, for Walk mode for example.
+  const had = ({ action, cache }: { action: string; cache: string | null }) =>
+    cache === 'hit' ? (action === 'launch_to_pins' ? 'already running' : 'already on the phone') : cache === 'miss' ? 'not on the phone yet' : undefined;
   return {
     release: newest || null,
     previous: oldest,
-    rows: kinds.map((k) => ({ ...compare(k.key, ACTIONS[k.action] ?? readable(k.action), find(oldest, k.key), find(newest, k.key), null), detail: had(k.cache) })).filter((r) => r.before || r.now),
+    rows: kinds.map((k) => ({ ...compare(k.key, ACTIONS[k.action] ?? readable(k.action), find(oldest, k.key), find(newest, k.key), null), detail: had(k) })).filter((r) => r.before || r.now),
   };
 }
 

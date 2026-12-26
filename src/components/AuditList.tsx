@@ -1,6 +1,6 @@
 'use client';
 import { Fragment, useState } from 'react';
-import { IconBook, IconChevron, IconCompass, IconEyeSlash, IconGear, IconKey, IconList, IconLock, IconPerson, IconRefresh, IconShield, IconUsers, IconWarning } from './Icons';
+import { IconBook, IconChevron, IconCoin, IconCompass, IconEyeSlash, IconGear, IconKey, IconList, IconLock, IconPerson, IconRefresh, IconShield, IconUsers, IconWarning } from './Icons';
 
 /** One entry, already masked and put into words on the server. */
 export interface AuditItem {
@@ -17,9 +17,9 @@ export interface AuditItem {
 }
 
 const ICON: [string, typeof IconList][] = [
-  ['scim.group', IconUsers], ['group.', IconUsers], ['scim.', IconShield], ['admin.', IconShield], ['token.', IconKey], ['auth.', IconPerson], ['appuser.', IconPerson],
+  ['scim.group', IconUsers], ['group.', IconUsers], ['scim.', IconShield], ['admin.', IconShield], ['token.', IconKey], ['auth.', IconPerson], ['appuser.limit', IconCoin], ['appuser.', IconPerson],
   ['access.', IconLock], ['sync.', IconRefresh], ['privacy.', IconEyeSlash], ['event.', IconCompass], ['guide.', IconBook], ['settings.', IconGear],
-  ['budget.', IconWarning], ['account.', IconPerson], ['trial.', IconPerson], ['subscription.', IconPerson],
+  ['budget.', IconWarning], ['tokens.', IconCoin], ['account.', IconPerson], ['trial.', IconPerson], ['subscription.', IconPerson],
 ];
 
 function Entry({ e }: { e: AuditItem }) {

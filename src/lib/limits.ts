@@ -43,9 +43,9 @@ export function parseLimits(body: unknown): { ai: Purse; google: Purse } | null 
 }
 
 /** Made up, like everything else in the demo. What was spent against them is the demo's own usage. */
-export const DEMO_LIMITS = { ai: { day: 18, month: 400 }, google: { day: 20, month: 200 } };
+export const DEMO_LIMITS = { ai: { day: 28, month: 500 }, google: { day: 20, month: 200 } };
 /** Google gives away this many calls of each kind a month. A kind is the last word of a model's name. */
-const FREE_CALLS = { essentials: 10_000, pro: 5_000, enterprise: 1_000 };
+export const FREE_CALLS = { essentials: 10_000, pro: 5_000, enterprise: 1_000 };
 
 async function demoLimits(): Promise<Limits> {
   const row = await one<{ aiDay: number; aiMonth: number; googleDay: number; googleMonth: number }>(

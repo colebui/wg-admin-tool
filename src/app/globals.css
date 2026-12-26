@@ -548,6 +548,23 @@ dialog.finder[open] { animation: finder-in 180ms var(--ease-ios) both; }
 .row-detail > .wide { grid-column: 1 / -1; }
 /* Names with a number each, none of them torn apart. */
 .names { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+
+/* ---------- Tokens ---------- */
+.token-row .chev { flex: none; width: 14px; height: 14px; color: var(--faint); }
+.token-use { flex: none; width: 170px; display: grid; gap: 5px; }
+.token-use.small { width: 84px; }
+.token-use > .caption { text-align: right; }
+.prices { display: grid; margin: 0; font-size: 0.875rem; }
+.prices > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 9px 0; }
+.prices > div + div { border-top: 1px solid var(--line); }
+.prices dt .caption { display: block; margin-top: 1px; }
+.prices dd { margin: 0; font-family: var(--round); font-size: 1.0625rem; font-weight: 700; }
+/* What the rows above add up to. */
+.table tfoot td { border-top: 1px solid var(--line); font-weight: 600; }
+@media (max-width: 640px) {
+  .token-row { flex-wrap: wrap; }
+  .token-row .token-use { order: 1; width: auto; flex: 1 0 calc(100% - 46px); margin-left: 44px; }
+}
 @media (max-width: 760px) {
   .hot-row { grid-template-columns: 22px minmax(0, 1fr) auto; gap: 6px 12px; }
   .hot-row .hot-spark, .hot-row .chev { display: none; }

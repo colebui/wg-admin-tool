@@ -1,7 +1,7 @@
 // Seeds a realistic demo dataset: admins + Entra-style groups, ~50 World Guide users,
 // 90 days of usage priced with the backend's real price table, app audit events, traces,
-// trending places, events, walking alerts and a console audit history. Every person, venue
-// and number is fictional.
+// trending places, events, walking alerts, everyone's tokens and a console audit history. Every
+// person, venue and number is fictional.
 import './env';
 import { changeData, pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
@@ -14,6 +14,7 @@ import { ADMINS, FIRST, LAST } from './demo-people';
 import { seedDiscover } from './discover-gen';
 import { generateUsage, helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
 import { isMain } from './main';
+import { keepWithinLimits, LIMIT, RAISED, seedTokens } from './token-gen';
 import { AHEAD_DAYS, FAST_DAYS, seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
@@ -95,22 +96,24 @@ export async function seedDemo({ log = console.log } = {}) {
       ? Array.from({ length: Math.min(5, int(0, 6)) }, (_, d) => new Date(now - (d * 3 + 1) * 86_400_000).toISOString().slice(0, 10))
       : [];
     await db.query(
-      `insert into app_users (uid, email, display_name, providers, is_anonymous, plan, used_days, created_at, last_sign_in_at, monthly_budget_usd)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      `insert into app_users (uid, email, display_name, providers, is_anonymous, plan, used_days, created_at, last_sign_in_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       [uid, anonymous ? null : `${first.toLowerCase()}.${last.toLowerCase()}${int(1, 99)}@${pick(DOMAINS)}`,
         anonymous ? null : i === 5 ? `${first} 🌊` : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
-        plan, usedDays, new Date(now - joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000),
-        plan === 'subscriber' && rand() < 0.5 ? pick([5, 10, 15]) : null],
+        plan, usedDays, new Date(now - joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000)],
     );
     users.push({ uid, weight, plan, joined, premiumShare: plan === 'subscriber' ? 0.45 : 0.12 });
   }
 
   // ---------- 90 days of usage ----------
-  const usage = await insertUsageRows(db, generateUsage(users, rand, { now, aheadFrom: now - AHEAD_DAYS * 86_400_000 }));
+  const deleted = users.find((u) => u.plan === 'free' && u.weight < 0.2)!;
+  const calls = generateUsage(users, rand, { now, aheadFrom: now - AHEAD_DAYS * 86_400_000 });
+  const heaviest = keepWithinLimits(calls, users.filter((u) => u !== deleted), now);
+  const usage = await insertUsageRows(db, calls);
   log(`seeded ${usage} usage events for ${users.length} app users`);
 
   // ---------- World Guide's own audit trail ----------
-  const deleted = users.find((u) => u.plan === 'free' && u.weight < 0.2)!;
+  const raised = { limitUsd: RAISED.limit / 100, previousLimitUsd: LIMIT / 100, reason: 'Tries out new cities for us' };
   const appAudit = [
     ...users.filter((u) => u.plan === 'subscriber').slice(0, 6).map((u) => ({
       action: 'subscription.update', actor: { type: 'system', id: 'revenuecat' }, uid: u.uid, source: 'revenuecat',
@@ -120,6 +123,7 @@ export async function seedDemo({ log = console.log } = {}) {
       action: 'trial.reset', actor: { type: 'admin', id: adminIds.editor!, email: 'jordan.patel@contoso-travel.example' }, uid: u.uid,
       source: 'admin_api', details: { previousUsedDays: ['2026-11-02', '2026-11-04', '2026-11-05', '2026-11-08', '2026-11-09'], reason: 'Support ticket' }, ago: int(3, 40),
     })),
+    { action: 'tokens.limit', actor: { type: 'admin', id: adminIds.editor!, email: 'jordan.patel@contoso-travel.example' }, uid: heaviest, source: 'admin_api', details: raised, ago: RAISED.daysAgo },
     { action: 'account.delete', actor: { type: 'user', id: deleted.uid }, uid: deleted.uid, source: 'app', details: { listsDeleted: 2, usageRowsAnonymized: 0 }, ago: 2 },
   ];
   for (const e of appAudit) {
@@ -135,13 +139,16 @@ export async function seedDemo({ log = console.log } = {}) {
 
   // ---------- 60 days of OpenTelemetry traces, matching the usage above (tracing "shipped" later) ----------
   const traceCount = await seedDemoTraces(db, { now });
-  await forgetOldTraces(db); // as every sync does
   log(`seeded ${traceCount} traces`);
 
   // ---------- Trending places, events, walking alerts, jobs and timings ----------
   const discover = await seedDiscover(db, { now });
   await setSetting('elevenlabs_credits', { monthly: 2_000_000, resetDay: 9 }, db);
   log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
+
+  // ---------- Everyone's tokens, from all of the above, and then what every sync does ----------
+  log(`seeded ${await seedTokens(db, { now, raised: heaviest })} months of tokens`);
+  await forgetOldTraces(db);
 
   // What the backend writes down once the limits exist: an event an editor hid, texts that were written ahead, and
   // how close each day came to a limit.
@@ -156,7 +163,8 @@ export async function seedDemo({ log = console.log } = {}) {
     const at = handedIn - (BATCHES.length - n) * 60_000;
     // A hundred at a time, as the backend takes them, and then what it made.
     for (let i = 0; i * 100 < guides; i++) await appLog(randomUUID(), new Date(at + i * 2000), 'guide.prepare', byJordan, 'admin_api', { count: Math.min(100, guides - i * 100) });
-    const costUsd = Math.round((guides + b.leftOut + b.failed) * price.sonnet(3250, 0, 750) * 5e3) / 1e4; // a batch pays half
+    const each = price.sonnet(10_500, 0, 750) / 2 + price.webSearch(3); // a batch pays half for Claude, and all of it for searches
+    const costUsd = Math.round((guides + b.leftOut + b.failed) * each * 1e4) / 1e4;
     await appLog(randomUUID(), new Date(at + 20_000), 'guide.batch', byJordan, 'admin_api', { batch: b.id, count: guides, costUsd });
     const endedAt = handedIn - (BATCHES.length - n) * 40 * 60_000;
     await upsertGuideBatches(db, [{
@@ -168,11 +176,12 @@ export async function seedDemo({ log = console.log } = {}) {
   const own = helpers(rng(20261226));
   for (let i = 0; i < 5; i++) {
     const at = new Date(now - 3 * 86_400_000 - (5 - i) * 4 * 60_000);
-    const [inputTokens, outputTokens, characters] = [own.int(3000, 4200), own.int(820, 980), own.int(2300, 2900)];
+    const [inputTokens, outputTokens, characters] = [own.int(9000, 13_000), own.int(820, 980), own.int(2900, 4000)];
     const call = { uid: 'system', placeId: `ChIJ${randomUUID().replaceAll('-', '').slice(0, 23)}`, requestId: randomUUID(), tier: 'premium', requests: 1 };
     const paid: UsageRow[] = [
       { ...call, at, provider: 'google', model: 'places-details-enterprise', operation: 'place_details', cost: price.placeDetails(1) },
       { ...call, at, provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'place_content', inputTokens, outputTokens, cost: price.sonnet(inputTokens, 0, outputTokens) },
+      { ...call, at, provider: 'anthropic', model: 'web-search', operation: 'place_content', requests: 5, cost: price.webSearch(5) },
       { ...call, at, provider: 'elevenlabs', model: 'eleven_multilingual_v2', operation: 'tts', characters, cost: price.eleven(characters) },
     ];
     await insertUsageRows(db, paid);
@@ -211,7 +220,7 @@ export async function seedDemo({ log = console.log } = {}) {
     ...groups.filter((g) => g.role).map((g, i) => ({
       ago: 59 * 24 - i, entry: { ...admin('owner', 'Avery Chen'), action: 'group.role.update', targetType: 'group', targetName: g.name, details: { from: null, to: g.role } },
     })),
-    { ago: 30 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.budget.update', targetType: 'app_user', targetId: users[0]!.uid, details: { from: null, to: 10 } } },
+    { ago: RAISED.daysAgo * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.limit.update', targetType: 'app_user', targetId: heaviest, details: { from: raised.previousLimitUsd, to: raised.limitUsd, reason: raised.reason } } },
     { ago: 21 * 24, entry: { ...admin('viewer', 'Sam Rivera'), action: 'access.denied', outcome: 'denied', targetType: 'permission', targetId: 'audit:read', details: { where: '/audit', role: 'viewer' } } },
     { ago: 14 * 24, entry: { actorType: 'scim', actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.user.deactivate', targetType: 'admin', targetId: adminIds.a4!, targetName: 'Taylor Brooks', details: { method: 'PATCH', changed: ['active'] } } },
     { ago: 12 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.trial.reset', outcome: 'failure', targetType: 'app_user', targetId: users[5]!.uid, details: { error: refusedReset } } },

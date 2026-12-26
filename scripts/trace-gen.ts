@@ -216,9 +216,9 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
   const voice = (premium: boolean) =>
     premium ? { provider: 'elevenlabs', model: 'eleven_multilingual_v2', host: 'api.elevenlabs.io', path: '/v1/text-to-speech/r1KmysJdVYZjJCm4mL3b', atOnce: 3 }
       : { provider: 'openai', model: 'tts-1-hd', host: 'api.openai.com', path: '/v1/audio/speech', atOnce: 6 };
-  const speech = (characters: number) => 420 + characters * between(3.6, 5.8);
+  const speech = (characters: number) => 420 + characters * between(2.4, 3.8);
   /** One piece of a narration. The standard voice takes about four seconds, however little it says. */
-  const piece = (premium: boolean, characters: number) => (premium ? speech(characters) : between(2900, 4300) + characters * between(1.6, 3.2));
+  const piece = (premium: boolean, characters: number) => (premium ? speech(characters) : between(2900, 4300) + characters * between(1, 2));
   const narration = (q: Request, v: ReturnType<typeof voice>, start: number, characters: number, chunks: number) =>
     q.add({
       name: `text_to_speech ${v.model}`, step: 'tts', start, duration: 0,

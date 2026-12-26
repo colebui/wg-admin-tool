@@ -34,7 +34,7 @@ const LOGS = {
       { value: 'trace.', label: 'Traces opened' },
       { value: 'event.', label: 'Local events' },
       { value: 'settings.', label: 'Dashboard settings' },
-      { value: 'token.', label: 'Tokens' },
+      { value: 'token.', label: 'SCIM tokens' },
       { value: 'privacy.', label: 'Privacy mode' },
       { value: 'access.', label: 'Access denied' },
       { value: 'sync.', label: 'Sync' },
@@ -43,7 +43,7 @@ const LOGS = {
   },
   app: {
     label: 'World Guide',
-    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events, guides made by hand and spending limits.',
+    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events, guides made by hand, and limits: World Guide’s own and people’s.',
     search: 'Search action, uid or event',
     masked: 'Search action, uid or event',
     categories: [
@@ -54,6 +54,7 @@ const LOGS = {
       { value: 'event.', label: 'Local events' },
       { value: 'guide.', label: 'Manual guides' },
       { value: 'budget.', label: 'Spending limits' },
+      { value: 'tokens.', label: 'People’s token limits' },
     ],
   },
 } as const satisfies Record<string, { label: string; about: string; search: string; masked: string; categories: readonly Category[] }>;

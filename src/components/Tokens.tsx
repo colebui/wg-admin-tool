@@ -1,0 +1,65 @@
+import { limitState } from '@/lib/limits';
+import { num, usd } from '@/lib/format';
+import type { ActionUse } from '@/lib/token-use';
+import { IconWarning } from './Icons';
+
+/** Tokens are whole numbers to read. A real cost past the usual price adds parts of one. */
+export const tokenCount = (n: number) => num(Math.round(n));
+/** "$20" for a round amount, "$12.50" for any other. */
+export const dollars = (n: number) => usd(n).replace(/\.00$/, '');
+
+interface Use {
+  used: number;
+  limit: number;
+}
+const stateOf = ({ used, limit }: Use) => limitState({ spent: used, limit });
+const shareOf = ({ used, limit }: Use) => (limit ? used / limit : 1);
+
+/** How much of a month's tokens someone used. */
+export function TokenMeter(use: Use) {
+  const state = stateOf(use);
+  const share = shareOf(use);
+  return (
+    <div className={`meter ${state === 'reached' ? 'bad' : state === 'near' ? 'warn' : ''}`} role="img" aria-label={`${Math.round(share * 100)}% of this month’s tokens used`}>
+      <span style={{ width: `${Math.min(100, share * 100)}%` }} />
+    </div>
+  );
+}
+
+/** Only for those who are at their limit or close to it. */
+export function TokenBadge(use: Use) {
+  const state = stateOf(use);
+  if (state === 'fine') return null;
+  return <span className={`badge ${state === 'reached' ? 'bad' : 'warn'}`}><IconWarning /> {state === 'reached' ? 'Limit reached' : 'Close to the limit'}</span>;
+}
+
+/** What someone, or everyone, got for their tokens: how much of it was new, and how much was there already. */
+export function AnswersTable({ rows, used }: { rows: ActionUse[]; used: number }) {
+  const sum = (key: 'new' | 'saved' | 'tokens' | 'cost' | 'savedCost') => rows.reduce((a, r) => a + r[key], 0);
+  const beyond = Math.round(used - sum('tokens'));
+  return (
+    <>
+      <div className="table-wrap">
+        <table className="table">
+          <thead><tr><th>What</th><th className="r">New</th><th className="r">Saved</th><th className="r">Tokens</th><th className="r">Cost us</th><th className="r">Saved ones would have cost</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.action}>
+                <td>{r.label}</td>
+                <td className="r">{r.new ? num(r.new) : '—'}</td>
+                <td className="r">{r.saved ? num(r.saved) : '—'}</td>
+                <td className="r">{tokenCount(r.tokens)}</td>
+                <td className="r">{usd(r.cost)}</td>
+                <td className="r">{r.saved ? usd(r.savedCost) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr><td>Together</td><td className="r">{num(sum('new'))}</td><td className="r">{num(sum('saved'))}</td><td className="r">{tokenCount(sum('tokens'))}</td><td className="r">{usd(sum('cost'))}</td><td className="r">{usd(sum('savedCost'))}</td></tr>
+          </tfoot>
+        </table>
+      </div>
+      {beyond > 0 ? <p className="caption" style={{ marginTop: 28 }}>{num(beyond)} more tokens are counted where the calls really cost more than usual.</p> : null}
+    </>
+  );
+}

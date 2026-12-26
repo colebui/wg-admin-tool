@@ -11,6 +11,8 @@ export interface Settings {
   demo_complete: true;
   /** ElevenLabs credits the plan allows per month, and the day of the month it starts over. */
   elevenlabs_credits: { monthly: number; resetDay: number };
+  /** World Guide's tokens, as its backend counts them: what one is worth, and what everyone may use up a month. Comes with its price list. */
+  token_system: { version: string; usdPerToken: number; tokens: number; usd: number };
 }
 
 export const getSetting = async <K extends keyof Settings>(key: K, db?: Queryable): Promise<Settings[K] | null> =>

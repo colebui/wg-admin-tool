@@ -9,7 +9,7 @@ import { changeData, one, query, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
 import { mask } from './mask';
-import { getSetting } from './settings';
+import { getSetting, setSetting } from './settings';
 import { cut, storable, storableJson } from './text';
 
 type Fetch = typeof fetch;
@@ -174,6 +174,30 @@ export interface ApiGuideBatch {
   cities?: { city?: string; guides?: number }[];
 }
 
+/** What one person used in one month (UTC). A new month starts from nothing. */
+export interface ApiTokenMonth {
+  uid: string;
+  month: string;
+  /** The larger of the tokens and the real cost in cents, so it can be more than the actions add up to. */
+  used: number;
+  limit: number;
+  costUsd?: number;
+  savedUsd?: number;
+  limitReachedAt?: string | null;
+  updatedAt?: string | null;
+  days?: Record<string, number>;
+  /** Open-ended: the backend adds an action when it adds something that costs money. */
+  actions?: Record<string, { new?: number; saved?: number; tokens?: number; costUsd?: number; savedUsd?: number }>;
+}
+
+export interface ApiTokenPrice {
+  action: string;
+  label?: string | null;
+  tokens: number;
+  usd?: number;
+  basis?: string | null;
+}
+
 export interface ApiTiming {
   id: string;
   occurredAt: string;
@@ -229,14 +253,14 @@ export class WorldGuideApi {
     return storableJson((await res.json()) as T);
   }
 
-  async page(path: string, rowsKey: string, cursor: string | null, limit: number): Promise<{ rows: unknown[]; nextCursor: string | null }> {
+  async page(path: string, rowsKey: string, cursor: string | null, limit: number): Promise<{ rows: unknown[]; nextCursor: string | null; body: Record<string, unknown> }> {
     const qs = new URLSearchParams({ limit: String(limit), ...(cursor ? { cursor } : {}) });
     const body = await this.call<Record<string, unknown>>(`${path}?${qs}`);
     const rows = body[rowsKey];
     // Without this check, an answer in another shape would read as "nothing there", and streams that
     // replace their table would empty it.
     if (!Array.isArray(rows)) throw new WorldGuideApiError(`World Guide API GET ${path} sent no "${rowsKey}" list`, 502);
-    return { rows, nextCursor: typeof body.nextCursor === 'string' && body.nextCursor ? body.nextCursor : null };
+    return { rows, nextCursor: typeof body.nextCursor === 'string' && body.nextCursor ? body.nextCursor : null, body };
   }
 
   /** What was spent today and this month against the backend's own ceilings. A page waits for this, so not for long. */
@@ -249,6 +273,14 @@ export class WorldGuideApi {
       method: 'POST',
       body: JSON.stringify({ actor: actorBody(actor), ...(reason ? { reason } : {}) }),
     }, '/users/{uid}/reset-trial');
+  }
+
+  /** What someone may use up a month from now on. Null is the limit everyone has. */
+  setTokenLimit(uid: string, limitUsd: number | null, actor: ApiActor, reason?: string) {
+    return this.call<{ ok: true; limitUsd: number | null; previousLimitUsd: number | null }>(`/users/${encodeURIComponent(uid)}/token-limit`, {
+      method: 'POST',
+      body: JSON.stringify({ actor: actorBody(actor), limitUsd, ...(reason ? { reason } : {}) }),
+    }, '/users/{uid}/token-limit');
   }
 
   /** Hides an event from everyone using the app, or brings it back. */
@@ -451,6 +483,7 @@ export async function anonymizeUser(db: Queryable, uid: string) {
   await db.query(`update usage_events set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
   await db.query(`update traces set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
   await db.query(`update app_users set email = null, display_name = null, auth_deleted = true where uid = $1`, [uid]);
+  await db.query('delete from token_months where uid = $1', [uid]);
 }
 
 /**
@@ -466,6 +499,7 @@ async function finishDeletions(db: Queryable) {
   const late = `from app_audit_events d where d.action = 'account.delete' and d.target_uid = c.uid and c.occurred_at < d.occurred_at + interval '1 hour'`;
   await db.query(`update usage_events c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late}`);
   await db.query(`update traces c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late}`);
+  await db.query(`delete from token_months m using app_audit_events d where d.action = 'account.delete' and d.target_uid = m.uid`);
   await db.query(
     `update trace_spans s set status_message = replace(s.status_message, d.uid, 'deleted'),
             attributes = replace(s.attributes::text, d.uid, 'deleted')::jsonb, events = replace(s.events::text, d.uid, 'deleted')::jsonb
@@ -557,6 +591,8 @@ export async function upsertHotPlaces(db: Queryable, places: ApiHotPlace[]) {
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** A day that exists, as YYYY-MM-DD. */
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && isoOrNull(v)?.toISOString().slice(0, 10) === v;
+/** A month that exists, as YYYY-MM. */
+export const isMonth = (v: unknown): v is string => typeof v === 'string' && isDay(`${v}-01`);
 
 export type Recurrence = (
   | { kind: 'weekly'; weekday: number } // 0 = Sunday
@@ -688,6 +724,47 @@ export async function upsertGuideBatches(db: Queryable, batches: ApiGuideBatch[]
   return stored;
 }
 
+/** What people used per month. The current month keeps growing, so a row that is already here is replaced. */
+export async function upsertTokenMonths(db: Queryable, months: ApiTokenMonth[]) {
+  const amount = (v: unknown) => clamp(num(v), 0, 1e10); // as much as the columns hold
+  let stored = 0;
+  for (const m of months) {
+    const limit = numOrNull(m.limit);
+    if (!m.uid || !isMonth(m.month) || limit === null) continue;
+    const days = Object.fromEntries(Object.entries(m.days ?? {}).filter(([d]) => isDay(d) && d.startsWith(m.month)).map(([d, n]) => [d, amount(n)]));
+    const actions = Object.fromEntries(
+      Object.entries(m.actions ?? {}).map(([action, a]) => [
+        action.slice(0, 60), { new: count(a?.new), saved: count(a?.saved), tokens: amount(a?.tokens), costUsd: amount(a?.costUsd), savedUsd: amount(a?.savedUsd) },
+      ]),
+    );
+    await db.query(
+      `insert into token_months (uid, month, used, token_limit, cost_usd, saved_usd, limit_reached_at, updated_at, days, actions, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
+       on conflict (uid, month) do update set used = excluded.used, token_limit = excluded.token_limit, cost_usd = excluded.cost_usd,
+         saved_usd = excluded.saved_usd, limit_reached_at = excluded.limit_reached_at, updated_at = excluded.updated_at, days = excluded.days,
+         actions = excluded.actions, synced_at = now()`,
+      [m.uid, m.month, amount(m.used), amount(limit), amount(m.costUsd), amount(m.savedUsd), isoOrNull(m.limitReachedAt), isoOrNull(m.updatedAt), days, actions],
+    );
+    stored += 1;
+  }
+  return stored;
+}
+
+/** How many tokens each action takes, and what everyone gets. It comes in one piece, so it replaces what was there. */
+export async function replaceTokenPrices(db: Queryable, prices: ApiTokenPrice[], body: Record<string, unknown> = {}) {
+  const limit = (body.limit ?? {}) as Record<string, unknown>;
+  const [tokens, usd, usdPerToken] = [limit.tokens, limit.usd, body.usdPerToken].map(numOrNull);
+  await setSetting('token_system', tokens && usd && usdPerToken ? { version: String(body.version ?? ''), usdPerToken, tokens, usd } : null, db);
+  const known = prices.filter((p, i) => p.action && numOrNull(p.tokens) !== null && prices.findIndex((o) => o.action === p.action) === i);
+  await db.query('delete from token_prices');
+  for (const [position, p] of known.entries()) {
+    await db.query('insert into token_prices (action, position, label, tokens, usd, basis) values ($1,$2,$3,$4,$5,$6)', [
+      p.action, position, text(p.label, 80) ?? p.action, Math.max(0, num(p.tokens)), Math.max(0, num(p.usd)), text(p.basis, 400),
+    ]);
+  }
+  return known.length;
+}
+
 // ---------- The streams ----------
 
 interface StreamDef {
@@ -701,11 +778,13 @@ interface StreamDef {
    * all:     everything, every time, because rows change in place.
    * replace: everything, and rows that are gone from the backend are deleted here too.
    * days:    one row per day, from two days back, because the latest days are still filling up.
+   * months:  one row per person and month, from the month before the last one read, for the same reason.
    */
-  mode: 'cursor' | 'all' | 'replace' | 'days';
+  mode: 'cursor' | 'all' | 'replace' | 'days' | 'months';
   /** Where its rows are kept. */
   table: string;
-  write: (db: Queryable, rows: never[]) => Promise<number>;
+  /** `body` is the whole answer, for the few that say more than their list. */
+  write: (db: Queryable, rows: never[], body: Record<string, unknown>) => Promise<number>;
   /** Added after the first backend release: 404 means "not deployed yet". */
   optional?: boolean;
 }
@@ -720,6 +799,8 @@ export const STREAMS = {
   events: { label: 'Local events', path: '/local-events', rows: 'events', pageSize: 200, mode: 'replace', table: 'local_events', write: upsertLocalEvents, optional: true },
   alerts: { label: 'Walking alerts', path: '/alert-stats', rows: 'days', pageSize: 100, mode: 'days', table: 'alert_days', write: upsertAlertDays, optional: true },
   batches: { label: 'Batches of guides', path: '/guides/batches', rows: 'batches', pageSize: 200, mode: 'replace', table: 'guide_batches', write: upsertGuideBatches, optional: true },
+  tokens: { label: 'Monthly token counts', path: '/tokens', rows: 'months', pageSize: 200, mode: 'months', table: 'token_months', write: upsertTokenMonths, optional: true },
+  prices: { label: 'Token prices', path: '/token-prices', rows: 'actions', pageSize: 200, mode: 'all', table: 'token_prices', write: replaceTokenPrices, optional: true },
   timings: { label: 'App speed', path: '/timings', rows: 'events', pageSize: 500, mode: 'cursor', table: 'app_timings', write: insertTimings, optional: true },
 } as const satisfies Record<string, StreamDef>;
 
@@ -749,11 +830,18 @@ const SETTLED_MS = 10 * 60_000;
 
 const daysBefore = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
 
+/** Rows for a stretch of time, which the last one or two may still change in. */
+const PERIODS = {
+  days: { of: (row: unknown) => (row as ApiAlertDay)?.day, is: isDay, before: (day: string) => daysBefore(day, 2) },
+  months: { of: (row: unknown) => (row as ApiTokenMonth)?.month, is: isMonth, before: (month: string) => daysBefore(`${month}-01`, 1).slice(0, 7) },
+};
+
 async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number): Promise<number> {
   const def: StreamDef = STREAMS[stream];
-  const resumes = def.mode === 'cursor' || def.mode === 'days';
+  const period = def.mode === 'days' || def.mode === 'months' ? PERIODS[def.mode] : null;
+  const resumes = def.mode === 'cursor' || period !== null;
   const saved = resumes ? (await one<{ cursor: string | null }>('select cursor from sync_state where stream = $1', [stream]))?.cursor ?? null : null;
-  let cursor = saved && def.mode === 'days' ? daysBefore(saved, 2) : saved;
+  let cursor = saved && period ? period.before(saved) : saved;
   let lastGood = saved;
   let stored = 0;
   let complete = false;
@@ -763,11 +851,11 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
     stored += await changeData(async (db) => {
       // Someone can fill the database with demo data while a sync is running.
       if (await getSetting('demo_data', db)) throw new Error(DEMO_DATABASE);
-      return def.write(db, page.rows as never[]);
+      return def.write(db, page.rows as never[], page.body);
     });
     if (def.mode === 'replace') seen.push(...(page.rows as { id?: unknown }[]).map((r) => String(r?.id ?? '')));
-    if (def.mode === 'days') {
-      const last = (page.rows as ApiAlertDay[]).map((d) => d.day).filter(isDay).sort().at(-1);
+    if (period) {
+      const last = page.rows.map(period.of).filter(period.is).sort().at(-1);
       if (last && (!lastGood || last > lastGood)) lastGood = last;
     } else if (page.nextCursor) {
       const last = isoOrNull((page.rows.at(-1) as { occurredAt?: string } | undefined)?.occurredAt);

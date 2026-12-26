@@ -436,6 +436,13 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 .hbar-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 6px; font-size: 0.875rem; }
 .hbar-track { height: 8px; border-radius: 999px; background: var(--fill-2); overflow: hidden; }
 .hbar-fill { height: 100%; border-radius: 999px; transform-origin: left; }
+/* Many short ones, read down and then across. */
+.hbars.columns { display: block; columns: 3 230px; column-gap: 32px; margin-bottom: -14px; }
+.hbars.columns > div { break-inside: avoid; padding-bottom: 14px; }
+.show-more { margin-top: 16px; }
+.show-more > summary { display: inline-flex; list-style: none; }
+.show-more > summary::-webkit-details-marker { display: none; }
+.show-more[open] > summary { display: none; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
 
 /* Charts. The picture is drawn at the size of its box, and never gives the box its size. */
@@ -535,14 +542,17 @@ dialog.finder[open] { animation: finder-in 180ms var(--ease-ios) both; }
 .hot-rank { font-family: var(--round); font-size: 1.125rem; font-weight: 700; color: var(--muted); text-align: center; }
 .hot-score { display: grid; grid-template-columns: 1fr 26px; align-items: center; gap: 10px; }
 .hot-score b { font-family: var(--round); font-weight: 700; text-align: right; }
-.hot-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; padding: 2px 16px 18px 58px; }
-.hot-detail > div { padding: 12px 14px; border-radius: var(--r-m); background: var(--fill-2); }
-.hot-detail > .wide { grid-column: 1 / -1; }
+/* What opens under a row: facts in small boxes. */
+.row-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; padding: 2px 16px 18px 58px; }
+.row-detail > div { padding: 12px 14px; border-radius: var(--r-m); background: var(--fill-2); }
+.row-detail > .wide { grid-column: 1 / -1; }
+/* Names with a number each, none of them torn apart. */
+.names { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 @media (max-width: 760px) {
   .hot-row { grid-template-columns: 22px minmax(0, 1fr) auto; gap: 6px 12px; }
   .hot-row .hot-spark, .hot-row .chev { display: none; }
   .hot-row .hot-score { grid-column: 2 / -1; grid-row: 2; }
-  .hot-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-left: 16px; }
+  .row-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-left: 16px; }
 }
 .day-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 0 16px 8px; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
 .day-head span { font-size: 0.8125rem; font-weight: 400; letter-spacing: 0; color: var(--muted); }

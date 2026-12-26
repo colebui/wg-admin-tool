@@ -12,7 +12,7 @@ import { Avatar } from '@/components/Avatar';
 import { FastLink } from '@/components/FastLink';
 import { CreateTokenForm, RevokeTokenForm, SyncButton, Locked } from '@/components/ActionForms';
 import { SignOutForm } from '@/components/SignOutForm';
-import { IconCheck, IconChevron, IconList, IconPlug, IconShield, IconWarning, IconLogout } from '@/components/Icons';
+import { IconCheck, IconChevron, IconList, IconPlug, IconShield, IconStack, IconWarning, IconLogout } from '@/components/Icons';
 
 export const metadata = { title: 'Settings' };
 
@@ -49,6 +49,7 @@ export default async function SettingsPage() {
   const connected = config.worldGuide.configured && !session.demoData;
   const name = adminLabel(session.admin);
   const more = [
+    { href: '/guides', label: 'Manual guides', about: 'Made in batches or one by one', icon: <IconStack /> },
     { href: '/connections', label: 'Connections', about: 'Every service, and how it’s doing', icon: <IconPlug /> },
     { href: '/admins', label: 'Admins & roles', about: 'Who can do what here', icon: <IconShield /> },
     ...(session.can('audit:read') ? [{ href: '/audit', label: 'Audit log', about: 'Everything that was done here', icon: <IconList /> }] : []),

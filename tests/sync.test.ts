@@ -235,6 +235,16 @@ describe('Discover and speed streams', () => {
     expect(await one('select count(*)::int as n from hot_places')).toEqual({ n: 4 });
   });
 
+  it('has the batches of guides that the backend has', async () => {
+    const batch = (id: string, guides: number) => ({ id, startedAt: morning(3), endedAt: morning(2), guides, leftOut: 1, failed: 0, costUsd: guides / 10, model: 'claude-sonnet-5-6', promptVersion: '4.4.1', cities: [{ city: 'Lisbon, Portugal', guides }] });
+    expect(await syncWorldGuide(fakeApi({ ...none, batches: [batch('a', 100), batch('b', 20), batch('c', 5)] }).api, system)).toMatchObject({ batches: 3 });
+    // One was sent again with more in it, and one was taken away.
+    await syncWorldGuide(fakeApi({ ...none, batches: [batch('a', 140), batch('c', 5)] }).api, system);
+    expect(await query('select id, guides, cost_usd, cities from guide_batches order by id')).toEqual([
+      { id: 'a', guides: 140, cost_usd: 14, cities: [{ city: 'Lisbon, Portugal', guides: 140 }] }, { id: 'c', guides: 5, cost_usd: 0.5, cities: [{ city: 'Lisbon, Portugal', guides: 5 }] },
+    ]);
+  });
+
   it('skips rows it cannot show, and clamps what it can', async () => {
     const r = await syncWorldGuide(fakeApi({ ...none, hot: [hot('x', 400, { level: 'a_new_level', signals: [{ label: 'No value' }] }), hot('y', 60, { name: ' ' })] }).api, system);
     expect(r).toMatchObject({ hot: 1 });

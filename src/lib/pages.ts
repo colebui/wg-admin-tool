@@ -1,6 +1,6 @@
 // The console's pages, for timing them. No server imports: the browser uses this too.
 
-export const PAGES = ['/', '/users', '/users/[uid]', '/discover', '/performance', '/performance/[traceId]', '/connections', '/admins', '/audit', '/settings'] as const;
+export const PAGES = ['/', '/users', '/users/[uid]', '/discover', '/performance', '/performance/[traceId]', '/guides', '/connections', '/admins', '/audit', '/settings'] as const;
 export type Page = (typeof PAGES)[number];
 
 /** The page's pattern, so a timing never says whose page was open. Null for anything that isn't a console page. */

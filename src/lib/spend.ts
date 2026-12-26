@@ -25,7 +25,7 @@ export function windows(days: number, now = new Date()) {
  * nothing here, so its guide has just the second. Whatever else has the same request id is part of what the
  * guide cost, such as looking the place up. Trip plans, events and trends are paid calls too, but not a guide's.
  */
-const FOR_A_GUIDE = `operation in ('place_content', 'tts')`;
+export const FOR_A_GUIDE = `operation in ('place_content', 'tts')`;
 
 /** SQL list of the uids that are not people ("deleted", "system"). Constants from this repo, never input. */
 const NOT_PEOPLE_SQL = NOT_PEOPLE.map((u) => `'${u}'`).join(', ');

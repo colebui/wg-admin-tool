@@ -1,7 +1,7 @@
 // Seeds a realistic demo dataset: admins + Entra-style groups, ~50 World Guide users,
 // 90 days of usage priced with the backend's real price table, app audit events, traces,
-// trending places, events, walking alerts, everyone's tokens and a console audit history. Every
-// person, venue and number is fictional.
+// trending places, events, walking alerts, everyone's tokens and risk scores, and a console audit
+// history. Every person, venue and number is fictional.
 import './env';
 import { changeData, pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
@@ -9,11 +9,12 @@ import { setSetting } from '../src/lib/settings';
 import { forgetOldTraces, STREAMS, upsertGuideBatches } from '../src/lib/worldguide';
 import { createToken } from '../src/lib/tokens';
 import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ADMINS, FIRST, LAST } from './demo-people';
 import { seedDiscover } from './discover-gen';
 import { generateUsage, helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
 import { isMain } from './main';
+import { makeBots, samePerson, seedRisks } from './risk-gen';
 import { keepWithinLimits, LIMIT, RAISED, seedTokens } from './token-gen';
 import { AHEAD_DAYS, FAST_DAYS, seedDemoTraces } from './trace-gen';
 
@@ -81,7 +82,7 @@ export async function seedDemo({ log = console.log } = {}) {
   log(`SCIM token for local testing (shown once): ${scim.token}`);
 
   // ---------- World Guide app users ----------
-  type U = { uid: string; weight: number; plan: 'free' | 'subscriber'; joined: number; premiumShare: number };
+  type U = { uid: string; weight: number; plan: 'free' | 'subscriber'; joined: number; premiumShare: number; guest: boolean };
   const users: U[] = [];
   const now = Date.now();
   for (let i = 0; i < 52; i++) {
@@ -102,13 +103,23 @@ export async function seedDemo({ log = console.log } = {}) {
         anonymous ? null : i === 5 ? `${first} 🌊` : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
         plan, usedDays, new Date(now - joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000)],
     );
-    users.push({ uid, weight, plan, joined, premiumShare: plan === 'subscriber' ? 0.45 : 0.12 });
+    users.push({ uid, weight, plan, joined, premiumShare: plan === 'subscriber' ? 0.45 : 0.12, guest: anonymous });
   }
 
   // ---------- 90 days of usage ----------
   const deleted = users.find((u) => u.plan === 'free' && u.weight < 0.2)!;
   const calls = generateUsage(users, rand, { now, aheadFrom: now - AHEAD_DAYS * 86_400_000 });
-  const heaviest = keepWithinLimits(calls, users.filter((u) => u !== deleted), now);
+  const bots = makeBots(calls, users.filter((u) => u !== deleted), now);
+  const people = samePerson(users.filter((u) => u !== deleted && !bots.some((s) => s.uid === u.uid)));
+  // The accounts of one person have one limit, and one free trial.
+  for (const uids of people) {
+    await db.query(
+      `update app_users set person = $2, used_days = (select coalesce(array_agg(day), '{}') from (select distinct unnest(used_days) as day from app_users where uid = any($1) order by day limit 5) x) where uid = any($1)`,
+      [uids, createHash('sha256').update(uids[0]!).digest('hex')],
+    );
+  }
+  const taken = new Set([deleted.uid, ...bots.map((s) => s.uid), ...people.flat()]);
+  const heaviest = keepWithinLimits(calls, users.filter((u) => !taken.has(u.uid)), now, people);
   const usage = await insertUsageRows(db, calls);
   log(`seeded ${usage} usage events for ${users.length} app users`);
 
@@ -147,7 +158,7 @@ export async function seedDemo({ log = console.log } = {}) {
   log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
 
   // ---------- Everyone's tokens, from all of the above, and then what every sync does ----------
-  log(`seeded ${await seedTokens(db, { now, raised: heaviest })} months of tokens`);
+  log(`seeded ${await seedTokens(db, { now, raised: heaviest })} months of tokens and ${await seedRisks(db, bots, { now })} risk scores`);
   await forgetOldTraces(db);
 
   // What the backend writes down once the limits exist: an event an editor hid, texts that were written ahead, and

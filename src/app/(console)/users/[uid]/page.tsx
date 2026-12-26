@@ -2,13 +2,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ViewTransition, type CSSProperties } from 'react';
 import { auditView, requirePagePermission } from '@/lib/session';
-import { getAppUser, userTotals, dailySpend, byModel, recentEvents, appAuditFor } from '@/lib/spend';
+import { getAppUser, otherAccounts, userTotals, dailySpend, byModel, recentEvents, appAuditFor } from '@/lib/spend';
 import { operationLabel, providerColor } from '@/lib/providers';
 import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
 import { GUIDE_TEXT_LABEL, routeLabel, userPerf, slowTraces } from '@/lib/traces';
 import { TraceStatus } from '@/components/TraceStatus';
 import { getSetting } from '@/lib/settings';
 import { monthName, thisMonth, tokensByAction, tokensOf } from '@/lib/token-use';
+import { riskOf } from '@/lib/risk';
 import { maskDetails } from '@/lib/mask';
 import { SpendChart } from '@/components/SpendChart';
 import { ModelBars } from '@/components/ModelBars';
@@ -18,6 +19,7 @@ import { FastLink } from '@/components/FastLink';
 import { ResetTrialButton, Locked } from '@/components/ActionForms';
 import { TokenCard } from '@/components/TokenCard';
 import { AnswersTable } from '@/components/Tokens';
+import { RiskCard } from '@/components/Risk';
 import { IconBack } from '@/components/Icons';
 
 export const metadata = { title: 'User' };
@@ -37,9 +39,10 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
 
   const canTraces = session.can('traces:read');
   const month = thisMonth();
-  const [totals, daily, models, events, appAudit, tokens, answers, system, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
+  const [totals, daily, models, events, appAudit, tokens, answers, system, risk, others, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
     Promise.all([
       userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, LATEST), appAuditFor(uid), tokensOf(uid), tokensByAction(month, uid), getSetting('token_system'),
+      riskOf(uid), otherAccounts(uid),
       canTraces ? userPerf(uid, 30) : null, canTraces ? slowTraces(30, { uid, limit: 4 }) : [],
     ]),
   );
@@ -86,7 +89,20 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
         </div>
 
         <div className="stack">
-          {user.auth_deleted ? null : <TokenCard uid={uid} tokens={tokens} system={system} month={month} canWrite={canWrite} />}
+          {user.auth_deleted ? null : <TokenCard uid={uid} tokens={tokens} system={system} month={month} together={others.length > 0} canWrite={canWrite} />}
+          {others.length ? (
+            <div className="card enter" style={{ '--i': 5 } as CSSProperties}>
+              <h2 className="title-3" style={{ marginBottom: 6 }}>Same person</h2>
+              <p className="caption" style={{ marginBottom: 6 }}>These accounts come with the same Apple Account, so they share the free trial and a month’s tokens.</p>
+              {others.map((o) => (
+                <Link key={o.uid} href={`/users/${encodeURIComponent(o.uid)}`} prefetch={false} className="mini-row">
+                  <PersonAvatar user={o} session={session} />
+                  <span className="list-main"><strong><PersonName user={o} session={session} /></strong><span className="footnote">joined {date(o.created_at)}</span></span>
+                </Link>
+              ))}
+            </div>
+          ) : null}
+          {risk ? <RiskCard risk={risk} session={session} /> : null}
           <div className="card enter" style={{ '--i': 6 } as CSSProperties}>
             <h2 className="title-3" style={{ marginBottom: 12 }}>Free trial</h2>
             {user.plan === 'subscriber' ? (
@@ -134,7 +150,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
 
       {answers.length ? (
         <section className="card section enter" style={{ '--i': 6 } as CSSProperties}>
-          <div className="card-head"><h2 className="title-3">New and saved answers</h2><span className="footnote">{monthName(month)}. Google’s free calls count as free here.</span></div>
+          <div className="card-head"><h2 className="title-3">New and saved answers</h2><span className="footnote">{monthName(month)}{others.length ? ', all accounts of this person' : ''}. Google’s free calls count as free here.</span></div>
           <AnswersTable rows={answers} used={tokens?.used ?? 0} />
         </section>
       ) : null}

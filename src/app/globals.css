@@ -558,6 +558,11 @@ dialog.finder[open] { animation: finder-in 180ms var(--ease-ios) both; }
 .prices > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 9px 0; }
 .prices > div + div { border-top: 1px solid var(--line); }
 .prices dt .caption { display: block; margin-top: 1px; }
+/* Two next to each other, as long as there is room. */
+@media (min-width: 761px) {
+  .prices.two { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; }
+  .prices.two > div:nth-child(2) { border-top: 0; }
+}
 .prices dd { margin: 0; font-family: var(--round); font-size: 1.0625rem; font-weight: 700; }
 /* What the rows above add up to. */
 .table tfoot td { border-top: 1px solid var(--line); font-weight: 600; }

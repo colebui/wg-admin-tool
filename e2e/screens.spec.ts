@@ -322,6 +322,46 @@ test('Tokens says who used how much of their month, what was new, and what each 
   await expect(page.getByRole('heading', { name: 'New and saved answers' })).toBeVisible();
 });
 
+test('Risk says who looks like a bot and why, and a person’s page adds it up', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.getByRole('link', { name: 'Risk', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Risk', exact: true })).toBeVisible();
+  const accounts = page.locator('a.token-row:visible');
+  await expect(accounts).toHaveCount(8);
+  // One for each thing a score can lead to, the highest first, and the figures count them.
+  await expect(accounts.first()).toContainText(/new guides within an hour.*Needs a decision/);
+  await expect(accounts.nth(1)).toContainText('Block');
+  await expect(accounts.nth(2)).toContainText('Check');
+  for (const n of [2, 3, 4]) await expect(page.getByLabel('Key figures').locator('.stat').nth(n - 1)).toContainText(/\D1\D.*In the last four weeks: [1-9]/);
+  await expect(page.getByText('Signed in with Apple').last()).toBeVisible();
+
+  const score = Number((await accounts.first().locator('.token-use strong').innerText()).trim());
+  await accounts.first().click();
+  const card = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Risk score' }) });
+  await expect(card).toContainText(`${score} of 100`);
+  await expect(card).toContainText('Nothing happens to them because of it.');
+  const points = await card.locator('.prices').first().locator('dd').allInnerTexts();
+  expect(points.reduce((sum, p) => sum + Number(p.replace('−', '-')), 0)).toBe(score);
+});
+
+test('the accounts of one person lead to each other, and have one month of tokens', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.goto('/risk');
+  const theirs = page.locator('a.token-row').filter({ hasText: '3 accounts made with the same Apple Account' });
+  await expect(theirs).toHaveCount(3);
+  const pages = await theirs.evaluateAll((rows) => rows.map((a) => a.getAttribute('href')!));
+  const used: string[] = [];
+  for (const path of pages) {
+    await page.goto(path);
+    const others = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Same person' }) }).getByRole('link');
+    expect(await others.evaluateAll((links) => links.map((a) => a.getAttribute('href')!)), path).toEqual(expect.arrayContaining(pages.filter((p) => p !== path)));
+    const tokens = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Tokens this month' }) });
+    await expect(tokens).toContainText('All of their accounts count together.');
+    used.push(await tokens.locator('.stat-value').innerText());
+  }
+  expect(new Set(used).size, `the same number for each: ${used}`).toBe(1);
+});
+
 test('Manual guides says how many were made in batches and one by one, where, and what they cost', async ({ page }) => {
   await signIn(page, 'viewer');
   await page.getByRole('link', { name: 'Manual guides' }).first().click();

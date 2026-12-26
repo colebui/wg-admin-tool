@@ -13,6 +13,20 @@ export interface Settings {
   elevenlabs_credits: { monthly: number; resetDay: number };
   /** World Guide's tokens, as its backend counts them: what one is worth, and what everyone may use up a month. Comes with its price list. */
   token_system: { version: string; usdPerToken: number; tokens: number; usd: number };
+  /** What goes into World Guide's risk score, as its backend has it. Comes with the scores. */
+  risk_rules: RiskRules;
+}
+
+/**
+ * For each sign, from which number on it gives how many points: { "4": 17, "9": 31 }. Then the most that all signs of a
+ * kind give together, the score from which on something would happen, and how much of it has to come from what someone
+ * does before that is a block. World Guide's repository is public and so is this one: the numbers are in neither.
+ */
+export interface RiskRules {
+  points: Record<string, Record<string, number>>;
+  most: Record<string, number>;
+  levels: { check: number; block: number; review: number };
+  blockNeeds: number;
 }
 
 export const getSetting = async <K extends keyof Settings>(key: K, db?: Queryable): Promise<Settings[K] | null> =>

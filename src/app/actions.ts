@@ -105,6 +105,9 @@ const demoAppLog = (session: Session, action: string, targetUid: string | null, 
 
 // ---------- App users ----------
 
+/** SQL: the account `$1`, and every other one of the same person. The backend changes them all, so the console's copy has to follow. */
+const THEIR_ACCOUNTS = '(uid = $1 or person = (select person from app_users where uid = $1))';
+
 /**
  * What one person may use up a month from now on, or the usual limit again. World Guide's backend keeps it and goes by
  * it. The console changes its own copy as well, so the page doesn't show the old limit until the next sync.
@@ -136,7 +139,7 @@ export async function setTokenLimit(_: ActionState, formData: FormData): Promise
     const limit = limitUsd === null ? system.tokens : Math.round(limitUsd / system.usdPerToken);
     await changeData(async (db) => {
       await db.query(
-        `insert into token_months (uid, month, token_limit) values ($1, $2, $3)
+        `insert into token_months (uid, month, token_limit) select uid, $2, $3 from app_users where ${THEIR_ACCOUNTS}
          on conflict (uid, month) do update set token_limit = excluded.token_limit, limit_reached_at = null`,
         [uid, thisMonth(), limit],
       );
@@ -171,7 +174,7 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
       return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
     }
     await changeData(async (db) => {
-      await db.query(`update app_users set used_days = '{}' where uid = $1`, [uid]);
+      await db.query(`update app_users set used_days = '{}' where ${THEIR_ACCOUNTS}`, [uid]);
       if (simulated) await demoAppLog(session, 'trial.reset', uid, { previousUsedDays, reason: reason ?? null }, db);
       await auditAs(session, { action: 'appuser.trial.reset', targetType: 'app_user', targetId: uid, details: { previousUsedDays: previousUsedDays.length, reason: reason ?? null, simulated } }, db);
     });

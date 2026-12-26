@@ -49,6 +49,7 @@ async function main() {
   const first = await page.locator('a.list-row').first().getAttribute('href');
   await shot(page, first!, 'user-detail');
   await shot(page, '/tokens', 'tokens');
+  await shot(page, '/risk', 'risk');
   await shot(page, '/guides', 'guides');
   await shot(page, '/admins', 'admins', async (p) => {
     await p.locator('details.admin-row').nth(3).locator('summary').click();

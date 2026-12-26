@@ -58,9 +58,13 @@ export const limitIn = (month: string, raised: boolean, now: number) => (raised 
  * Nobody gets past their limit: what would be too much for someone is asked for by somebody else, so everything
  * else about the demo stays as it is. Two people a month get as far as the limit, one comes close, and the
  * others stop somewhere before it. Returns who uses the app most, and got the higher limit for it.
+ *
+ * `people` are the accounts that belong to one person, who has one limit for all of them. They only keep what they have.
  */
-export function keepWithinLimits(rows: UsageRow[], users: { uid: string; joined: number }[], now: number): string {
+export function keepWithinLimits(rows: UsageRow[], users: { uid: string; joined: number }[], now: number, people: string[][] = []): string {
   const own = helpers(rng(20261227));
+  const owner = new Map(people.flatMap((uids) => uids.map((uid) => [uid, uids[0]!])));
+  const whose = (uid: string) => owner.get(uid) ?? uid;
   const requests = requestsOf(rows).map((calls) => ({ calls, at: calls[0]!.at, month: monthOf(calls[0]!.at), tokens: TOKENS[actionOf(calls)] ?? 0 }));
   const most = (of: typeof requests) => {
     const sums = new Map<string, number>();
@@ -72,12 +76,13 @@ export function keepWithinLimits(rows: UsageRow[], users: { uid: string; joined:
     const inMonth = requests.filter((r) => r.month === month);
     const ranked = most(inMonth);
     const limit = (uid: string) => limitIn(month, uid === heaviest, now);
-    const [first, second, third] = ranked.filter((uid) => limit(uid) === LIMIT);
+    const [first, second, third] = ranked.filter((uid) => limit(uid) === LIMIT && !owner.has(uid));
     const goesAllTheWay = [first, second];
     const stop = new Map(users.map((u) => [u.uid, goesAllTheWay.includes(u.uid) ? LIMIT : limit(u.uid) * (u.uid === third ? 0.87 : own.between(0.35, 0.75))]));
+    for (const uid of owner.values()) stop.set(uid, LIMIT * 0.7);
     const used = new Map<string, number>();
     // Like the backend, which lets a guide start when there is enough for an ordinary one. A famous place then takes more.
-    const hasRoom = (uid: string, tokens: number) => (used.get(uid) ?? 0) + Math.min(tokens, TOKENS.guide!) <= (stop.get(uid) ?? Infinity);
+    const hasRoom = (uid: string, tokens: number) => (used.get(whose(uid)) ?? 0) + Math.min(tokens, TOKENS.guide!) <= (stop.get(whose(uid)) ?? Infinity);
     for (const r of inMonth) {
       let uid = r.calls[0]!.uid;
       if (!hasRoom(uid, r.tokens)) {
@@ -85,7 +90,7 @@ export function keepWithinLimits(rows: UsageRow[], users: { uid: string; joined:
         uid = others.length ? own.pick(others).uid : uid;
         for (const c of r.calls) c.uid = uid;
       }
-      used.set(uid, (used.get(uid) ?? 0) + r.tokens);
+      used.set(whose(uid), (used.get(whose(uid)) ?? 0) + r.tokens);
     }
   }
   return heaviest;
@@ -131,10 +136,13 @@ export async function seedTokens(db: Pool | PoolClient, { now = Date.now(), rais
     asked.set(key, (asked.get(key) ?? 0) + 1);
     if (asked.get(key)! <= (FREE_CALLS[c.model.split('-').at(-1) as keyof typeof FREE_CALLS] ?? 0)) c.cost = 0;
   }
-  const { rows: people } = await db.query<{ uid: string; since: Date }>('select uid, created_at as since from app_users where not auth_deleted order by uid');
+  const { rows: people } = await db.query<{ uid: string; since: Date; theirs: string[] }>(
+    `select uid, created_at as since, array(select o.uid from app_users o where o.uid = u.uid or o.person = u.person) as theirs from app_users u where not auth_deleted order by uid`,
+  );
   /** A person who has enough left for it. */
   const someone = (at: Date, room = 0) => {
-    const able = people.filter((p) => p.since <= at && (months.get(`${monthOf(at)}_${p.uid}`)?.used ?? 0) + room < LIMIT * 0.9);
+    const used = (uids: string[]) => uids.reduce((n, uid) => n + (months.get(`${monthOf(at)}_${uid}`)?.used ?? 0), 0);
+    const able = people.filter((p) => p.since <= at && used(p.theirs) + room < LIMIT * 0.9);
     return own.pick(able.length ? able : people).uid;
   };
   const small = new Set(['map_pins', 'place_search', 'popular_places', 'walk_nearby', 'transit_route']);

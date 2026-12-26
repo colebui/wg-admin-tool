@@ -23,7 +23,7 @@ function PersonRow({ person: p, session }: { person: PersonTokens; session: Sess
       <PersonAvatar user={p} session={session} />
       <span className="list-main">
         <strong><PersonName user={p} session={session} /></strong>
-        <span className="footnote num">{num(p.new)} new · {num(p.saved)} saved</span>
+        <span className="footnote num">{num(p.new)} new · {num(p.saved)} saved{p.accounts > 1 ? ` · ${num(p.accounts)} accounts` : ''}</span>
       </span>
       <span className="token-use">
         <TokenMeter {...p} />

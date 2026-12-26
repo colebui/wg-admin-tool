@@ -89,6 +89,7 @@ export const CONNECTION_GROUPS: { title: string; about: string; items: Connectio
     about: 'Between the app and this dashboard.',
     items: [
       { id: 'backend', name: 'World Guide backend', usedFor: 'Firebase Cloud Functions. Everything the app asks for: guides, the trip planner, pins, search, Walk mode', calledBy: ['Phone'], price: 'free tier', special: 'backend' },
+      { id: 'cloud-scheduler', name: 'Google Cloud Scheduler', usedFor: 'A timer that calls the backend every ten minutes, so that it’s awake when someone opens the app', calledBy: ['Backend'], price: 'free tier' },
       { id: 'admin-api', name: 'World Guide admin API', usedFor: 'Where this dashboard gets users, spend, traces, trends, events and alert totals', calledBy: ['Dashboard'], price: 'free', key: 'WORLD_GUIDE_ADMIN_API_KEY', special: 'adminApi' },
       { id: 'vercel', name: 'Vercel', usedFor: 'Hosts the public demo of this dashboard', calledBy: ['Dashboard'], price: 'free tier', key: 'CRON_SECRET' },
       { id: 'github', name: 'GitHub', usedFor: 'The code of both projects, and the tests on every change', calledBy: ['Claude'], price: 'free tier' },

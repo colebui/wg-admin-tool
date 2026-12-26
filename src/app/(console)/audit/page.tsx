@@ -5,7 +5,7 @@ import { auditActor, auditHashes, auditTarget, listAudit, type AuditFilter } fro
 import { appAuditLog, type AppAuditRow } from '@/lib/spend';
 import { maskDetails } from '@/lib/mask';
 import { typed } from '@/lib/text';
-import { dateTime, ago } from '@/lib/format';
+import { dateTime, ago, num } from '@/lib/format';
 import { PageHead } from '@/components/PageHead';
 import { FilterForm } from '@/components/FilterForm';
 import { Segmented } from '@/components/Segmented';
@@ -43,7 +43,7 @@ const LOGS = {
   },
   app: {
     label: 'World Guide',
-    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events and spending limits.',
+    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events, guides written ahead and spending limits.',
     search: 'Search action, uid or event',
     masked: 'Search action, uid or event',
     categories: [
@@ -52,6 +52,7 @@ const LOGS = {
       { value: 'subscription.', label: 'Subscriptions' },
       { value: 'trial.', label: 'Trial resets' },
       { value: 'event.', label: 'Local events' },
+      { value: 'guide.', label: 'Guides written ahead' },
       { value: 'budget.', label: 'Spending limits' },
     ],
   },
@@ -59,11 +60,12 @@ const LOGS = {
 
 const PURSE: Record<string, string> = { ai: 'AI', google: 'Google Maps' };
 
-/** What an entry of the app's own log was about: a person, an event, or a spending limit. */
+/** What an entry of the app's own log was about: a person, an event, a pile of texts, or a spending limit. */
 function appTarget(e: AppAuditRow, session: Session): string | null {
   if (e.target_uid) return session.mask(e.target_uid, 'id');
   const d = e.details;
   if (e.action.startsWith('budget.')) return `${PURSE[String(d.purse)] ?? String(d.purse)}, ${String(d.percent)}% of a ${String(d.period)}’s limit`;
+  if (e.action === 'guide.prepare') return `${num(Number(d.count) || 0)} texts`;
   return typeof d.title === 'string' ? d.title : null;
 }
 

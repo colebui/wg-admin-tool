@@ -20,8 +20,12 @@ export function windows(days: number, now = new Date()) {
   return { start, end, prevStart: new Date(start.getTime() - length), prevEnd: new Date(now.getTime() - length) };
 }
 
-/** What it takes to make one guide. Trip planning, events and trends are paid calls too, but not a guide's. */
-const GUIDE_OPERATIONS = ['place_content', 'tts', 'place_details'];
+/**
+ * SQL: a call that only a new guide needs, for its text or its narration. A text that was written ahead costs
+ * nothing here, so its guide has just the second. Whatever else has the same request id is part of what the
+ * guide cost, such as looking the place up. Trip plans, events and trends are paid calls too, but not a guide's.
+ */
+const FOR_A_GUIDE = `operation in ('place_content', 'tts')`;
 
 /** SQL list of the uids that are not people ("deleted", "system"). Constants from this repo, never input. */
 const NOT_PEOPLE_SQL = NOT_PEOPLE.map((u) => `'${u}'`).join(', ');
@@ -32,7 +36,7 @@ export interface SpendSummary {
   /** The part of `cost` that none of the active users caused: background work, and accounts deleted since. */
   systemCost: number;
   prevSystemCost: number;
-  /** The part of `cost` that made guides: the text, the narration and looking the place up. */
+  /** The part of `cost` that made `guides`: the text, the narration and looking the place up. */
   guideCost: number;
   prevGuideCost: number;
   activeUsers: number;
@@ -47,22 +51,25 @@ export interface SpendSummary {
 export async function spendSummary(days: number): Promise<SpendSummary> {
   const { start, end, prevStart, prevEnd } = windows(days);
   const row = await one<SpendSummary>(
-    `select
+    `with guides as (
+       select distinct request_id from usage_events where occurred_at >= $1 and occurred_at < $3 and ${FOR_A_GUIDE}
+     )
+     select
        coalesce(sum(cost_usd) filter (where occurred_at >= $2), 0)::float8 as "cost",
-       coalesce(sum(cost_usd) filter (where occurred_at < $5), 0)::float8 as "prevCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $4), 0)::float8 as "prevCost",
        coalesce(sum(cost_usd) filter (where occurred_at >= $2 and uid in (${NOT_PEOPLE_SQL})), 0)::float8 as "systemCost",
-       coalesce(sum(cost_usd) filter (where occurred_at < $5 and uid in (${NOT_PEOPLE_SQL})), 0)::float8 as "prevSystemCost",
-       coalesce(sum(cost_usd) filter (where occurred_at >= $2 and operation = any($4::text[]) and uid <> 'system'), 0)::float8 as "guideCost",
-       coalesce(sum(cost_usd) filter (where occurred_at < $5 and operation = any($4::text[]) and uid <> 'system'), 0)::float8 as "prevGuideCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $4 and uid in (${NOT_PEOPLE_SQL})), 0)::float8 as "prevSystemCost",
+       coalesce(sum(cost_usd) filter (where occurred_at >= $2 and request_id in (select request_id from guides)), 0)::float8 as "guideCost",
+       coalesce(sum(cost_usd) filter (where occurred_at < $4 and request_id in (select request_id from guides)), 0)::float8 as "prevGuideCost",
        count(distinct uid) filter (where occurred_at >= $2 and uid not in (${NOT_PEOPLE_SQL}))::int as "activeUsers",
-       count(distinct uid) filter (where occurred_at < $5 and uid not in (${NOT_PEOPLE_SQL}))::int as "prevActiveUsers",
-       count(distinct request_id) filter (where occurred_at >= $2 and operation = 'place_content')::int as "guides",
-       count(distinct request_id) filter (where occurred_at < $5 and operation = 'place_content')::int as "prevGuides",
+       count(distinct uid) filter (where occurred_at < $4 and uid not in (${NOT_PEOPLE_SQL}))::int as "prevActiveUsers",
+       count(distinct request_id) filter (where occurred_at >= $2 and ${FOR_A_GUIDE})::int as "guides",
+       count(distinct request_id) filter (where occurred_at < $4 and ${FOR_A_GUIDE})::int as "prevGuides",
        coalesce(sum(input_tokens) filter (where occurred_at >= $2), 0)::int8 as "inputTokens",
        coalesce(sum(output_tokens) filter (where occurred_at >= $2), 0)::int8 as "outputTokens",
        coalesce(sum(characters) filter (where occurred_at >= $2), 0)::int8 as "characters"
      from usage_events where occurred_at >= $1 and occurred_at < $3`,
-    [prevStart, start, end, GUIDE_OPERATIONS, prevEnd],
+    [prevStart, start, end, prevEnd],
   );
   return row!;
 }
@@ -152,7 +159,7 @@ export async function topUsers(days: number, opts: { q?: string; idOnly?: boolea
             coalesce(m.cost, 0)::float8 as month_cost
        from app_users u
        left join (
-         select uid, sum(cost_usd) as cost, count(distinct request_id) filter (where operation = 'place_content') as guides,
+         select uid, sum(cost_usd) as cost, count(distinct request_id) filter (where ${FOR_A_GUIDE}) as guides,
                 max(occurred_at) as last_at
            from usage_events where occurred_at >= $1 and occurred_at < $2 group by uid
        ) s on s.uid = u.uid
@@ -186,13 +193,14 @@ export const getAppUser = (uid: string) => one<AppUserRow>('select * from app_us
 
 export async function userTotals(uid: string) {
   return (await one<{ lifetime: number; month: number; guides: number; guide_cost: number; first_at: Date | null; last_guide_at: Date | null }>(
-    `select coalesce(sum(cost_usd), 0)::float8 as lifetime,
+    `with guides as (select distinct request_id from usage_events where uid = $1 and ${FOR_A_GUIDE})
+     select coalesce(sum(cost_usd), 0)::float8 as lifetime,
             coalesce(sum(cost_usd) filter (where occurred_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'), 0)::float8 as month,
-            count(distinct request_id) filter (where operation = 'place_content')::int as guides,
-            coalesce(sum(cost_usd) filter (where operation = any($2::text[])), 0)::float8 as guide_cost,
-            min(occurred_at) as first_at, max(occurred_at) filter (where operation = 'place_content') as last_guide_at
+            count(distinct request_id) filter (where ${FOR_A_GUIDE})::int as guides,
+            coalesce(sum(cost_usd) filter (where request_id in (select request_id from guides)), 0)::float8 as guide_cost,
+            min(occurred_at) as first_at, max(occurred_at) filter (where ${FOR_A_GUIDE}) as last_guide_at
        from usage_events where uid = $1`,
-    [uid, GUIDE_OPERATIONS],
+    [uid],
   ))!;
 }
 

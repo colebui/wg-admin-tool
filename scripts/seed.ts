@@ -131,11 +131,13 @@ export async function seedDemo({ log = console.log } = {}) {
   await setSetting('elevenlabs_credits', { monthly: 2_000_000, resetDay: 9 }, db);
   log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
 
-  // What the backend writes down once the limits exist: an event an editor hid, and how close each day came to a limit.
+  // What the backend writes down once the limits exist: an event an editor hid, texts that were written ahead, and
+  // how close each day came to a limit.
   const jordan = 'jordan.patel@contoso-travel.example';
   const appLog = (id: string, at: Date, action: string, actor: [type: string, id: string, email: string | null], source: string, details: object) =>
     db.query('insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, source, details) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, at, action, ...actor, source, details]);
   await appLog(randomUUID(), new Date(now - 4 * 86_400_000), 'event.hide', ['admin', adminIds.editor!, jordan], 'admin_api', { eventId: discover.hidden.id, placeId: discover.hidden.placeId, title: discover.hidden.title, reason: 'The bar says it has stopped' });
+  await appLog(randomUUID(), new Date(now - 6 * 86_400_000), 'guide.prepare', ['admin', adminIds.editor!, jordan], 'admin_api', { count: 80 });
   const limit = DEMO_LIMITS.ai.day;
   const close = await db.query<{ day: string; percent: number; at: Date }>(
     `select day, percent, min(at) as at from (

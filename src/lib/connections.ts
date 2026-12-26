@@ -49,8 +49,8 @@ export const CONNECTION_GROUPS: { title: string; about: string; items: Connectio
     title: 'AI',
     about: 'Writing and speaking the guides, and looking things up.',
     items: [
-      { id: 'anthropic', name: 'Anthropic (Claude)', usedFor: 'Writes the guides, answers in the trip planner, reads the web for events and trends', calledBy: ['Backend'], price: 'paid', key: 'ANTHROPIC_API_KEY', provider: 'anthropic', hosts: ['api.anthropic.com'] },
-      { id: 'web-search', name: 'Claude web search', usedFor: 'Finds events on venue sites and local listings, and what the press says about places on the rise', calledBy: ['Backend'], price: 'paid', key: 'ANTHROPIC_API_KEY', provider: 'anthropic', models: ['web-search'] },
+      { id: 'anthropic', name: 'Anthropic (Claude)', usedFor: 'Writes the guides, answers in the trip planner, reads the web for guides, events and trends', calledBy: ['Backend'], price: 'paid', key: 'ANTHROPIC_API_KEY', provider: 'anthropic', hosts: ['api.anthropic.com'] },
+      { id: 'web-search', name: 'Claude web search', usedFor: 'Finds events on venue sites and local listings, what the press says about places on the rise, and what young people know a place from', calledBy: ['Backend'], price: 'paid', key: 'ANTHROPIC_API_KEY', provider: 'anthropic', models: ['web-search'] },
       { id: 'elevenlabs', name: 'ElevenLabs', usedFor: 'Narration for famous places', calledBy: ['Backend'], price: 'paid', key: 'ELEVENLABS_API_KEY', provider: 'elevenlabs', hosts: ['api.elevenlabs.io'] },
       { id: 'openai', name: 'OpenAI', usedFor: 'Narration for every other place', calledBy: ['Backend'], price: 'paid', key: 'OPENAI_API_KEY', provider: 'openai', hosts: ['api.openai.com'] },
     ],

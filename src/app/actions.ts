@@ -116,7 +116,7 @@ export async function setTokenLimit(_: ActionState, formData: FormData): Promise
     const reason = typed(formData.get('reason'), 200);
     const raw = (typed(formData.get('limit'), 40) ?? '').replace(/[$,\s]/g, '');
     if (!/^\d{1,4}(\.\d{1,2})?$/.test(raw) || Number(raw) > 1000) return fail('Enter an amount between $0 and $1,000.');
-    const [user, system, now] = await Promise.all([one('select 1 from app_users where uid = $1', [uid]), getSetting('token_system'), tokensOf(uid)]);
+    const [user, system, now] = await Promise.all([one('select 1 from app_users where uid = $1 and not auth_deleted', [uid]), getSetting('token_system'), tokensOf(uid)]);
     if (!user) return fail('User not found.');
     const api = await liveBackend();
     const simulated = !api && Boolean(await getSetting('demo_data')); // the demo has no backend: apply it locally, so the flow can be shown

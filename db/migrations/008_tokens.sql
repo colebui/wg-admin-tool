@@ -11,7 +11,7 @@ create table token_months (
   saved_usd        numeric(14,6) not null default 0,  -- what the answers that were there already would have cost
   limit_reached_at timestamptz,
   updated_at       timestamptz,
-  days             jsonb not null default '{}',       -- { "2026-12-26": tokens }
+  days             jsonb not null default '{}',       -- { "2026-12-26": tokens }, without searches of areas and venues
   actions          jsonb not null default '{}',       -- { "guide": { new, saved, tokens, costUsd, savedUsd } }
   synced_at        timestamptz not null default now(),
   primary key (uid, month)

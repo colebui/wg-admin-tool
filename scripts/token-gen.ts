@@ -25,6 +25,8 @@ const PRICES = [
   { action: 'transit_route', label: 'Bus or train route', tokens: 1, basis: free(FREE_CALLS.essentials) },
 ];
 const TOKENS = Object.fromEntries(PRICES.map((p) => [p.action, p.tokens])) as Record<string, number>;
+/** The backend doesn't say on which day someone had these. Other records say where they happened. */
+const WHERE_SOMEONE_WAS = new Set(['area_search', 'venue_search', 'walk_nearby']);
 
 const monthOf = (at: Date) => at.toISOString().slice(0, 7);
 type Call = Pick<UsageRow, 'uid' | 'at' | 'operation' | 'requestId' | 'tier' | 'cost'>;
@@ -103,12 +105,13 @@ export async function seedTokens(db: Pool | PoolClient, { now = Date.now(), rais
     months.set(`${month}_${uid}`, row);
     const a = (row.actions[action] ??= { new: 0, saved: 0, tokens: 0, costUsd: 0, savedUsd: 0 });
     for (const [k, n] of Object.entries(what) as [keyof typeof what, number][]) a[k] = Math.round((a[k]! + n) * 1e6) / 1e6;
-    const day = at.toISOString().slice(0, 10);
-    if (what.tokens) row.days[day] = (row.days[day] ?? 0) + what.tokens;
     row.costUsd = Math.round((row.costUsd! + (what.costUsd ?? 0)) * 1e6) / 1e6;
     row.savedUsd = Math.round((row.savedUsd! + (what.savedUsd ?? 0)) * 1e6) / 1e6;
     row.used = Math.max(Object.values(row.actions).reduce((n, x) => n + x.tokens!, 0), row.costUsd * 100);
     if (!row.limitReachedAt && row.used >= row.limit) row.limitReachedAt = at.toISOString();
+    if (WHERE_SOMEONE_WAS.has(action)) return;
+    const day = at.toISOString().slice(0, 10);
+    if (what.tokens) row.days[day] = (row.days[day] ?? 0) + what.tokens;
     if (!row.updatedAt || at.toISOString() > row.updatedAt) row.updatedAt = at.toISOString();
   };
 

@@ -185,6 +185,7 @@ export interface ApiTokenMonth {
   savedUsd?: number;
   limitReachedAt?: string | null;
   updatedAt?: string | null;
+  /** Tokens per day (UTC), without the searches that could tell where someone was. */
   days?: Record<string, number>;
   /** Open-ended: the backend adds an action when it adds something that costs money. */
   actions?: Record<string, { new?: number; saved?: number; tokens?: number; costUsd?: number; savedUsd?: number }>;

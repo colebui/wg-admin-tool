@@ -27,7 +27,7 @@ with `PUBLIC_DEMO=true`:
 | Bucket | Limit | Covers |
 |---|---|---|
 | `signIn` | 10 / minute | Demo persona buttons, **Sign in with Microsoft**, and the audit entries of sign-ins that failed |
-| `write` | 30 / minute | Every server action (budgets, trial resets, role changes, hiding an event, audit verify…) and the CSV export |
+| `write` | 30 / minute | Every server action (limits, trial resets, role changes, hiding an event, audit verify…) and the CSV export |
 | `view` | 30 / minute | The audit entries of opening a user or a request, or of being refused a page. Past that, the page still answers, without an entry |
 | `search` | 120 / minute | The search panel (`/api/search`) |
 

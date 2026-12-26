@@ -246,6 +246,8 @@ Never: infinite decorative loops, parallax, bounce on data, animations over 600m
 - Waterfalls (a trace's spans): one row per span on a shared time axis, indented by depth;
   top-level steps in accent, nested spans in a lighter tint of it, failures in red with a
   "Failed" label. A row opens like a disclosure row to show its attributes.
+- **Tables on a phone** don't scroll sideways when they can fold: a count keeps its column, and what it cost
+  goes below it as a caption.
 - Meters are for a share of something known (a limit, a score out of 100). They turn orange at 80% of a limit
   and red at 100%, always with the words.
 

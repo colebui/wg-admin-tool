@@ -28,7 +28,7 @@ export function TokenLimitButton({ uid, limitUsd, usual }: { uid: string; limitU
   return (
     <>
       <button type="button" className="btn plain small" onClick={show}><IconPencil /> Change limit</button>
-      {open ? null : <div style={{ flexBasis: '100%' }}><Status state={state} /></div>}
+      {!open && (state.ok || state.error) ? <div style={{ flexBasis: '100%', marginTop: 6 }}><Status state={state} /></div> : null}
       <Sheet open={open} onClose={close} label="Monthly limit">
         <h2 className="title-3">Monthly limit</h2>
         <p className="subhead">What this person may use up a month. The usual limit is ${usual.usd}, which is {usual.tokens.toLocaleString('en-US')} tokens. World Guide goes by a new one right away, and keeps it for the months to come.</p>

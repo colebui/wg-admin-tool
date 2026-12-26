@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import { requirePagePermission, type Session } from '@/lib/session';
-import { monthName, startsOver, tokenMonths, tokenPeople, tokensByAction, tokensByDay, tokenSystem, tokenTotals, type PersonTokens, type TokenPrice, type TokenSystem } from '@/lib/token-use';
+import { monthName, startsOver, thisMonth, tokenMonths, tokenPeople, tokensByAction, tokensByDay, tokenSystem, tokenTotals, type PersonTokens, type TokenPrice, type TokenSystem } from '@/lib/token-use';
 import { NEARLY } from '@/lib/limits';
 import { num, usd } from '@/lib/format';
 import { AnswersTable, dollars, tokenCount, TokenMeter } from '@/components/Tokens';
@@ -56,7 +56,7 @@ function People({ people, session }: { people: PersonTokens[]; session: Session 
 function Prices({ system, prices }: { system: TokenSystem; prices: TokenPrice[] }) {
   return (
     <div className="card enter" style={i(6)}>
-      <div className="card-head"><h2 className="title-3">What takes how many</h2><span className="footnote num">1 token = {system.usdPerToken === 0.01 ? '1 cent' : usd(system.usdPerToken, true)}</span></div>
+      <div className="card-head"><h2 className="title-3">What each thing takes</h2><span className="footnote num">1 token = {system.usdPerToken === 0.01 ? '1 cent' : usd(system.usdPerToken, true)}</span></div>
       <dl className="prices">
         {prices.map((p) => (
           <div key={p.action}>
@@ -130,9 +130,16 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
       </section>
 
       <section className="grid grid-main section" style={{ alignItems: 'start' }}>
-        <div className="card enter" style={i(5)}>
-          <div className="card-head"><h2 className="title-3">Who used how many</h2><span className="footnote">{monthName(month)}, starts over on {until}</span></div>
-          {people.length ? <People people={people} session={session} /> : <p className="footnote">Nobody has used a token in {monthName(month)} yet.</p>}
+        <div className="stack">
+          <div className="card enter" style={i(5)}>
+            <div className="card-head"><h2 className="title-3">Tokens by person</h2><span className="footnote">{monthName(month)}{month === thisMonth() ? `, starts over on ${until}` : ''}</span></div>
+            {people.length ? <People people={people} session={session} /> : <p className="footnote">Nobody has used a token in {monthName(month)} yet.</p>}
+          </div>
+          <div className="card enter" style={i(6)}>
+            <div className="card-head"><h2 className="title-3">Tokens per day</h2><span className="footnote">{monthName(month)}</span></div>
+            <StackedChart data={days} series={[{ key: 'tokens', label: 'Tokens', color: 'var(--accent)' }]} unit="count" title="Tokens per day" />
+            <p className="caption" style={{ marginTop: 10 }}>Without searches of areas and venues. Their day isn’t kept, because it could tell who was where.</p>
+          </div>
         </div>
         {known ? <Prices {...known} /> : null}
       </section>
@@ -140,11 +147,6 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
       <section className="card section enter" style={i(6)}>
         <div className="card-head"><h2 className="title-3">New and saved answers</h2><span className="footnote">{monthName(month)}</span></div>
         {actions.length ? <AnswersTable rows={actions} used={totals.used} /> : <p className="footnote">Nothing yet.</p>}
-      </section>
-
-      <section className="card section enter" style={i(6)}>
-        <div className="card-head"><h2 className="title-3">Tokens per day</h2><span className="footnote">{monthName(month)}</span></div>
-        <StackedChart data={days} series={[{ key: 'tokens', label: 'Tokens', color: 'var(--accent)' }]} unit="count" title="Tokens per day" />
       </section>
     </>
   );

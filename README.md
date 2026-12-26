@@ -28,8 +28,9 @@ service World Guide depends on is up.
 | **Single sign-on** | Entra ID OIDC: auth code + PKCE, state, nonce, tenant check. Accounts are linked by Entra object id, so an email change or a look-alike account can't take one over. |
 | **SCIM 2.0 provisioning** | `/scim/v2/Users` and `/Groups` with filtering, paging, PATCH (both Entra dialects), PUT, DELETE. Deactivating someone in Entra kills their sessions immediately. |
 | **Role-based access** | Viewer, editor and owner roles mapped from Entra groups. One permission matrix, enforced on the server for every page, action and API route; denials are audited. |
-| **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, hidden events, guides made by hand, spending limits) is one tab away. |
+| **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, changed limits, hidden events, guides made by hand) is one tab away. |
 | **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page with the latest paid calls and their input, cached and output tokens. The backend's daily and monthly spending limits and the ElevenLabs credits left are on top. |
+| **Tokens** | What each person may use up in a month: $20, counted as 2,000 tokens, and every action in the app takes as many as it costs cents on average. Shows who is at their limit, what was new and what was there already, and what those saved answers would have cost. An editor can give someone another limit, and the backend goes by it at once. |
 | **Manual guides** | Guides that were made before anyone opened the place, in batches or one by one: how many, in which cities, what they cost next to one that somebody waits for, and how many have been opened since. |
 | **Discover** | The places on the app's hot meter with the reasons behind each score, the events it found (karaoke on Thursdays) with a link to where, and what Walk mode's alerts do. An editor can hide a wrong event from every phone, on one day of the week or on all of them. |
 | **Connections** | All 26 databases, APIs and services World Guide and this console talk to: what for, which key, what it costs, and how it has been doing, measured from real requests. |
@@ -45,6 +46,10 @@ service World Guide depends on is up.
   <tr>
     <td><img src="docs/screenshots/user-detail-light.png" alt="A user's spend by model and per-call token table"></td>
     <td><img src="docs/screenshots/performance-dark.png" alt="Performance screen: before and now, latency over time, per-step latency and failures"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tokens-light.png" alt="Tokens: how much of their month everyone has used, and what each thing in the app takes"></td>
+    <td><img src="docs/screenshots/guides-dark.png" alt="Manual guides: batches written ahead, where, and what they cost"></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/trace-light.png" alt="One guide request as a span waterfall with the model call's span open"></td>
@@ -63,21 +68,22 @@ flowchart LR
   Entra["Microsoft Entra ID"] -- "OIDC sign-in" --> Console
   Entra -- "SCIM 2.0 (users, groups)" --> Console
   Console["World Guide Admin<br/>Next.js + TypeScript"] --> PG[("Postgres")]
-  Console -- "pull users, spend, traces, trending places, events" --> API["World Guide backend<br/>(Firebase Functions)"]
+  Console -- "pull users, spend, tokens, traces, trending places, events" --> API["World Guide backend<br/>(Firebase Functions)"]
   App["World Guide iPhone app"] --> API
 ```
 
 The World Guide backend logs one row per paid API call (model, tokens, characters, cost) and one
-OpenTelemetry trace per request. The console pulls both on a schedule, together with trending places,
-events and Walk mode's daily totals, stores them in Postgres, and joins them to users and to each other.
+OpenTelemetry trace per request, and counts everyone's tokens. The console pulls all of it on a schedule,
+together with trending places, events and Walk mode's daily totals, stores it in Postgres, and joins it to
+users and to each other.
 More in World Guide's [design doc](https://github.com/colebui/world-tour-guide/blob/main/docs/DESIGN.md#15-admin-console).
 
 ## Roles
 
 | Can… | Viewer | Editor | Owner |
 |---|:-:|:-:|:-:|
-| See the dashboard, Discover, performance, manual guides, connections, app users and admins | ✓ | ✓ | ✓ |
-| Set budgets, reset free trials, hide an event from the app, run a sync | | ✓ | ✓ |
+| See the dashboard, Discover, performance, tokens, manual guides, connections, app users and admins | ✓ | ✓ | ✓ |
+| Change someone's monthly limit, reset free trials, hide an event from the app, run a sync | | ✓ | ✓ |
 | Turn off privacy mode, read and export the audit log | | ✓ | ✓ |
 | Change roles and group mappings, manage SCIM tokens | | | ✓ |
 
@@ -116,8 +122,8 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 190 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
-npm run test:e2e    # 46 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
+npm test            # 205 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
+npm run test:e2e    # 47 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
                     # signing out, every page works on a phone and logs no error, charts read as tables
 npm run measure     # how long every page takes, on the server and from click to page
 ```

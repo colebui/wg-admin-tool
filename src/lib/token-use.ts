@@ -86,7 +86,10 @@ export async function tokensByAction(month: string, uid?: string): Promise<Actio
 }
 
 export type TokenDay = { day: string; tokens: number };
-/** One point per day of the month, up to today. */
+/**
+ * One point per day of the month, up to today. They add up to less than the month: the backend leaves out searches
+ * of areas and venues, since together with when a place was searched, their day would tell who was there.
+ */
 export const tokensByDay = (month: string, uid?: string, now = new Date()) =>
   query<TokenDay>(
     `select to_char(d, 'YYYY-MM-DD') as day, coalesce(sum((m.days->>to_char(d, 'YYYY-MM-DD'))::float8), 0)::float8 as tokens

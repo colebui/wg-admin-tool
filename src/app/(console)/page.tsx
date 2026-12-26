@@ -74,7 +74,8 @@ function TokensCard({ totals: t, people, session }: { totals: TokenTotals; peopl
       {people.length ? (
         <>
           <p className="footnote num" style={{ marginBottom: 6 }}>
-            {num(t.reached)} of {num(t.people)} people {t.reached === 1 ? 'is' : 'are'} at their limit. Saved answers would have cost {usd(t.savedCost)} more.
+            {t.reached ? `${num(t.reached)} of ${num(t.people)} ${t.people === 1 ? 'person' : 'people'} ${t.reached === 1 ? 'is' : 'are'} at their limit.` : 'Nobody is at their limit.'}
+            {t.savedCost ? ` Saved answers would have cost ${usd(t.savedCost)} more.` : null}
           </p>
           {people.map((p) => (
             <Link key={p.uid} href={`/users/${encodeURIComponent(p.uid)}`} prefetch={false} className="mini-row">

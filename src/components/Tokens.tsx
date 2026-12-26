@@ -33,30 +33,34 @@ export function TokenBadge(use: Use) {
   return <span className={`badge ${state === 'reached' ? 'bad' : 'warn'}`}><IconWarning /> {state === 'reached' ? 'Limit reached' : 'Close to the limit'}</span>;
 }
 
+type Answers = Pick<ActionUse, 'new' | 'saved' | 'tokens' | 'cost' | 'savedCost'>;
+
+/** A count, and on a phone what it cost below it, since the columns for that don't fit there. */
+const Count = ({ n, cost }: { n: number; cost: number }) => <td className="r">{n ? <>{num(n)}<span className="caption only-phone">{usd(cost)}</span></> : '—'}</td>;
+
+const AnswerCells = ({ row: r }: { row: Answers }) => (
+  <>
+    <Count n={r.new} cost={r.cost} />
+    <Count n={r.saved} cost={r.savedCost} />
+    <td className="r">{tokenCount(r.tokens)}</td>
+    <td className="r hide-phone">{usd(r.cost)}</td>
+    <td className="r hide-phone">{r.saved ? usd(r.savedCost) : '—'}</td>
+  </>
+);
+
 /** What someone, or everyone, got for their tokens: how much of it was new, and how much was there already. */
 export function AnswersTable({ rows, used }: { rows: ActionUse[]; used: number }) {
-  const sum = (key: 'new' | 'saved' | 'tokens' | 'cost' | 'savedCost') => rows.reduce((a, r) => a + r[key], 0);
-  const beyond = Math.round(used - sum('tokens'));
+  const sum = (key: keyof Answers) => rows.reduce((a, r) => a + r[key], 0);
+  const together = { new: sum('new'), saved: sum('saved'), tokens: sum('tokens'), cost: sum('cost'), savedCost: sum('savedCost') };
+  const beyond = Math.round(used - together.tokens);
   return (
     <>
+      <p className="caption only-phone">Below each number is what it cost us, or would have cost for the saved ones.</p>
       <div className="table-wrap">
-        <table className="table">
-          <thead><tr><th>What</th><th className="r">New</th><th className="r">Saved</th><th className="r">Tokens</th><th className="r">Cost us</th><th className="r">Saved ones would have cost</th></tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.action}>
-                <td>{r.label}</td>
-                <td className="r">{r.new ? num(r.new) : '—'}</td>
-                <td className="r">{r.saved ? num(r.saved) : '—'}</td>
-                <td className="r">{tokenCount(r.tokens)}</td>
-                <td className="r">{usd(r.cost)}</td>
-                <td className="r">{r.saved ? usd(r.savedCost) : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr><td>Together</td><td className="r">{num(sum('new'))}</td><td className="r">{num(sum('saved'))}</td><td className="r">{tokenCount(sum('tokens'))}</td><td className="r">{usd(sum('cost'))}</td><td className="r">{usd(sum('savedCost'))}</td></tr>
-          </tfoot>
+        <table className="table answers">
+          <thead><tr><th>What</th><th className="r">New</th><th className="r">Saved</th><th className="r">Tokens</th><th className="r hide-phone">Cost us</th><th className="r hide-phone">Saved ones would have cost</th></tr></thead>
+          <tbody>{rows.map((r) => <tr key={r.action}><td>{r.label}</td><AnswerCells row={r} /></tr>)}</tbody>
+          <tfoot><tr><td>Together</td><AnswerCells row={together} /></tr></tfoot>
         </table>
       </div>
       {beyond > 0 ? <p className="caption" style={{ marginTop: 28 }}>{num(beyond)} more tokens are counted where the calls really cost more than usual.</p> : null}

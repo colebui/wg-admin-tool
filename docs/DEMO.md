@@ -1,6 +1,6 @@
 # Recording the demo video
 
-A walkthrough of about five minutes that shows SSO, SCIM, RBAC, auditing and the spend dashboard.
+A walkthrough of about five minutes that shows SSO, SCIM, RBAC, auditing, the spend dashboard and people's limits.
 Everything on screen stays masked.
 
 ## Before you record
@@ -8,7 +8,7 @@ Everything on screen stays masked.
 If your `.env` normally points at real data, point `DATABASE_URL` at your demo database first. The next
 command deletes everything in the one it names. It refuses when that isn't marked as a demo, but don't rely
 on it. The backend's address and key can stay: with a demo database the console never uses them, and trial
-resets and hidden events are simulated.
+resets, new limits and hidden events are simulated.
 
 ```bash
 npm run db:reset                 # fresh fictional dataset
@@ -30,31 +30,36 @@ npm run build && npm start
    ElevenLabs and Google call the app makes is logged with tokens, characters and cost, then pulled in
    from the Firebase backend."*
 3. **A user (40s).** Users → open the top spender (the avatar moves into the header). Show
-   "Where it goes" and the per-call table with input, cached and output tokens. Set a budget.
-4. **Privacy mode (15s).** *"Emails and names are masked on the server, so they never reach
+   "Where it goes" and the per-call table with input, cached and output tokens. Change
+   their monthly limit to $30 and watch the bar follow.
+4. **Tokens (25s).** The four figures, the people at the top of the list, then the price list. *"Whatever costs
+   us money takes tokens, one for each cent it costs on average. Everyone gets $20 a month. An answer that is
+   there already takes none, and here is what those would have cost."*
+5. **Privacy mode (15s).** *"Emails and names are masked on the server, so they never reach
    the browser."* Point at the locked switch.
-5. **Discover (30s).** Open the hottest place and read the reasons behind its score. Switch to
+6. **Discover (30s).** Open the hottest place and read the reasons behind its score. Switch to
    Events, find the karaoke night, hide it from the app with a reason. *"The app finds these on its
    own. If one is wrong, I can take it off every phone from here."*
-6. **Performance (40s).** The before and now lines: what is 10 times faster, and what can't be because
+7. **Performance (40s).** The before and now lines: what is 10 times faster, and what can't be because
    Claude alone needs longer. Hover the chart around the slow days about 11 days back and the line where
    2.1.0 went live. Open the slowest request, then the Claude span: tokens, time to first chunk, cost
    below. *"The backend is instrumented with OpenTelemetry: one span per step, GenAI semantic conventions
    on the model call, and every trace joins to what it cost."*
-7. **Manual guides (15s).** Open the bigger batch: cities, cost per guide, what wasn't used. *"These were
+8. **Manual guides (15s).** Open the bigger batch: cities, cost per guide, what wasn't used. *"These were
    written ahead for half the price, so the first person who opens one of these places doesn't wait."*
-8. **Connections (15s).** Scroll once. *"Every database, API and service behind the app, with its health
+9. **Connections (15s).** Scroll once. *"Every database, API and service behind the app, with its health
    measured from real requests."*
-9. **Admins & roles (40s).** Expand an admin: groups from Entra, effective role. Show the
-   group → role mapping and the permission matrix. If Entra is connected: move a test user
-   between groups, **Provision on demand**, refresh to show the new role.
-10. **Audit log (30s).** Filter **Denied**, open an entry (IP masked, hash chain). Click
-   **Verify integrity**. Export CSV. Switch to World Guide's own log and find the event you hid.
-11. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
-    no budget controls. Visit `/audit` → "You don't have access". Sign back in as Owner and
+10. **Admins & roles (40s).** Expand an admin: groups from Entra, effective role. Show the
+    group → role mapping and the permission matrix. If Entra is connected: move a test user
+    between groups, **Provision on demand**, refresh to show the new role.
+11. **Audit log (30s).** Filter **Denied**, open an entry (IP masked, hash chain). Click
+    **Verify integrity**. Export CSV. Switch to World Guide's own log and find the limit you changed and
+    the event you hid.
+12. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
+    no way to change a limit. Visit `/audit` → "You don't have access". Sign back in as Owner and
     show the new `access.denied` entry.
-12. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
-13. **Close (10s).** GitHub repo: README, tests passing, docs.
+13. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
+14. **Close (10s).** GitHub repo: README, tests passing, docs.
 
 ## Talking points
 
@@ -65,4 +70,4 @@ npm run build && npm start
 - OpenTelemetry traces from a serverless backend without a collector: spans assembled per
   request and written before the response, pulled with the spend data, percentiles in Postgres.
 - Tabs switch in 27 to 45 ms, 4 to 6 times faster than before the rebuild, with the reason it can't be 10.
-- Postgres with plain SQL migrations; 190 unit and integration tests and 46 browser tests in CI.
+- Postgres with plain SQL migrations; 205 unit and integration tests and 47 browser tests in CI.

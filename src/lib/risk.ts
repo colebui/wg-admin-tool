@@ -78,6 +78,7 @@ const SIGNS: Record<string, (from: string) => string> = {
   no_proof: (n) => `${n} requests without Apple’s proof that they are from the real app`,
   shared_copy: (n) => `${n} accounts on one copy of the app in a day`,
   apple_account: (n) => `${n} accounts made with one Apple Account in 30 days`,
+  used_phone: () => 'Someone else had free days on the iPhone before',
   only_guides: (n) => `${n} guides or plans in a day, and nothing that the app asks for by itself`,
   burst: (n) => `${n} new guides within an hour`,
   clockwork: (n) => `${n}% of all pauses the same, or active in ${n}% of a day’s hours`,

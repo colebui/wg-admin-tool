@@ -110,7 +110,10 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
             ) : (
               <>
                 <div className="meter" style={{ marginBottom: 6 }}><span style={{ width: `${(Math.min(TRIAL_DAYS, user.used_days.length) / TRIAL_DAYS) * 100}%` }} /></div>
-                <p className="caption" style={{ marginBottom: 12 }}>{user.used_days.length} of {TRIAL_DAYS} active days used</p>
+                {/* The backend writes days of the year 2000 for these, because nobody knows any more which ones they were. */}
+                <p className="caption" style={{ marginBottom: 12 }}>
+                  {user.used_days[0]?.startsWith('2000') ? 'Had their free days before, with an account that is deleted now' : `${user.used_days.length} of ${TRIAL_DAYS} active days used`}
+                </p>
                 {canWrite ? <ResetTrialButton uid={uid} usedDays={user.used_days.length} /> : <Locked text="Editors can reset a user’s free trial." />}
               </>
             )}

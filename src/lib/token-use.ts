@@ -5,7 +5,7 @@
 import { one, query } from './db';
 import { readable } from './providers';
 import { getSetting, type Settings } from './settings';
-import { NEARLY } from './limits';
+import { limitState, NEARLY, type LimitState } from './limits';
 import type { PersonInfo } from './people';
 
 export type TokenSystem = Settings['token_system'];
@@ -39,6 +39,17 @@ export async function tokenMonths(most = 4, now = new Date()): Promise<string[]>
   return [...new Set([thisMonth(now), ...rows.map((r) => r.month)])].sort().reverse().slice(0, most);
 }
 
+/** Where someone stands in a month. */
+export interface TokenUse {
+  used: number;
+  limit: number;
+  /** When the app first refused them something new. */
+  reachedAt: Date | null;
+}
+/** A limit is reached with a few tokens to spare: a new guide takes 17, so for someone with 16 left it's refused. */
+export const tokenState = ({ used, limit, reachedAt }: TokenUse): LimitState => (reachedAt ? 'reached' : limitState({ spent: used, limit }));
+const REACHED = '(limit_reached_at is not null or used >= token_limit)';
+
 export interface TokenTotals {
   people: number;
   used: number;
@@ -55,8 +66,8 @@ export async function tokenTotals(month: string): Promise<TokenTotals> {
     `select count(*) filter (where used > 0 or actions <> '{}')::int as people, coalesce(sum(used), 0)::float8 as used,
             coalesce(sum(cost_usd), 0)::float8 as cost, coalesce(sum(saved_usd), 0)::float8 as "savedCost",
             coalesce(sum((select sum((a.value->>'saved')::int) from jsonb_each(actions) a)), 0)::int as saved,
-            count(*) filter (where used >= token_limit)::int as reached,
-            count(*) filter (where used < token_limit and used >= token_limit * $2)::int as near
+            count(*) filter (where ${REACHED})::int as reached,
+            count(*) filter (where not ${REACHED} and used >= token_limit * $2)::int as near
        from token_months where month = $1`,
     [month, NEARLY],
   ))!;
@@ -99,9 +110,7 @@ export const tokensByDay = (month: string, uid?: string, now = new Date()) =>
     [`${month}-01`, uid ?? null, now.toISOString().slice(0, 10), month],
   );
 
-export interface PersonTokens extends PersonInfo {
-  used: number;
-  limit: number;
+export interface PersonTokens extends PersonInfo, TokenUse {
   cost: number;
   savedCost: number;
   new: number;
@@ -111,20 +120,17 @@ export interface PersonTokens extends PersonInfo {
 export const tokenPeople = (month: string, most = 200) =>
   query<PersonTokens>(
     `select m.uid, u.email, u.display_name, coalesce(u.is_anonymous, true) as is_anonymous, coalesce(u.auth_deleted, false) as auth_deleted,
-            m.used::float8 as used, m.token_limit::float8 as "limit", m.cost_usd::float8 as cost, m.saved_usd::float8 as "savedCost",
-            coalesce(a.new, 0)::int as new, coalesce(a.saved, 0)::int as saved
+            m.used::float8 as used, m.token_limit::float8 as "limit", m.limit_reached_at as "reachedAt",
+            m.cost_usd::float8 as cost, m.saved_usd::float8 as "savedCost", coalesce(a.new, 0)::int as new, coalesce(a.saved, 0)::int as saved
        from token_months m left join app_users u using (uid)
        left join lateral (select sum((x.value->>'new')::int) as new, sum((x.value->>'saved')::int) as saved from jsonb_each(m.actions) x) a on true
       where m.month = $1 order by m.used desc, m.saved_usd desc, m.uid limit $2`,
     [month, most],
   );
 
-export interface MyTokens {
-  used: number;
-  limit: number;
+export interface MyTokens extends TokenUse {
   cost: number;
   savedCost: number;
-  reachedAt: Date | null;
 }
 /**
  * Where one person stands this month. Someone who hasn't used a token yet has no row, but may have a limit of

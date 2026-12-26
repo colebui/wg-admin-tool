@@ -142,6 +142,7 @@ export interface UserSpendRow {
   /** This month's tokens. Null for someone who hasn't used any yet. */
   tokens: number | null;
   token_limit: number | null;
+  token_reached_at: Date | null;
 }
 
 export async function topUsers(days: number, opts: { q?: string; idOnly?: boolean; limit?: number; sort?: 'cost' | 'recent' } = {}) {
@@ -157,7 +158,7 @@ export async function topUsers(days: number, opts: { q?: string; idOnly?: boolea
   return query<UserSpendRow>(
     `select u.uid, u.email, u.display_name, u.plan, u.is_anonymous, u.auth_deleted,
             coalesce(s.cost, 0)::float8 as cost, coalesce(s.guides, 0)::int as guides, s.last_at,
-            t.used::float8 as tokens, t.token_limit::float8 as token_limit
+            t.used::float8 as tokens, t.token_limit::float8 as token_limit, t.limit_reached_at as token_reached_at
        from app_users u
        left join (
          select uid, sum(cost_usd) as cost, count(distinct request_id) filter (where ${FOR_A_GUIDE}) as guides,

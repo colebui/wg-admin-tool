@@ -81,7 +81,7 @@ function TokensCard({ totals: t, people, session }: { totals: TokenTotals; peopl
             <Link key={p.uid} href={`/users/${encodeURIComponent(p.uid)}`} prefetch={false} className="mini-row">
               <PersonAvatar user={p} session={session} />
               <span className="list-main"><strong><PersonName user={p} session={session} /></strong></span>
-              <span className="token-use"><TokenMeter used={p.used} limit={p.limit} /><span className="caption num"><strong className="strong">{tokenCount(p.used)}</strong> of {tokenCount(p.limit)}</span></span>
+              <span className="token-use"><TokenMeter {...p} /><span className="caption num"><strong className="strong">{tokenCount(p.used)}</strong> of {tokenCount(p.limit)}</span></span>
             </Link>
           ))}
         </>

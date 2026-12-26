@@ -26,7 +26,7 @@ function PersonRow({ person: p, session }: { person: PersonTokens; session: Sess
         <span className="footnote num">{num(p.new)} new · {num(p.saved)} saved</span>
       </span>
       <span className="token-use">
-        <TokenMeter used={p.used} limit={p.limit} />
+        <TokenMeter {...p} />
         <span className="caption num"><strong className="strong">{tokenCount(p.used)}</strong> of {tokenCount(p.limit)}</span>
       </span>
       <span className="list-value amount num">{usd(p.cost)}</span>

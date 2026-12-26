@@ -7,7 +7,7 @@ import { sha256 } from '@/lib/crypto';
 import { maskDetails } from '@/lib/mask';
 import { setSetting } from '@/lib/settings';
 import { topUsers } from '@/lib/spend';
-import { monthName, startsOver, thisMonth, tokenMonths, tokenPeople, tokensByAction, tokensByDay, tokensOf, tokenSystem, tokenTotals } from '@/lib/token-use';
+import { monthName, startsOver, thisMonth, tokenMonths, tokenPeople, tokensByAction, tokensByDay, tokensOf, tokenState, tokenSystem, tokenTotals } from '@/lib/token-use';
 import { insertAppAudit, replaceTokenPrices, STREAMS, syncWorldGuide, upsertTokenMonths, upsertUsers, WorldGuideApi, type ApiTokenMonth, type ApiTokenPrice } from '@/lib/worldguide';
 import { keepWithinLimits, LIMIT, RAISED } from '../scripts/token-gen';
 import { generateUsage, rng } from '../scripts/usage-gen';
@@ -78,6 +78,15 @@ describe('tokens', () => {
     expect(await tokenMonths()).toEqual([...new Set([thisMonth(), '2026-11', '2026-10'])]);
   });
 
+  it('are used up once the app had to refuse something, with a few of them left or not', async () => {
+    const at = '2026-11-28T10:00:00.000Z';
+    await upsertTokenMonths(pool(), [month('over', 2010), month('refused', 1990, { limitReachedAt: at }), month('near', 1985), month('fine', 1599)]);
+    expect(await tokenTotals('2026-11')).toMatchObject({ people: 4, reached: 2, near: 1 });
+    expect((await tokenPeople('2026-11')).map((p) => [p.uid, tokenState(p), p.reachedAt?.toISOString()])).toEqual([
+      ['over', 'reached', undefined], ['refused', 'reached', at], ['near', 'near', undefined], ['fine', 'fine', undefined],
+    ]);
+  });
+
   it('have one point per day, up to today', async () => {
     await upsertTokenMonths(pool(), [month('u1', 187, { days: { '2026-11-01': 170, '2026-11-30': 17 } }), month('u2', 17, { days: { '2026-11-30': 17 } })]);
     const days = await tokensByDay('2026-11', undefined, new Date('2026-12-05T10:00:00Z'));
@@ -100,9 +109,10 @@ describe('tokens', () => {
 
   it('show next to what people spend', async () => {
     await upsertUsers(pool(), [{ uid: 'u1', displayName: 'One' }, { uid: 'u2', displayName: 'Two' }]);
-    await upsertTokenMonths(pool(), [month('u1', 1700, { month: thisMonth() }), month('u2', 30)]);
+    const reached = new Date();
+    await upsertTokenMonths(pool(), [month('u1', 1990, { month: thisMonth(), limitReachedAt: reached.toISOString() }), month('u2', 30)]);
     const rows = await topUsers(30);
-    expect(rows.map((u) => [u.uid, u.tokens, u.token_limit]).sort()).toEqual([['u1', 1700, 2000], ['u2', null, null]]);
+    expect(rows.map((u) => [u.uid, u.tokens, u.token_limit, u.token_reached_at]).sort()).toEqual([['u1', 1990, 2000, reached], ['u2', null, null, null]]);
   });
 
   it('are stored however the backend words them', async () => {
@@ -215,7 +225,8 @@ describe('changing how much someone may use', () => {
 
     // A lower one than what is used up already stops them right away.
     expect(await send('12.50')).toEqual({ ok: 'Limit set to $12.5 a month, 1,250 tokens' });
-    expect(await row()).toMatchObject({ lim: 1250, reached: expect.any(Date) });
+    expect(await row()).toMatchObject({ lim: 1250, reached: null });
+    expect(tokenState((await tokensOf('u1'))!)).toBe('reached');
   });
 
   it('gives back the usual limit, also when that is another one some day', async () => {

@@ -1,6 +1,5 @@
-import { limitState } from '@/lib/limits';
 import { num, usd } from '@/lib/format';
-import type { ActionUse } from '@/lib/token-use';
+import { tokenState, type ActionUse, type TokenUse } from '@/lib/token-use';
 import { IconWarning } from './Icons';
 
 /** Tokens are whole numbers to read. A real cost past the usual price adds parts of one. */
@@ -8,17 +7,10 @@ export const tokenCount = (n: number) => num(Math.round(n));
 /** "$20" for a round amount, "$12.50" for any other. */
 export const dollars = (n: number) => usd(n).replace(/\.00$/, '');
 
-interface Use {
-  used: number;
-  limit: number;
-}
-const stateOf = ({ used, limit }: Use) => limitState({ spent: used, limit });
-const shareOf = ({ used, limit }: Use) => (limit ? used / limit : 1);
-
 /** How much of a month's tokens someone used. */
-export function TokenMeter(use: Use) {
-  const state = stateOf(use);
-  const share = shareOf(use);
+export function TokenMeter(use: TokenUse) {
+  const state = tokenState(use);
+  const share = use.limit ? use.used / use.limit : 1;
   return (
     <div className={`meter ${state === 'reached' ? 'bad' : state === 'near' ? 'warn' : ''}`} role="img" aria-label={`${Math.round(share * 100)}% of this month’s tokens used`}>
       <span style={{ width: `${Math.min(100, share * 100)}%` }} />
@@ -27,8 +19,8 @@ export function TokenMeter(use: Use) {
 }
 
 /** Only for those who are at their limit or close to it. */
-export function TokenBadge(use: Use) {
-  const state = stateOf(use);
+export function TokenBadge(use: TokenUse) {
+  const state = tokenState(use);
   if (state === 'fine') return null;
   return <span className={`badge ${state === 'reached' ? 'bad' : 'warn'}`}><IconWarning /> {state === 'reached' ? 'Limit reached' : 'Close to the limit'}</span>;
 }

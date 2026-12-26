@@ -1,6 +1,5 @@
 import type { CSSProperties } from 'react';
-import { startsOver, type MyTokens, type TokenSystem } from '@/lib/token-use';
-import { limitState } from '@/lib/limits';
+import { startsOver, tokenState, type MyTokens, type TokenSystem } from '@/lib/token-use';
 import { pct } from '@/lib/format';
 import { Locked, TokenLimitButton } from './ActionForms';
 import { TokenBadge, tokenCount, TokenMeter, dollars } from './Tokens';
@@ -30,13 +29,14 @@ export function TokenCard({ uid, tokens, system, month, canWrite }: { uid: strin
       <p style={{ marginBottom: 10 }}>
         <span className="stat-value">{tokenCount(tokens.used)}</span> <span className="footnote num">of {tokenCount(tokens.limit)}</span>
       </p>
-      <TokenMeter used={tokens.used} limit={tokens.limit} />
+      <TokenMeter {...tokens} />
       <p className="footnote num" style={{ marginTop: 10 }}>
         {tokens.limit ? `${pct(tokens.used / tokens.limit, 0)} of ${dollars(limitUsd)} a month` : 'No tokens at all'}{own ? `, where others get ${dollars(system.usd)}` : ''}. Starts over on {until}.
       </p>
-      {limitState({ spent: tokens.used, limit: tokens.limit }) === 'fine' ? null : (
-        <p style={{ marginTop: 10 }}><TokenBadge used={tokens.used} limit={tokens.limit} />{tokens.reachedAt ? <span className="caption"> on {shortDate(tokens.reachedAt)}</span> : null}</p>
+      {tokenState(tokens) === 'fine' ? null : (
+        <p style={{ marginTop: 10 }}><TokenBadge {...tokens} />{tokens.reachedAt ? <span className="caption"> on {shortDate(tokens.reachedAt)}</span> : null}</p>
       )}
+      {tokens.reachedAt && tokens.used < tokens.limit ? <p className="caption" style={{ marginTop: 8 }}>Something new would have taken more than was left.</p> : null}
       {canWrite ? null : <div style={{ marginTop: 10 }}><Locked text="Editors can change the monthly limit." /></div>}
     </div>
   );

@@ -76,11 +76,12 @@ export function keepWithinLimits(rows: UsageRow[], users: { uid: string; joined:
     const goesAllTheWay = [first, second];
     const stop = new Map(users.map((u) => [u.uid, goesAllTheWay.includes(u.uid) ? LIMIT : limit(u.uid) * (u.uid === third ? 0.87 : own.between(0.35, 0.75))]));
     const used = new Map<string, number>();
-    const hasRoom = (uid: string) => (used.get(uid) ?? 0) < (stop.get(uid) ?? Infinity);
+    // Like the backend, which lets a guide start when there is enough for an ordinary one. A famous place then takes more.
+    const hasRoom = (uid: string, tokens: number) => (used.get(uid) ?? 0) + Math.min(tokens, TOKENS.guide!) <= (stop.get(uid) ?? Infinity);
     for (const r of inMonth) {
       let uid = r.calls[0]!.uid;
-      if (!hasRoom(uid)) {
-        const others = users.filter((u) => u.joined * DAY > now - r.at.getTime() && hasRoom(u.uid) && !goesAllTheWay.includes(u.uid));
+      if (!hasRoom(uid, r.tokens)) {
+        const others = users.filter((u) => u.joined * DAY > now - r.at.getTime() && hasRoom(u.uid, r.tokens) && !goesAllTheWay.includes(u.uid));
         uid = others.length ? own.pick(others).uid : uid;
         for (const c of r.calls) c.uid = uid;
       }
@@ -110,7 +111,7 @@ export async function seedTokens(db: Pool | PoolClient, { now = Date.now(), rais
     row.costUsd = Math.round((row.costUsd! + (what.costUsd ?? 0)) * 1e6) / 1e6;
     row.savedUsd = Math.round((row.savedUsd! + (what.savedUsd ?? 0)) * 1e6) / 1e6;
     row.used = Math.max(Object.values(row.actions).reduce((n, x) => n + x.tokens!, 0), row.costUsd * 100);
-    if (!row.limitReachedAt && row.used >= row.limit) row.limitReachedAt = at.toISOString();
+    if (!row.limitReachedAt && row.limit - row.used < TOKENS.guide!) row.limitReachedAt = at.toISOString(); // the next guide was refused
     if (WHERE_SOMEONE_WAS.has(action)) return;
     const day = at.toISOString().slice(0, 10);
     if (what.tokens) row.days[day] = (row.days[day] ?? 0) + what.tokens;

@@ -137,8 +137,7 @@ export async function setTokenLimit(_: ActionState, formData: FormData): Promise
     await changeData(async (db) => {
       await db.query(
         `insert into token_months (uid, month, token_limit) values ($1, $2, $3)
-         on conflict (uid, month) do update set token_limit = excluded.token_limit,
-           limit_reached_at = case when token_months.used >= excluded.token_limit then coalesce(token_months.limit_reached_at, now()) end`,
+         on conflict (uid, month) do update set token_limit = excluded.token_limit, limit_reached_at = null`,
         [uid, thisMonth(), limit],
       );
       if (simulated) await demoAppLog(session, 'tokens.limit', uid, { limitUsd, previousLimitUsd: inDollars(now.limit), reason: reason ?? null }, db);

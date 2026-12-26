@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ViewTransition, type CSSProperties } from 'react';
 import { requirePagePermission } from '@/lib/session';
 import { topUsers, parseRange, rangeOptions, RANGES } from '@/lib/spend';
-import { limitState } from '@/lib/limits';
+import { tokenState } from '@/lib/token-use';
 import { usd, num, ago } from '@/lib/format';
 import { typed } from '@/lib/text';
 import { FilterForm } from '@/components/FilterForm';
@@ -48,7 +48,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
 
       <div className="list enter" style={{ '--i': 2 } as CSSProperties}>
         {users.slice(0, MOST).map((u) => {
-          const use = u.token_limit !== null && { used: u.tokens ?? 0, limit: u.token_limit };
+          const use = u.token_limit !== null && { used: u.tokens ?? 0, limit: u.token_limit, reachedAt: u.token_reached_at };
           return (
             // Not prefetched: opening a user is recorded in the audit log.
             <Link key={u.uid} href={`/users/${encodeURIComponent(u.uid)}`} prefetch={false} className="list-row indent">
@@ -57,7 +57,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                 <strong><PersonName user={u} session={session} /></strong>
                 <span className="footnote"><PersonContact user={u} session={session} /> · {num(u.guides)} guides · {u.last_at ? `active ${ago(u.last_at)}` : `not active in the last ${days} days`}</span>
               </div>
-              {use && limitState({ spent: use.used, limit: use.limit }) !== 'fine' ? <span className="row-badges"><TokenBadge {...use} /></span> : null}
+              {use && tokenState(use) !== 'fine' ? <span className="row-badges"><TokenBadge {...use} /></span> : null}
               {u.plan === 'subscriber' ? <span className="badge sub hide-phone">Plus</span> : null}
               {use ? <span className="token-use small hide-phone"><TokenMeter {...use} /></span> : null}
               <span className="list-value num amount">{usd(u.cost)}</span>

@@ -217,7 +217,8 @@ counts and cost. It also adds saved guides, free-tier rejections, Wikipedia time
 429s, failed model calls, the small requests behind the map, and a two-day "the model was slow" incident
 about 11 days ago that shows on the latency chart. The last 8 days run on release 2.1.0, so there is a
 before and a now, and since 6 days ago some guides have a text that was written ahead. How long each step takes
-is made up, but near what World Guide measured.
+is made up, but near what World Guide measured until the evening of December 25, 2026. Since then Claude thinks
+longer, so all the text of a real new guide is there after about half a minute.
 
 For a demo database that was seeded before tracing existed:
 

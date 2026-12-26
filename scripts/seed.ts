@@ -6,18 +6,30 @@ import './env';
 import { changeData, pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
 import { setSetting } from '../src/lib/settings';
-import { forgetOldTraces, STREAMS } from '../src/lib/worldguide';
+import { forgetOldTraces, STREAMS, upsertGuideBatches } from '../src/lib/worldguide';
 import { createToken } from '../src/lib/tokens';
 import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { randomUUID } from 'node:crypto';
 import { ADMINS, FIRST, LAST } from './demo-people';
 import { seedDiscover } from './discover-gen';
-import { generateUsage, helpers, insertUsageRows, rng } from './usage-gen';
+import { generateUsage, helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
 import { isMain } from './main';
 import { AHEAD_DAYS, FAST_DAYS, seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
 const { between, int, pick } = helpers(rand);
+
+/** Guides made by hand: two batches, written ahead of time and handed in one after the other. */
+const BATCHES = [
+  {
+    id: 'first-cities', leftOut: 9, failed: 4, minutes: 26, cities: {
+      'Lisbon, Portugal': 31, 'Mexico City, Mexico': 28, 'Tokyo, Japan': 26, 'London, United Kingdom': 24, 'San Francisco, United States': 21, 'New York, United States': 20,
+      'Porto, Portugal': 16, 'Kyoto, Japan': 14, 'Edinburgh, United Kingdom': 12, 'Oaxaca, Mexico': 11, 'Chicago, United States': 10, 'Osaka, Japan': 8,
+      'Bath, United Kingdom': 6, 'Sintra, Portugal': 5, 'Puebla, Mexico': 4,
+    },
+  },
+  { id: 'landmarks', leftOut: 1, failed: 0, minutes: 4, cities: { 'Tokyo, Japan': 6, 'London, United Kingdom': 6, 'New York, United States': 5, 'Mexico City, Mexico': 4, 'Lisbon, Portugal': 3 } },
+];
 
 const DOMAINS = ['mail.example', 'post.example', 'inbox.example', 'letters.example', 'home.example'];
 
@@ -137,9 +149,34 @@ export async function seedDemo({ log = console.log } = {}) {
   const appLog = (id: string, at: Date, action: string, actor: [type: string, id: string, email: string | null], source: string, details: object) =>
     db.query('insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, source, details) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, at, action, ...actor, source, details]);
   await appLog(randomUUID(), new Date(now - 4 * 86_400_000), 'event.hide', ['admin', adminIds.editor!, jordan], 'admin_api', { eventId: discover.hidden.id, placeId: discover.hidden.placeId, title: discover.hidden.title, reason: 'The bar says it has stopped' });
-  // A hundred at a time, as the backend takes them.
-  for (const [i, count] of [100, 100, 60].entries()) {
-    await appLog(randomUUID(), new Date(now - AHEAD_DAYS * 86_400_000 - (3 - i) * 2000), 'guide.prepare', ['admin', adminIds.editor!, jordan], 'admin_api', { count });
+  const byJordan: Parameters<typeof appLog>[3] = ['admin', adminIds.editor!, jordan];
+  const handedIn = now - AHEAD_DAYS * 86_400_000;
+  for (const [n, { cities, minutes, ...b }] of BATCHES.entries()) {
+    const guides = Object.values(cities).reduce((a, c) => a + c, 0);
+    const at = handedIn - (BATCHES.length - n) * 60_000;
+    // A hundred at a time, as the backend takes them, and then what it made.
+    for (let i = 0; i * 100 < guides; i++) await appLog(randomUUID(), new Date(at + i * 2000), 'guide.prepare', byJordan, 'admin_api', { count: Math.min(100, guides - i * 100) });
+    const costUsd = Math.round((guides + b.leftOut + b.failed) * price.sonnet(3250, 0, 750) * 5e3) / 1e4; // a batch pays half
+    await appLog(randomUUID(), new Date(at + 20_000), 'guide.batch', byJordan, 'admin_api', { batch: b.id, count: guides, costUsd });
+    const endedAt = handedIn - (BATCHES.length - n) * 40 * 60_000;
+    await upsertGuideBatches(db, [{
+      ...b, guides, costUsd, startedAt: new Date(endedAt - minutes * 60_000).toISOString(), endedAt: new Date(endedAt).toISOString(), model: 'claude-sonnet-5-6', promptVersion: '3.0.0',
+      cities: Object.entries(cities).map(([city, n]) => ({ city, guides: n })),
+    }]);
+  }
+  // And a few that an editor had written one at a time, with their narration.
+  const own = helpers(rng(20261226));
+  for (let i = 0; i < 5; i++) {
+    const at = new Date(now - 3 * 86_400_000 - (5 - i) * 4 * 60_000);
+    const [inputTokens, outputTokens, characters] = [own.int(3000, 4200), own.int(820, 980), own.int(2300, 2900)];
+    const call = { uid: 'system', placeId: `ChIJ${randomUUID().replaceAll('-', '').slice(0, 23)}`, requestId: randomUUID(), tier: 'premium', requests: 1 };
+    const paid: UsageRow[] = [
+      { ...call, at, provider: 'google', model: 'places-details-enterprise', operation: 'place_details', cost: price.placeDetails(1) },
+      { ...call, at, provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'place_content', inputTokens, outputTokens, cost: price.sonnet(inputTokens, 0, outputTokens) },
+      { ...call, at, provider: 'elevenlabs', model: 'eleven_multilingual_v2', operation: 'tts', characters, cost: price.eleven(characters) },
+    ];
+    await insertUsageRows(db, paid);
+    await appLog(randomUUID(), new Date(at.getTime() + 55_000), 'guide.write', byJordan, 'admin_api', { placeId: call.placeId, replacing: i < 2, tier: 'premium', narrated: true, characters, credits: Math.round(characters / 2) });
   }
   const limit = DEMO_LIMITS.ai.day;
   const close = await db.query<{ day: string; percent: number; at: Date }>(

@@ -300,6 +300,21 @@ test('every chart is also a table, and can be read with the keyboard', async ({ 
   await expect(page.locator('.chart-table tbody tr')).toHaveCount(30);
 });
 
+test('Manual guides says how many were made in batches and one by one, where, and what they cost', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.getByRole('link', { name: 'Manual guides' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Manual guides' })).toBeVisible();
+  await expect(page.getByLabel('Key figures')).toContainText('260 in batches · 5 one by one');
+  const batch = page.locator('details.admin-row').filter({ hasText: 'First cities' });
+  await expect(batch.locator('summary')).toContainText('236 guides in 15 cities');
+  await batch.locator('summary').click();
+  await expect(batch.getByText('Written, but not used')).toBeVisible();
+  await expect(batch.locator('.names')).toContainText(/^Lisbon 31/);
+  // The cities of all batches together.
+  await expect(page.locator('.hbars.columns > div')).toHaveCount(15);
+  await expect(page.locator('.hbars.columns > div').first()).toContainText(/Lisbon Portugal\s*34/);
+});
+
 test('Connections lists what World Guide talks to, and names no key', async ({ page }) => {
   await signIn(page, 'viewer');
   await page.goto('/connections');

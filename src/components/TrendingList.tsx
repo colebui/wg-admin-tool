@@ -70,7 +70,7 @@ export function TrendingList({ rows }: { rows: TrendingRow[] }) {
               <HeatMeter score={r.score} heat={r.heat} />
               <IconChevron className="chev disclosure" width={14} height={14} />
             </summary>
-            <div className="hot-detail">
+            <div className="row-detail">
               {r.reasons.length || r.source ? (
                 <div className="wide">
                   <p className="caption">Why</p>

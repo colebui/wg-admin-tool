@@ -21,7 +21,7 @@ export const weeklyEvents = (page: Page) => page.locator('.event-row').filter({ 
 export const UNMASKED_EMAIL = /[A-Za-z0-9._%+-]*[A-Za-z0-9]@[A-Za-z0-9-]+\.[A-Za-z.]+/;
 
 /** Every page of the console, without the ones that need an id. */
-export const PAGES = ['/', '/discover', '/discover?show=events', '/discover?show=alerts', '/performance', '/performance?show=errors', '/users', '/connections', '/admins', '/settings'];
+export const PAGES = ['/', '/discover', '/discover?show=events', '/discover?show=alerts', '/performance', '/performance?show=errors', '/guides', '/users', '/connections', '/admins', '/settings'];
 
 /** Collects what a browser complains about, a blocked script or style included. */
 export function complaints(page: Page) {

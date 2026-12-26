@@ -52,6 +52,7 @@ export const IconPin = (p: P) => (<svg {...base} {...p}><path d="M12 21.5s7-6.3 
 export const IconExternal = (p: P) => (<svg {...base} strokeWidth={2} {...p}><path d="M8 5H6.5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5V16M13 4h7v7M20 4l-9 9" /></svg>);
 export const IconTable = (p: P) => (<svg {...base} {...p}><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><path d="M3.5 10h17M9.5 10v9.5" /></svg>);
 export const IconPencil = (p: P) => (<svg {...base} {...p}><path d="m4.5 19.5 1-4.3L16.3 4.4a2 2 0 0 1 2.9 0l.4.4a2 2 0 0 1 0 2.9L8.8 18.5l-4.3 1ZM14.5 6.2l3.3 3.3" /></svg>);
+export const IconStack = (p: P) => (<svg {...base} {...p}><path d="M12 3.8 3.8 8 12 12.2 20.2 8 12 3.8ZM3.8 12 12 16.2l8.2-4.2M3.8 16 12 20.2l8.2-4.2" /></svg>);
 export const IconMicrosoft = (p: P) => (
   <svg viewBox="0 0 24 24" aria-hidden {...p}>
     <rect x="2" y="2" width="9.5" height="9.5" fill="#f25022" />

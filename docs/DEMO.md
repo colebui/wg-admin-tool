@@ -41,18 +41,20 @@ npm run build && npm start
    2.1.0 went live. Open the slowest request, then the Claude span: tokens, time to first chunk, cost
    below. *"The backend is instrumented with OpenTelemetry: one span per step, GenAI semantic conventions
    on the model call, and every trace joins to what it cost."*
-7. **Connections (15s).** Scroll once. *"Every database, API and service behind the app, with its health
+7. **Manual guides (15s).** Open the bigger batch: cities, cost per guide, what wasn't used. *"These were
+   written ahead for half the price, so the first person who opens one of these places doesn't wait."*
+8. **Connections (15s).** Scroll once. *"Every database, API and service behind the app, with its health
    measured from real requests."*
-8. **Admins & roles (40s).** Expand an admin: groups from Entra, effective role. Show the
+9. **Admins & roles (40s).** Expand an admin: groups from Entra, effective role. Show the
    group → role mapping and the permission matrix. If Entra is connected: move a test user
    between groups, **Provision on demand**, refresh to show the new role.
-9. **Audit log (30s).** Filter **Denied**, open an entry (IP masked, hash chain). Click
+10. **Audit log (30s).** Filter **Denied**, open an entry (IP masked, hash chain). Click
    **Verify integrity**. Export CSV. Switch to World Guide's own log and find the event you hid.
-10. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
+11. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
     no budget controls. Visit `/audit` → "You don't have access". Sign back in as Owner and
     show the new `access.denied` entry.
-11. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
-12. **Close (10s).** GitHub repo: README, tests passing, docs.
+12. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
+13. **Close (10s).** GitHub repo: README, tests passing, docs.
 
 ## Talking points
 
@@ -63,4 +65,4 @@ npm run build && npm start
 - OpenTelemetry traces from a serverless backend without a collector: spans assembled per
   request and written before the response, pulled with the spend data, percentiles in Postgres.
 - Tabs switch in 27 to 45 ms, 4 to 6 times faster than before the rebuild, with the reason it can't be 10.
-- Postgres with plain SQL migrations; 182 unit and integration tests and 45 browser tests in CI.
+- Postgres with plain SQL migrations; 190 unit and integration tests and 46 browser tests in CI.

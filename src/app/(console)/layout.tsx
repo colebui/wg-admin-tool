@@ -14,19 +14,20 @@ import { IntroGate } from '@/components/IntroGate';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { PrivacyToggle } from '@/components/PrivacyToggle';
 import { Avatar } from '@/components/Avatar';
-import { BrandMark, IconBell, IconCalendar, IconChart, IconCompass, IconFlame, IconGear, IconList, IconLogout, IconPlug, IconPulse, IconShield, IconUsers } from '@/components/Icons';
+import { BrandMark, IconBell, IconCalendar, IconChart, IconCompass, IconFlame, IconGear, IconList, IconLogout, IconPlug, IconPulse, IconShield, IconStack, IconUsers } from '@/components/Icons';
 import { SignOutForm } from '@/components/SignOutForm';
 import { ErrorReady } from './error';
 
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const session = await requireSession();
-  const main: NavItem[] = [
+  const tabs: NavItem[] = [
     { href: '/', label: 'Overview', icon: <IconChart /> },
     { href: '/discover', label: 'Discover', icon: <IconCompass /> },
     { href: '/performance', label: 'Performance', icon: <IconPulse /> },
     { href: '/users', label: 'Users', icon: <IconUsers /> },
   ];
-  // On phones these are reached from Settings and from search, which keeps the tab bar at four tabs.
+  // On phones the rest is reached from Settings and from search, which keeps the tab bar at four tabs.
+  const main: NavItem[] = [...tabs, { href: '/guides', label: 'Manual guides', icon: <IconStack /> }];
   const manage: NavItem[] = [
     { href: '/connections', label: 'Connections', icon: <IconPlug /> },
     { href: '/admins', label: 'Admins', icon: <IconShield /> },
@@ -35,6 +36,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   ];
   const words: Record<string, string> = {
     '/': 'home spend cost money credits elevenlabs jobs', '/performance': 'speed latency traces slow errors 10x', '/users': 'people accounts budget trial',
+    '/guides': 'batch batches bulk by hand made written ahead prepared cities',
     '/connections': 'api database mcp services keys health', '/admins': 'roles groups scim', '/audit': 'log history', '/settings': 'sync token sso entra privacy sign out',
   };
   const pages = [
@@ -81,7 +83,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
           {children}
         </main>
       </div>
-      <TabBar items={main} search={<SearchTab />} />
+      <TabBar items={tabs} search={<SearchTab />} />
       <SearchHost pages={pages} />
       <IntroGate />
       <ConsoleShown />

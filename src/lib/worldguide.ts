@@ -161,6 +161,19 @@ export interface ApiAlertDay {
   settings?: Record<string, Record<string, number>>;
 }
 
+export interface ApiGuideBatch {
+  id: string;
+  startedAt?: string | null;
+  endedAt: string;
+  guides: number;
+  leftOut?: number;
+  failed?: number;
+  costUsd: number;
+  model?: string | null;
+  promptVersion?: string | null;
+  cities?: { city?: string; guides?: number }[];
+}
+
 export interface ApiTiming {
   id: string;
   occurredAt: string;
@@ -649,6 +662,32 @@ export async function insertTimings(db: Queryable, rows: ApiTiming[]) {
   return res.rowCount ?? 0;
 }
 
+/** What each batch of guides made and cost. It has everything about one at once, so a batch that is already here is replaced. */
+export async function upsertGuideBatches(db: Queryable, batches: ApiGuideBatch[]) {
+  let stored = 0;
+  for (const b of batches) {
+    const endedAt = isoOrNull(b.endedAt);
+    if (!b.id || !endedAt) continue;
+    const cities = (Array.isArray(b.cities) ? b.cities : [])
+      .map((c) => ({ city: text(c?.city, 200), guides: count(c?.guides) }))
+      .filter((c) => c.city && c.guides)
+      .sort((x, y) => y.guides - x.guides);
+    await db.query(
+      `insert into guide_batches (id, started_at, ended_at, guides, left_out, failed, cost_usd, model, prompt_version, cities, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
+       on conflict (id) do update set started_at = excluded.started_at, ended_at = excluded.ended_at, guides = excluded.guides,
+         left_out = excluded.left_out, failed = excluded.failed, cost_usd = excluded.cost_usd, model = excluded.model,
+         prompt_version = excluded.prompt_version, cities = excluded.cities, synced_at = now()`,
+      [
+        b.id, isoOrNull(b.startedAt), endedAt, count(b.guides), count(b.leftOut), count(b.failed), Math.max(0, num(b.costUsd)),
+        text(b.model, 100), text(b.promptVersion, 20), JSON.stringify(cities),
+      ],
+    );
+    stored += 1;
+  }
+  return stored;
+}
+
 // ---------- The streams ----------
 
 interface StreamDef {
@@ -680,6 +719,7 @@ export const STREAMS = {
   hot: { label: 'Trending places', path: '/hot', rows: 'places', pageSize: 200, mode: 'replace', table: 'hot_places', write: upsertHotPlaces, optional: true },
   events: { label: 'Local events', path: '/local-events', rows: 'events', pageSize: 200, mode: 'replace', table: 'local_events', write: upsertLocalEvents, optional: true },
   alerts: { label: 'Walking alerts', path: '/alert-stats', rows: 'days', pageSize: 100, mode: 'days', table: 'alert_days', write: upsertAlertDays, optional: true },
+  batches: { label: 'Batches of guides', path: '/guides/batches', rows: 'batches', pageSize: 200, mode: 'replace', table: 'guide_batches', write: upsertGuideBatches, optional: true },
   timings: { label: 'App speed', path: '/timings', rows: 'events', pageSize: 500, mode: 'cursor', table: 'app_timings', write: insertTimings, optional: true },
 } as const satisfies Record<string, StreamDef>;
 

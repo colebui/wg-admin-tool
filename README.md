@@ -28,8 +28,9 @@ service World Guide depends on is up.
 | **Single sign-on** | Entra ID OIDC: auth code + PKCE, state, nonce, tenant check. Accounts are linked by Entra object id, so an email change or a look-alike account can't take one over. |
 | **SCIM 2.0 provisioning** | `/scim/v2/Users` and `/Groups` with filtering, paging, PATCH (both Entra dialects), PUT, DELETE. Deactivating someone in Entra kills their sessions immediately. |
 | **Role-based access** | Viewer, editor and owner roles mapped from Entra groups. One permission matrix, enforced on the server for every page, action and API route; denials are audited. |
-| **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, hidden events, guides written ahead, spending limits) is one tab away. |
+| **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, hidden events, guides made by hand, spending limits) is one tab away. |
 | **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page with the latest paid calls and their input, cached and output tokens. The backend's daily and monthly spending limits and the ElevenLabs credits left are on top. |
+| **Manual guides** | Guides that were made before anyone opened the place, in batches or one by one: how many, in which cities, what they cost next to one that somebody waits for, and how many have been opened since. |
 | **Discover** | The places on the app's hot meter with the reasons behind each score, the events it found (karaoke on Thursdays) with a link to where, and what Walk mode's alerts do. An editor can hide a wrong event from every phone, on one day of the week or on all of them. |
 | **Connections** | All 26 databases, APIs and services World Guide and this console talk to: what for, which key, what it costs, and how it has been doing, measured from real requests. |
 | **Performance (OpenTelemetry)** | The backend emits one trace per request with a span per step and GenAI semantic conventions on the Claude call. The console compares releases on what people wait for, says when 10x can't be reached and why, and shows latency per step, a waterfall of a typical guide, top failures and the slowest requests, each joined to what it cost. [More](docs/PERFORMANCE.md) |
@@ -75,7 +76,7 @@ More in World Guide's [design doc](https://github.com/colebui/world-tour-guide/b
 
 | Can… | Viewer | Editor | Owner |
 |---|:-:|:-:|:-:|
-| See the dashboard, Discover, performance, connections, app users and admins | ✓ | ✓ | ✓ |
+| See the dashboard, Discover, performance, manual guides, connections, app users and admins | ✓ | ✓ | ✓ |
 | Set budgets, reset free trials, hide an event from the app, run a sync | | ✓ | ✓ |
 | Turn off privacy mode, read and export the audit log | | ✓ | ✓ |
 | Change roles and group mappings, manage SCIM tokens | | | ✓ |
@@ -115,8 +116,8 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 182 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
-npm run test:e2e    # 45 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
+npm test            # 190 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
+npm run test:e2e    # 46 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
                     # signing out, every page works on a phone and logs no error, charts read as tables
 npm run measure     # how long every page takes, on the server and from click to page
 ```

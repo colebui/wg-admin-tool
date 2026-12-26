@@ -6,8 +6,8 @@ import { TokenBadge, tokenCount, TokenMeter, dollars } from './Tokens';
 
 const shortDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-/** Where one person stands this month, and the way to give them another limit. */
-export function TokenCard({ uid, tokens, system, month, canWrite }: { uid: string; tokens: MyTokens | null; system: TokenSystem | null; month: string; canWrite: boolean }) {
+/** Where one person stands this month, and the way to give them another limit. `together`: they have more than one account. */
+export function TokenCard({ uid, tokens, system, month, together, canWrite }: { uid: string; tokens: MyTokens | null; system: TokenSystem | null; month: string; together: boolean; canWrite: boolean }) {
   if (!tokens) {
     return (
       <div className="card enter" style={{ '--i': 5 } as CSSProperties}>
@@ -31,7 +31,7 @@ export function TokenCard({ uid, tokens, system, month, canWrite }: { uid: strin
       </p>
       <TokenMeter {...tokens} />
       <p className="footnote num" style={{ marginTop: 10 }}>
-        {tokens.limit ? `${pct(tokens.used / tokens.limit, 0)} of ${dollars(limitUsd)} a month` : 'No tokens at all'}{own ? `, where others get ${dollars(system.usd)}` : ''}. Starts over on {until}.
+        {tokens.limit ? `${pct(tokens.used / tokens.limit, 0)} of ${dollars(limitUsd)} a month` : 'No tokens at all'}{own ? `, where others get ${dollars(system.usd)}` : ''}. Starts over on {until}.{together ? ' All of their accounts count together.' : ''}
       </p>
       {tokenState(tokens) === 'fine' ? null : (
         <p style={{ marginTop: 10 }}><TokenBadge {...tokens} />{tokens.reachedAt ? <span className="caption"> on {shortDate(tokens.reachedAt)}</span> : null}</p>

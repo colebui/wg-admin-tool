@@ -13,6 +13,8 @@ const IP = /203\.0\.113\.\d/; // everyone in the demo has one of these
 const ARTICLE = /\/page\/[\w-]+\/(?!\*{3}|\{title\})\S+/;
 /** An app user's id, a place's, and Microsoft's. The address of a page can hold one (docs/SECURITY.md), its text can't. */
 const ID = /(?:\b|%[\dA-F]{2})(?:[A-Za-z\d]{28}\b|ChIJ[\w-]{10,}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})/i;
+/** What all accounts of one person have in common. Only the audit log has other things that look like it, its hashes. */
+const PERSON = /\b[\da-f]{64}\b/;
 
 function namesNobody(text: string, where: string) {
   for (const pattern of [NAME, UNMASKED_EMAIL, IP, ARTICLE]) expect(text.match(pattern)?.[0], `in the source of ${where}`).toBeUndefined();
@@ -41,7 +43,9 @@ const readable = (page: Page) => page.evaluate(() => {
 async function look(page: Page, path: string) {
   const res = await page.goto(path);
   expect(res!.status(), path).toBe(200);
-  namesNobody(await res!.text(), path);
+  const source = await res!.text();
+  namesNobody(source, path);
+  if (!path.startsWith('/audit')) expect(source.match(PERSON)?.[0], `a person in the source of ${path}`).toBeUndefined();
   await unfold(page);
   const text = await readable(page);
   expect(text.match(ID)?.[0], `an id on ${path}`).toBeUndefined();
@@ -56,6 +60,11 @@ test('privacy mode names nobody on any page, whatever the texts from elsewhere s
   const people = await page.locator('a.list-row[href^="/users/"]').evaluateAll((rows) => rows.map((a) => a.getAttribute('href')!));
   expect(people.length).toBeGreaterThan(20);
   for (const href of [people[0]!, people[Math.floor(people.length / 2)]!, people.at(-1)!]) await look(page, href);
+  // Whoever looks like a bot, and whoever has more than one account.
+  for (const what of ['Needs a decision', 'accounts made with the same Apple Account']) {
+    await page.goto('/risk');
+    await look(page, (await page.locator('a.token-row').filter({ hasText: what }).first().getAttribute('href'))!);
+  }
 
   // The database's words about a request, on the list of what fails most and in the request itself.
   expect(await look(page, '/performance?range=30d')).toMatch(/No document to update: \S+\/documents\/users\/\*{3}/);

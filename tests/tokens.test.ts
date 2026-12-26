@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetDb } from './helpers';
-import { setTokenLimit } from '@/app/actions';
+import { resetTrial, setTokenLimit } from '@/app/actions';
 import { listAudit } from '@/lib/audit';
 import { closePool, one, pool, query } from '@/lib/db';
 import { sha256 } from '@/lib/crypto';
 import { maskDetails } from '@/lib/mask';
 import { setSetting } from '@/lib/settings';
-import { topUsers } from '@/lib/spend';
+import { otherAccounts, topUsers } from '@/lib/spend';
 import { monthName, startsOver, thisMonth, tokenMonths, tokenPeople, tokensByAction, tokensByDay, tokensOf, tokenState, tokenSystem, tokenTotals } from '@/lib/token-use';
 import { insertAppAudit, replaceTokenPrices, STREAMS, syncWorldGuide, upsertTokenMonths, upsertUsers, WorldGuideApi, type ApiTokenMonth, type ApiTokenPrice } from '@/lib/worldguide';
 import { keepWithinLimits, LIMIT, RAISED } from '../scripts/token-gen';
@@ -125,6 +125,49 @@ describe('tokens', () => {
   });
 });
 
+describe('several accounts of one person', () => {
+  const guides = (n: number, saved = 0) => ({ guide: { new: n, saved, tokens: n * 17, costUsd: n * 0.16, savedUsd: saved * 0.17 } });
+  beforeEach(async () => {
+    await live();
+    // Someone who was a guest first, and has made one more account since. Noor has nothing to do with them.
+    await upsertUsers(pool(), [
+      { uid: 'guest', isAnonymous: true, person: 'maya' }, { uid: 'named', displayName: 'Maya', person: 'maya' }, { uid: 'third', isAnonymous: true, person: 'maya' }, { uid: 'noor', displayName: 'Noor' },
+    ]);
+    await upsertTokenMonths(pool(), [
+      month('guest', 1190, { costUsd: 11, savedUsd: 0.34, days: { '2026-11-03': 1190 }, actions: guides(70, 2), updatedAt: '2026-11-03T10:00:00Z', limit: 3000 }),
+      month('named', 510, { costUsd: 5, days: { '2026-11-03': 340, '2026-11-20': 170 }, actions: guides(30), updatedAt: '2026-11-20T10:00:00Z' }),
+      month('noor', 1360, { costUsd: 12, days: { '2026-11-20': 1360 }, actions: guides(80) }),
+    ]);
+  });
+
+  it('count as one, under the name they have, and with the limit that was written last', async () => {
+    expect(await tokenTotals('2026-11')).toEqual({ people: 2, used: 3060, cost: 28, savedCost: 0.34, saved: 2, reached: 0, near: 1 });
+    expect((await tokenPeople('2026-11')).map((p) => [p.uid, p.display_name, p.accounts, p.used, p.limit, p.cost, p.new, p.saved])).toEqual([['named', 'Maya', 2, 1700, 2000, 16, 100, 2], ['noor', 'Noor', 1, 1360, 2000, 12, 80, 0]]);
+    // The one that hasn't been used either.
+    for (const uid of ['guest', 'named', 'third']) {
+      expect(await tokensOf(uid, new Date('2026-11-25T00:00:00Z')), uid).toMatchObject({ used: 1700, limit: 2000, cost: 16, savedCost: 0.34, reachedAt: null });
+      expect((await tokensByAction('2026-11', uid)).map((a) => [a.new, a.saved]), uid).toEqual([[100, 2]]);
+      expect((await tokensByDay('2026-11', uid)).filter((d) => d.tokens), uid).toEqual([{ day: '2026-11-03', tokens: 1530 }, { day: '2026-11-20', tokens: 170 }]);
+    }
+    expect((await tokensByAction('2026-11')).map((a) => a.new)).toEqual([180]);
+    expect((await otherAccounts('named')).map((o) => o.uid)).toEqual(['guest', 'third']);
+    expect(await otherAccounts('noor')).toEqual([]);
+  });
+
+  it('are at their limit once any of them was refused something, wherever that shows', async () => {
+    const at = new Date();
+    await upsertTokenMonths(pool(), [month('guest', 1995, { month: thisMonth(), limitReachedAt: at.toISOString() }), month('named', 0, { month: thisMonth() }), month('noor', 5, { month: thisMonth() })]);
+    expect(await tokenTotals(thisMonth())).toMatchObject({ people: 2, reached: 1, near: 0 });
+    expect((await topUsers(30)).map((u) => [u.uid, u.tokens, u.token_reached_at]).sort()).toEqual([['guest', 1995, at], ['named', 1995, at], ['noor', 5, null], ['third', 1995, at]]);
+  });
+
+  it('no longer count once they are deleted', async () => {
+    await insertAppAudit(pool(), [{ id: 'd1', occurredAt: new Date().toISOString(), action: 'account.delete', targetUid: 'guest', actor: { type: 'user', id: 'guest' }, source: 'app', details: {} }]);
+    expect((await otherAccounts('named')).map((o) => o.uid)).toEqual(['third']);
+    expect((await tokenPeople('2026-11')).map((p) => [p.uid, p.accounts, p.used])).toEqual([['noor', 1, 1360], ['named', 1, 510]]);
+  });
+});
+
 /** A backend that has tokens. It sends them two at a time, and goes on after the key of the last row, month first. */
 function backend(months: ApiTokenMonth[], prices: unknown = PRICE_LIST) {
   const asked: string[] = [];
@@ -229,6 +272,22 @@ describe('changing how much someone may use', () => {
     expect(tokenState((await tokensOf('u1'))!)).toBe('reached');
   });
 
+  it('changes it for all accounts of the same person, and so does a new trial', async () => {
+    await upsertUsers(pool(), [{ uid: 'u1', displayName: 'Maya', person: 'maya', usedDays: ['2026-11-30'] }, { uid: 'guest', person: 'maya', usedDays: ['2026-11-30'] }, { uid: 'noor', usedDays: ['2026-11-30'] }]);
+    await signIn('editor');
+    await upsertTokenMonths(pool(), [month('guest', 2010, { month: thisMonth(), limitReachedAt: new Date().toISOString() }), month('noor', 5, { month: thisMonth() })]);
+    expect(await send('30')).toEqual({ ok: 'Limit set to $30 a month, 3,000 tokens' });
+    expect(asked).toHaveLength(1); // the backend knows whose accounts they are
+    expect(await query('select uid, used::float8 as used, token_limit::float8 as lim, limit_reached_at as reached from token_months order by uid')).toEqual([
+      { uid: 'guest', used: 2010, lim: 3000, reached: null }, { uid: 'noor', used: 5, lim: 2000, reached: null }, { uid: 'u1', used: 0, lim: 3000, reached: null },
+    ]);
+    const form = new FormData();
+    form.set('uid', 'guest');
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, previousUsedDays: ['2026-11-30'] }));
+    expect(await resetTrial({}, form)).toEqual({ ok: 'Free trial reset (1 of 5 days were used)' });
+    expect(await query('select uid, cardinality(used_days) as days from app_users order by uid')).toEqual([{ uid: 'guest', days: 0 }, { uid: 'noor', days: 1 }, { uid: 'u1', days: 0 }]);
+  });
+
   it('gives back the usual limit, also when that is another one some day', async () => {
     await signIn('owner');
     await send('40');
@@ -281,14 +340,18 @@ describe('the demo’s own tokens', () => {
     });
     const rows = generateUsage(users, rand, { now });
     const before = rows.reduce((a, r) => a + r.cost, 0);
-    const heaviest = keepWithinLimits(rows, users, now);
+    // Three busy accounts belong to one person, who has one limit for all of them.
+    const spentBy = (uid: string) => rows.reduce((a, r) => a + (r.uid === uid && r.provider !== 'google' ? r.cost : 0), 0);
+    const accounts = users.map((u) => u.uid).sort((a, b) => spentBy(b) - spentBy(a)).slice(1, 4);
+    const heaviest = keepWithinLimits(rows, users.filter((u) => !accounts.includes(u.uid)), now, [accounts]);
     expect(rows.reduce((a, r) => a + r.cost, 0)).toBeCloseTo(before, 6); // somebody else asked for it instead
     const spent = new Map<string, number>();
     for (const r of rows.filter((r) => r.provider !== 'google')) {
-      const key = `${r.at.toISOString().slice(0, 7)} ${r.uid}`;
+      const key = `${r.at.toISOString().slice(0, 7)} ${accounts.includes(r.uid) ? 'one person' : r.uid}`;
       spent.set(key, (spent.get(key) ?? 0) + r.cost);
     }
     for (const [key, cost] of spent) expect(cost, key).toBeLessThan((key.endsWith(` ${heaviest}`) && key >= '2026-12' ? RAISED.limit : LIMIT) / 100);
+    expect(spent.get('2026-12 one person')).toBeGreaterThan(10);
     // The calls of one request stay with one person.
     const askers = new Map<string, Set<string>>();
     for (const r of rows) if (r.requestId) askers.set(r.requestId, (askers.get(r.requestId) ?? new Set()).add(r.uid));

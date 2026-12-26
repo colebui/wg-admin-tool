@@ -125,10 +125,14 @@ const SENSITIVE_KEYS: Record<string, MaskKind> = {
 /** What someone did for one person. Why they did is about that person. */
 const ABOUT_A_PERSON = /(^|\.)(trial\.reset|limit\.update)$|^tokens\./;
 
-/** An audit entry's details. Why a free trial was reset or a limit changed is hidden along with the person. */
+/**
+ * An audit entry's details. Why a free trial was reset or a limit changed is hidden along with the person. What gives
+ * how many points in the risk score is as well: in a recording, it would tell everyone how to stay below them.
+ */
 export function maskDetails(action: string, details: Record<string, unknown>, privacy: boolean): Record<string, unknown> {
   const masked = maskJson(details, privacy) as Record<string, unknown>;
-  return privacy && ABOUT_A_PERSON.test(action) && masked.reason ? { ...masked, reason: MASK } : masked;
+  const hidden = action === 'risk.rules' ? 'rules' : ABOUT_A_PERSON.test(action) ? 'reason' : null;
+  return privacy && hidden && masked[hidden] ? { ...masked, [hidden]: MASK } : masked;
 }
 
 /** Masks every text in a value from outside: audit details, the attributes of a trace, or a single message. */

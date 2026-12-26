@@ -54,6 +54,7 @@ export const IconTable = (p: P) => (<svg {...base} {...p}><rect x="3.5" y="4.5" 
 export const IconPencil = (p: P) => (<svg {...base} {...p}><path d="m4.5 19.5 1-4.3L16.3 4.4a2 2 0 0 1 2.9 0l.4.4a2 2 0 0 1 0 2.9L8.8 18.5l-4.3 1ZM14.5 6.2l3.3 3.3" /></svg>);
 export const IconStack = (p: P) => (<svg {...base} {...p}><path d="M12 3.8 3.8 8 12 12.2 20.2 8 12 3.8ZM3.8 12 12 16.2l8.2-4.2M3.8 16 12 20.2l8.2-4.2" /></svg>);
 export const IconCoin = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="9" /><path d="M14.8 9.4a3.8 3.8 0 1 0 0 5.2M12 6.2v11.6" /></svg>);
+export const IconGauge = (p: P) => (<svg {...base} {...p}><path d="M5.6 18.4a9 9 0 1 1 12.8 0" /><path d="m12 12 3.6-4.4" /><circle cx="12" cy="12" r="1.3" /></svg>);
 export const IconMicrosoft = (p: P) => (
   <svg viewBox="0 0 24 24" aria-hidden {...p}>
     <rect x="2" y="2" width="9.5" height="9.5" fill="#f25022" />

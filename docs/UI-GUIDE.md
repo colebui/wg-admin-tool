@@ -249,7 +249,8 @@ Never: infinite decorative loops, parallax, bounce on data, animations over 600m
 - **Tables on a phone** don't scroll sideways when they can fold: a count keeps its column, and what it cost
   goes below it as a caption.
 - Meters are for a share of something known (a limit, a score out of 100). They turn orange at 80% of a limit
-  and red at 100%, always with the words.
+  and red at 100%, always with the words. A risk score's meter is orange when it would lead to a check and red
+  when it would lead to a block, next to a badge that says which.
 
 ## 9. Privacy and sensitive data
 

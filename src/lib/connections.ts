@@ -79,6 +79,7 @@ export const CONNECTION_GROUPS: { title: string; about: string; items: Connectio
       { id: 'firebase-auth', name: 'Firebase Authentication', usedFor: 'Sign-in for people using the app: guest, Apple or email', calledBy: ['Phone', 'Backend'], price: 'free tier', step: 'auth' },
       { id: 'apple-sign-in', name: 'Sign in with Apple', usedFor: 'One of the ways to sign in to the app', calledBy: ['Phone'], price: 'free' },
       { id: 'app-check', name: 'Firebase App Check', usedFor: 'Apple’s word that a request comes from the real app on a real iPhone. Checked, not required yet', calledBy: ['Phone', 'Backend'], price: 'free', special: 'appCheck' },
+      { id: 'data-centers', name: 'Address lists of Amazon, Google, Oracle and DigitalOcean', usedFor: 'Which network addresses belong to a data center, where bots run and people don’t. For the risk score', calledBy: ['Backend'], price: 'free' },
       { id: 'secret-manager', name: 'Google Secret Manager', usedFor: 'Holds the backend’s keys', calledBy: ['Backend'], price: 'free tier' },
       { id: 'entra', name: 'Microsoft Entra ID sign-in', usedFor: 'Sign-in for admins of this dashboard', calledBy: ['Dashboard'], price: 'free', key: 'ENTRA_CLIENT_SECRET', special: 'entra' },
       { id: 'entra-scim', name: 'Microsoft Entra ID provisioning', usedFor: 'Adds and removes admins (SCIM)', calledBy: ['Dashboard'], price: 'free', key: 'SCIM token, made in Settings', special: 'scim' },

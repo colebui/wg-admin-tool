@@ -8,6 +8,7 @@ import { createToken } from '@/lib/tokens';
 import { resetPublicDemo } from '@/lib/demo-reset';
 import { verifyAuditChain } from '@/lib/audit';
 import { hit, LIMITS, allowRequest } from '@/lib/rate-limit';
+import { riskTotals } from '@/lib/risk';
 import { getSetting, setSetting } from '@/lib/settings';
 import { NextRequest } from 'next/server';
 import { GET as callback } from '@/app/auth/callback/route';
@@ -101,6 +102,8 @@ describe('public demo mode', () => {
     );
     expect(tokens).toMatchObject({ people: 51, prices: 12 }); // everyone but the deleted account
     expect(tokens!.most).toBeLessThan(1.1); // the last thing someone starts can go a little past their limit
+    // One account for each thing that a score can lead to, whatever day it is.
+    expect(await riskTotals()).toMatchObject({ accounts: expect.any(Number), now: { check: 1, block: 1, review: 1 }, worst: { block: 2 } });
     expect((await verifyAuditChain()).ok).toBe(true);
   });
 

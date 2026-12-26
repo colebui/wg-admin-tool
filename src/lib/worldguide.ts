@@ -9,7 +9,7 @@ import { changeData, one, query, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
 import { mask } from './mask';
-import { getSetting, setSetting } from './settings';
+import { getSetting, setSetting, type Settings } from './settings';
 import { cut, storable, storableJson } from './text';
 
 type Fetch = typeof fetch;
@@ -96,6 +96,8 @@ interface ApiUser {
   authDeleted?: boolean;
   plan?: 'free' | 'subscriber';
   usedDays?: string[];
+  /** The same for all accounts of one person. Missing for an account that never said which Apple Account it comes with. */
+  person?: string | null;
   createdAt?: string | null;
   lastSignInAt?: string | null;
 }
@@ -197,6 +199,22 @@ export interface ApiTokenPrice {
   tokens: number;
   usd?: number;
   basis?: string | null;
+}
+
+interface ApiRiskScore {
+  score: number;
+  /** What it would lead to: none, check, block or review. */
+  level: string;
+  /** What gave points or took some, the most first. `on` is the day it happened, for what belongs to one. */
+  reasons?: { sign: string; points: number; text: string; on?: string | null }[];
+}
+/** How much an account looks like a bot, or like someone who gets around the limits. */
+export interface ApiRisk extends ApiRiskScore {
+  uid: string;
+  /** Its last request for a guide or a plan. */
+  seenAt: string;
+  /** The highest it had on a day of the last four weeks. */
+  highest?: ApiRiskScore & { on: string };
 }
 
 export interface ApiTiming {
@@ -374,15 +392,15 @@ export function milestonesOf(t: ApiTrace): Milestones {
 export async function upsertUsers(db: Queryable, users: ApiUser[]) {
   for (const u of users) {
     await db.query(
-      `insert into app_users (uid, email, display_name, providers, is_anonymous, auth_deleted, plan, used_days, created_at, last_sign_in_at, synced_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
+      `insert into app_users (uid, email, display_name, providers, is_anonymous, auth_deleted, plan, used_days, person, created_at, last_sign_in_at, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now())
        on conflict (uid) do update set email = excluded.email, display_name = excluded.display_name,
          providers = excluded.providers, is_anonymous = excluded.is_anonymous, auth_deleted = excluded.auth_deleted,
-         plan = excluded.plan, used_days = excluded.used_days, created_at = excluded.created_at,
+         plan = excluded.plan, used_days = excluded.used_days, person = excluded.person, created_at = excluded.created_at,
          last_sign_in_at = excluded.last_sign_in_at, synced_at = now()`,
       [
         u.uid, u.email ?? null, u.displayName ?? null, u.providers ?? [], u.isAnonymous ?? false, u.authDeleted ?? false,
-        u.plan === 'subscriber' ? 'subscriber' : 'free', u.usedDays ?? [], isoOrNull(u.createdAt), isoOrNull(u.lastSignInAt),
+        u.plan === 'subscriber' ? 'subscriber' : 'free', u.usedDays ?? [], text(u.person, 100), isoOrNull(u.createdAt), isoOrNull(u.lastSignInAt),
       ],
     );
   }
@@ -483,8 +501,9 @@ export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
 export async function anonymizeUser(db: Queryable, uid: string) {
   await db.query(`update usage_events set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
   await db.query(`update traces set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
-  await db.query(`update app_users set email = null, display_name = null, auth_deleted = true where uid = $1`, [uid]);
+  await db.query(`update app_users set email = null, display_name = null, person = null, auth_deleted = true where uid = $1`, [uid]);
   await db.query('delete from token_months where uid = $1', [uid]);
+  await db.query('delete from risk_scores where uid = $1', [uid]);
 }
 
 /**
@@ -501,6 +520,7 @@ async function finishDeletions(db: Queryable) {
   await db.query(`update usage_events c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late}`);
   await db.query(`update traces c set uid = 'deleted', anonymized_at = coalesce(c.anonymized_at, now()) ${late}`);
   await db.query(`delete from token_months m using app_audit_events d where d.action = 'account.delete' and d.target_uid = m.uid`);
+  await db.query(`delete from risk_scores r using app_audit_events d where d.action = 'account.delete' and d.target_uid = r.uid`);
   await db.query(
     `update trace_spans s set status_message = replace(s.status_message, d.uid, 'deleted'),
             attributes = replace(s.attributes::text, d.uid, 'deleted')::jsonb, events = replace(s.events::text, d.uid, 'deleted')::jsonb
@@ -766,6 +786,45 @@ export async function replaceTokenPrices(db: Queryable, prices: ApiTokenPrice[],
   return known.length;
 }
 
+/** What the signs give and what a score leads to, or null as long as the backend has no such rules. */
+function riskRules(v: unknown): Settings['risk_rules'] | null {
+  const { points, most, levels, blockNeeds } = (v ?? {}) as { points?: Record<string, unknown>; most?: unknown; levels?: Record<string, unknown>; blockNeeds?: unknown };
+  const numbers = (map: unknown) => Object.fromEntries(Object.entries(map ?? {}).filter((e): e is [string, number] => numOrNull(e[1]) !== null));
+  const [check, block, review] = [levels?.check, levels?.block, levels?.review].map(numOrNull);
+  if (!points || !check || !block || !review) return null;
+  return { points: Object.fromEntries(Object.entries(points).map(([sign, steps]) => [sign, numbers(steps)])), most: numbers(most), levels: { check, block, review }, blockNeeds: num(blockNeeds) };
+}
+
+/** Everyone's risk score, and the rules that came with them. */
+export async function upsertRisks(db: Queryable, accounts: ApiRisk[], body: Record<string, unknown> = {}) {
+  await setSetting('risk_rules', riskRules(body.rules), db);
+  const read = (s: ApiRiskScore) => ({
+    score: clamp(num(s.score), 0, 100),
+    level: text(s.level, 20) ?? 'none',
+    reasons: (Array.isArray(s.reasons) ? s.reasons : [])
+      .map((r) => ({ sign: text(r?.sign, 60), points: num(r?.points), text: text(r?.text), on: isDay(r?.on) ? r.on : null }))
+      .filter((r) => r.sign && r.text)
+      .slice(0, 30),
+  });
+  const known = accounts.filter((a) => a.uid && isoOrNull(a.seenAt)).map((a) => {
+    const highest = a.highest && isDay(a.highest.on) ? { ...read(a.highest), on: a.highest.on } : { ...read(a), on: isoOrNull(a.seenAt)!.toISOString().slice(0, 10) };
+    return { uid: a.uid, seenAt: isoOrNull(a.seenAt), ...read(a), highest };
+  });
+  const col = <T>(f: (a: (typeof known)[number]) => T) => known.map(f);
+  const res = await db.query(
+    `insert into risk_scores (uid, seen_at, score, level, reasons, highest_score, highest_level, highest_reasons, highest_on, synced_at)
+     select *, now() from unnest($1::text[], $2::timestamptz[], $3::float8[], $4::text[], $5::jsonb[], $6::float8[], $7::text[], $8::jsonb[], $9::date[])
+     on conflict (uid) do update set seen_at = excluded.seen_at, score = excluded.score, level = excluded.level, reasons = excluded.reasons,
+       highest_score = excluded.highest_score, highest_level = excluded.highest_level, highest_reasons = excluded.highest_reasons,
+       highest_on = excluded.highest_on, synced_at = now()`,
+    [
+      col((a) => a.uid), col((a) => a.seenAt), col((a) => a.score), col((a) => a.level), col((a) => JSON.stringify(a.reasons)),
+      col((a) => a.highest.score), col((a) => a.highest.level), col((a) => JSON.stringify(a.highest.reasons)), col((a) => a.highest.on),
+    ],
+  );
+  return res.rowCount ?? 0;
+}
+
 // ---------- The streams ----------
 
 interface StreamDef {
@@ -784,6 +843,8 @@ interface StreamDef {
   mode: 'cursor' | 'all' | 'replace' | 'days' | 'months';
   /** Where its rows are kept. */
   table: string;
+  /** For `replace`: what tells them apart, there and in the answer, when it isn't `id`. */
+  key?: string;
   /** `body` is the whole answer, for the few that say more than their list. */
   write: (db: Queryable, rows: never[], body: Record<string, unknown>) => Promise<number>;
   /** Added after the first backend release: 404 means "not deployed yet". */
@@ -802,6 +863,7 @@ export const STREAMS = {
   batches: { label: 'Batches of guides', path: '/guides/batches', rows: 'batches', pageSize: 200, mode: 'replace', table: 'guide_batches', write: upsertGuideBatches, optional: true },
   tokens: { label: 'Monthly token counts', path: '/tokens', rows: 'months', pageSize: 200, mode: 'months', table: 'token_months', write: upsertTokenMonths, optional: true },
   prices: { label: 'Token prices', path: '/token-prices', rows: 'actions', pageSize: 200, mode: 'all', table: 'token_prices', write: replaceTokenPrices, optional: true },
+  risk: { label: 'Risk scores', path: '/risk', rows: 'accounts', pageSize: 200, mode: 'replace', table: 'risk_scores', key: 'uid', write: upsertRisks, optional: true },
   timings: { label: 'App speed', path: '/timings', rows: 'events', pageSize: 500, mode: 'cursor', table: 'app_timings', write: insertTimings, optional: true },
 } as const satisfies Record<string, StreamDef>;
 
@@ -839,6 +901,7 @@ const PERIODS = {
 
 async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number): Promise<number> {
   const def: StreamDef = STREAMS[stream];
+  const key = def.key ?? 'id';
   const period = def.mode === 'days' || def.mode === 'months' ? PERIODS[def.mode] : null;
   const resumes = def.mode === 'cursor' || period !== null;
   const saved = resumes ? (await one<{ cursor: string | null }>('select cursor from sync_state where stream = $1', [stream]))?.cursor ?? null : null;
@@ -854,7 +917,7 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
       if (await getSetting('demo_data', db)) throw new Error(DEMO_DATABASE);
       return def.write(db, page.rows as never[], page.body);
     });
-    if (def.mode === 'replace') seen.push(...(page.rows as { id?: unknown }[]).map((r) => String(r?.id ?? '')));
+    if (def.mode === 'replace') seen.push(...(page.rows as Record<string, unknown>[]).map((r) => String(r?.[key] ?? '')));
     if (period) {
       const last = page.rows.map(period.of).filter(period.is).sort().at(-1);
       if (last && (!lastGood || last > lastGood)) lastGood = last;
@@ -869,7 +932,7 @@ async function pullStream(api: WorldGuideApi, stream: Stream, maxPages: number):
     cursor = page.nextCursor;
   }
   // Only after reading the whole list: a cut-off read must not look like places having gone.
-  if (def.mode === 'replace' && complete) await query(`delete from ${def.table} where not (id = any($1::text[]))`, [seen]);
+  if (def.mode === 'replace' && complete) await query(`delete from ${def.table} where not (${key} = any($1::text[]))`, [seen]);
   if (stream === 'hot' && complete) await query(`delete from hot_place_days where day < (now() at time zone 'UTC')::date - 90`);
   await query(
     `insert into sync_state (stream, cursor, last_run_at, last_ok_at, last_error, rows_total)

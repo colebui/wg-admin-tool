@@ -9,20 +9,22 @@ const DAY = 86_400_000;
 /** What everyone may use up a month: $20. */
 export const LIMIT = 2_000;
 
-const free = (calls: number) => `Takes none while Google’s ${calls.toLocaleString('en-US')} free calls a month last.`;
+/** In the words of World Guide's own list (functions/src/tokens.ts there). */
+const google = (action: string, label: string, usd: number) =>
+  ({ action, label, tokens: Math.max(1, Math.round(usd * 100)), usd, basis: 'Google’s list price. None while its free calls last.' });
 const PRICES = [
-  { action: 'guide', label: 'New guide', tokens: 17, basis: 'The text with its web searches $0.06, the voice $0.09, Google $0.02.' },
-  { action: 'famous_guide', label: 'New guide to a famous place', tokens: 38, basis: 'More searches for the text, $0.08, and the better voice, $0.28.' },
-  { action: 'ready_guide', label: 'Guide with a text written ahead', tokens: 11, basis: 'Only the voice and Google are left to pay.' },
-  { action: 'famous_ready_guide', label: 'Famous place, text written ahead', tokens: 29, basis: 'Only the better voice and Google are left to pay.' },
-  { action: 'area_search', label: 'Hot places and events in an area', tokens: 170, basis: 'Claude reads about 30 web pages for one area.' },
-  { action: 'venue_search', label: 'Events at one place', tokens: 12, basis: 'One look at a venue’s own calendar.' },
-  { action: 'trip_plan', label: 'Answer from the trip planner', tokens: 1, basis: 'One question to Claude.' },
-  { action: 'map_pins', label: 'Places on the map', tokens: 3, basis: free(FREE_CALLS.pro) },
-  { action: 'place_search', label: 'Search for a place', tokens: 3, basis: free(FREE_CALLS.pro) },
-  { action: 'popular_places', label: 'Popular places nearby', tokens: 4, basis: free(FREE_CALLS.enterprise) },
-  { action: 'walk_nearby', label: 'Look around on a walk', tokens: 4, basis: free(FREE_CALLS.enterprise) },
-  { action: 'transit_route', label: 'Bus or train route', tokens: 1, basis: free(FREE_CALLS.essentials) },
+  { action: 'guide', label: 'New guide', tokens: 17, basis: 'Text and web search 7 cents, voice 9, Google up to 2.' },
+  { action: 'famous_guide', label: 'New guide, famous place', tokens: 38, basis: 'Text and web search 8 to 9 cents, voice 27, Google up to 2.' },
+  { action: 'ready_guide', label: 'New guide, text from a batch', tokens: 11, basis: 'Voice 9 cents, Google up to 2. A batch paid for the text.' },
+  { action: 'famous_ready_guide', label: 'New guide, famous place, text from a batch', tokens: 29, basis: 'Voice 27 cents, Google up to 2. A batch paid for the text.' },
+  { action: 'area_search', label: 'Hot places and events in a new area', tokens: 170, basis: 'Up to seven searches by Claude. Only those that ran count.' },
+  { action: 'venue_search', label: 'What’s on at one venue', tokens: 12, basis: 'Claude’s search 10 cents, Google’s details up to 2.' },
+  { action: 'trip_plan', label: 'Trip planner reply', tokens: 1, basis: 'Real replies cost 0.9 to 1.1 cents.' },
+  google('map_pins', 'Places on the map', 0.032),
+  google('popular_places', 'Popular places in Discover', 0.035),
+  google('place_search', 'Place search', 0.032),
+  google('transit_route', 'Public transport route', 0.005),
+  google('walk_nearby', 'Places around Walk mode', 0.035),
 ];
 const TOKENS = Object.fromEntries(PRICES.map((p) => [p.action, p.tokens])) as Record<string, number>;
 /** The backend doesn't say on which day someone had these. Other records say where they happened. */
@@ -90,7 +92,7 @@ export function keepWithinLimits(rows: UsageRow[], users: { uid: string; joined:
 
 /** The price list, and what everyone used in the months that the demo has traces for. Returns how many rows that are. */
 export async function seedTokens(db: Pool | PoolClient, { now = Date.now(), raised = '' } = {}) {
-  await replaceTokenPrices(db, PRICES.map((p) => ({ ...p, usd: p.tokens / 100 })), { version: '2026-12-26', usdPerToken: 0.01, limit: { tokens: LIMIT, usd: LIMIT / 100 } });
+  await replaceTokenPrices(db, PRICES.map((p) => ({ usd: p.tokens / 100, ...p })), { version: '2026-12-26', usdPerToken: 0.01, limit: { tokens: LIMIT, usd: LIMIT / 100 } });
   const own = helpers(rng(20261228));
   const { rows: spans } = await db.query<{ since: Date | null }>('select min(occurred_at) as since from traces');
   const since = spans[0]!.since ?? new Date(now);

@@ -8,7 +8,7 @@ import { clientIp } from './request';
 export const LIMITS = {
   /** Demo persona and Microsoft sign-ins per visitor, and the failed ones that are written down. */
   signIn: { limit: 10, windowSec: 60 },
-  /** Server actions (budgets, trial resets, role changes...) per visitor. */
+  /** Server actions (limits, trial resets, role changes...) per visitor. */
   write: { limit: 30, windowSec: 60 },
   /** The search panel asks again after every pause in typing. */
   search: { limit: 120, windowSec: 60 },

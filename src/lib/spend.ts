@@ -136,11 +136,13 @@ export interface UserSpendRow {
   plan: string;
   is_anonymous: boolean;
   auth_deleted: boolean;
-  monthly_budget_usd: number | null;
   cost: number;
   guides: number;
   last_at: Date | null;
-  month_cost: number;
+  /** This month's tokens. Null for someone who hasn't used any yet. */
+  tokens: number | null;
+  token_limit: number | null;
+  token_reached_at: Date | null;
 }
 
 export async function topUsers(days: number, opts: { q?: string; idOnly?: boolean; limit?: number; sort?: 'cost' | 'recent' } = {}) {
@@ -154,19 +156,16 @@ export async function topUsers(days: number, opts: { q?: string; idOnly?: boolea
   }
   params.push(opts.limit ?? 50);
   return query<UserSpendRow>(
-    `select u.uid, u.email, u.display_name, u.plan, u.is_anonymous, u.auth_deleted, u.monthly_budget_usd,
+    `select u.uid, u.email, u.display_name, u.plan, u.is_anonymous, u.auth_deleted,
             coalesce(s.cost, 0)::float8 as cost, coalesce(s.guides, 0)::int as guides, s.last_at,
-            coalesce(m.cost, 0)::float8 as month_cost
+            t.used::float8 as tokens, t.token_limit::float8 as token_limit, t.limit_reached_at as token_reached_at
        from app_users u
        left join (
          select uid, sum(cost_usd) as cost, count(distinct request_id) filter (where ${FOR_A_GUIDE}) as guides,
                 max(occurred_at) as last_at
            from usage_events where occurred_at >= $1 and occurred_at < $2 group by uid
        ) s on s.uid = u.uid
-       left join (
-         select uid, sum(cost_usd) as cost from usage_events
-          where occurred_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC' group by uid
-       ) m on m.uid = u.uid
+       left join token_months t on t.uid = u.uid and t.month = to_char(now() at time zone 'UTC', 'YYYY-MM')
        ${where}
       order by ${opts.sort === 'recent' ? 's.last_at desc nulls last' : 'cost desc, u.uid'}
       limit $${params.length}`,
@@ -184,7 +183,6 @@ export interface AppUserRow {
   plan: 'free' | 'subscriber';
   used_days: string[];
   last_sign_in_at: Date | null;
-  monthly_budget_usd: number | null;
   created_at: Date | null;
   synced_at: Date;
 }

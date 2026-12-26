@@ -300,6 +300,28 @@ test('every chart is also a table, and can be read with the keyboard', async ({ 
   await expect(page.locator('.chart-table tbody tr')).toHaveCount(30);
 });
 
+test('Tokens says who used how much of their month, what was new, and what each thing takes', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.getByRole('link', { name: 'Tokens', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Tokens', exact: true })).toBeVisible();
+  await expect(page.locator('.prices > div')).toHaveCount(12);
+  await expect(page.locator('.prices > div').first()).toContainText(/^New guide.*17$/);
+  // The month before is over, so there is always enough in it.
+  await page.getByRole('navigation', { name: 'Month' }).getByRole('link').nth(-2).click();
+  await expect(page).toHaveURL(/\/tokens\?month=\d{4}-\d\d$/);
+  await expect(page.getByText(/^(\d+|nobody) (else|more).* past 80% of it$/)).toBeVisible();
+  // What the figures say is what the table adds up to.
+  const figures = page.getByLabel('Key figures');
+  for (const n of [3, 4, 5]) await expect(figures).toContainText(await page.locator('.answers tfoot td').nth(n).innerText());
+  const people = page.locator('a.token-row:visible');
+  await expect(people).toHaveCount(8);
+  await page.getByText(/^Show all \d+$/).click();
+  expect(await people.count()).toBeGreaterThan(30);
+  await people.first().click();
+  await expect(page.getByRole('heading', { name: 'Tokens this month' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'New and saved answers' })).toBeVisible();
+});
+
 test('Manual guides says how many were made in batches and one by one, where, and what they cost', async ({ page }) => {
   await signIn(page, 'viewer');
   await page.getByRole('link', { name: 'Manual guides' }).first().click();

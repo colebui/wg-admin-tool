@@ -7,13 +7,17 @@ import { operationLabel, providerColor } from '@/lib/providers';
 import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
 import { GUIDE_TEXT_LABEL, routeLabel, userPerf, slowTraces } from '@/lib/traces';
 import { TraceStatus } from '@/components/TraceStatus';
+import { getSetting } from '@/lib/settings';
+import { monthName, thisMonth, tokensByAction, tokensOf } from '@/lib/token-use';
 import { maskDetails } from '@/lib/mask';
 import { SpendChart } from '@/components/SpendChart';
 import { ModelBars } from '@/components/ModelBars';
 import { Sensitive } from '@/components/Sensitive';
 import { PersonAvatar, PersonName } from '@/components/Person';
 import { FastLink } from '@/components/FastLink';
-import { BudgetForm, ResetTrialButton, Locked } from '@/components/ActionForms';
+import { ResetTrialButton, Locked } from '@/components/ActionForms';
+import { TokenCard } from '@/components/TokenCard';
+import { AnswersTable } from '@/components/Tokens';
 import { IconBack } from '@/components/Icons';
 
 export const metadata = { title: 'User' };
@@ -32,14 +36,14 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
   await auditView(session, { action: 'appuser.view', targetType: 'app_user', targetId: uid, details: { masked: session.privacy } });
 
   const canTraces = session.can('traces:read');
-  const [totals, daily, models, events, appAudit, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
+  const month = thisMonth();
+  const [totals, daily, models, events, appAudit, tokens, answers, system, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
     Promise.all([
-      userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, LATEST), appAuditFor(uid),
+      userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, LATEST), appAuditFor(uid), tokensOf(uid), tokensByAction(month, uid), getSetting('token_system'),
       canTraces ? userPerf(uid, 30) : null, canTraces ? slowTraces(30, { uid, limit: 4 }) : [],
     ]),
   );
   const p = session.privacy;
-  const budgetPct = user.monthly_budget_usd ? totals.month / user.monthly_budget_usd : null;
   const canWrite = session.can('appusers:write');
 
   return (
@@ -63,8 +67,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
       </section>
 
       <section className="grid grid-4 section">
-        <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}><span className="stat-label">This month</span><span className="stat-value">{usd(totals.month)}</span>
-          {budgetPct !== null ? <span className="caption">of {usd(user.monthly_budget_usd!)} budget</span> : <span className="caption">No budget set</span>}</div>
+        <div className="card stat enter" style={{ '--i': 1 } as CSSProperties}><span className="stat-label">This month</span><span className="stat-value">{usd(totals.month)}</span><span className="caption">at list prices, Google’s free calls too</span></div>
         <div className="card stat enter" style={{ '--i': 2 } as CSSProperties}><span className="stat-label">Lifetime</span><span className="stat-value">{usd(totals.lifetime)}</span><span className="caption">since {date(totals.first_at)}</span></div>
         <div className="card stat enter" style={{ '--i': 3 } as CSSProperties}><span className="stat-label">Guides generated</span><span className="stat-value">{num(totals.guides)}</span><span className="caption">{totals.last_guide_at ? `last ${ago(totals.last_guide_at)}` : 'none yet'}</span></div>
         <div className="card stat enter" style={{ '--i': 4 } as CSSProperties}><span className="stat-label">Avg per guide</span><span className="stat-value">{usd(totals.guides ? totals.guide_cost / totals.guides : 0, true)}</span><span className="caption">text, narration and place details</span></div>
@@ -83,16 +86,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
         </div>
 
         <div className="stack">
-          <div className="card enter" style={{ '--i': 5 } as CSSProperties}>
-            <h2 className="title-3" style={{ marginBottom: 12 }}>Budget</h2>
-            {budgetPct !== null ? (
-              <div style={{ marginBottom: 14 }}>
-                <div className={`meter ${budgetPct >= 1 ? 'bad' : budgetPct >= 0.8 ? 'warn' : ''}`}><span style={{ width: `${Math.min(100, budgetPct * 100)}%` }} /></div>
-                <p className="caption" style={{ marginTop: 6 }}>{Math.round(budgetPct * 100)}% of the monthly budget used</p>
-              </div>
-            ) : null}
-            {canWrite ? <BudgetForm uid={uid} current={user.monthly_budget_usd} /> : <Locked text="Editors can set a monthly budget alert." />}
-          </div>
+          {user.auth_deleted ? null : <TokenCard uid={uid} tokens={tokens} system={system} month={month} canWrite={canWrite} />}
           <div className="card enter" style={{ '--i': 6 } as CSSProperties}>
             <h2 className="title-3" style={{ marginBottom: 12 }}>Free trial</h2>
             {user.plan === 'subscriber' ? (
@@ -137,6 +131,13 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
           </div>
         </div>
       </section>
+
+      {answers.length ? (
+        <section className="card section enter" style={{ '--i': 6 } as CSSProperties}>
+          <div className="card-head"><h2 className="title-3">New and saved answers</h2><span className="footnote">{monthName(month)}. Google’s free calls count as free here.</span></div>
+          <AnswersTable rows={answers} used={tokens?.used ?? 0} />
+        </section>
+      ) : null}
 
       <section className="card section enter" style={{ '--i': 6 } as CSSProperties}>
         <div className="card-head"><h2 className="title-3">Recent calls</h2><span className="footnote">{events.length < LATEST ? 'every paid call' : `the latest ${LATEST} paid calls`}</span></div>

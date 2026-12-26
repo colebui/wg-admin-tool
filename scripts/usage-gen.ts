@@ -82,10 +82,18 @@ export function generateUsage(users: UsageUser[], rand: () => number, { now = Da
         const premium = rand() < u.premiumShare;
         const call = { uid: u.uid, placeId, requestId: randomUUID() };
         const tier = premium ? 'premium' : 'standard';
-        const [inputTokens, cachedInputTokens, outputTokens, characters] = [int(2300, 4200), rand() < 0.4 ? int(800, 1800) : 0, int(520, 980), int(1200, 2900)];
+        // What Claude finds on the web is read as input. Famous places get more searches and a longer guide.
+        const [inputTokens, cachedInputTokens, outputTokens] = [int(8000, 13_000), rand() < 0.4 ? int(2000, 5000) : 0, int(520, 980)];
+        const [searches, characters] = premium ? [int(4, 7), int(2900, 4000)] : [int(2, 4), int(2600, 3700)];
         const ahead = at.getTime() >= aheadFrom && rand() < 0.3;
         rows.push({ ...call, at, provider: 'google', model: 'places-details-enterprise', operation: 'place_details', requests: 1, cost: price.placeDetails(1) });
-        if (!ahead) rows.push({ ...call, at: new Date(at.getTime() + 300), provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'place_content', inputTokens, cachedInputTokens, outputTokens, cost: price.sonnet(inputTokens, cachedInputTokens, outputTokens), tier });
+        if (!ahead) {
+          const text = { ...call, at: new Date(at.getTime() + 300), provider: 'anthropic', operation: 'place_content', tier };
+          rows.push(
+            { ...text, model: 'claude-sonnet-5-6', inputTokens, cachedInputTokens, outputTokens, cost: price.sonnet(inputTokens, cachedInputTokens, outputTokens) },
+            { ...text, model: 'web-search', requests: searches, cost: price.webSearch(searches) },
+          );
+        }
         rows.push(
           premium
             ? { ...call, at: new Date(at.getTime() + 9000), provider: 'elevenlabs', model: 'eleven_multilingual_v2', operation: 'tts', characters, requests: 1, cost: price.eleven(characters), tier }

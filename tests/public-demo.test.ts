@@ -96,6 +96,11 @@ describe('public demo mode', () => {
     );
     expect(counts).toMatchObject({ users: 52, personas: 3 });
     expect(counts!.events).toBeGreaterThan(5000);
+    const tokens = await one<{ people: number; prices: number; most: number }>(
+      `select count(distinct uid)::int as people, max(used / token_limit)::float8 as most, (select count(*)::int from token_prices) as prices from token_months`,
+    );
+    expect(tokens).toMatchObject({ people: 51, prices: 12 }); // everyone but the deleted account
+    expect(tokens!.most).toBeLessThan(1.1); // the last thing someone starts can go a little past their limit
     expect((await verifyAuditChain()).ok).toBe(true);
   });
 

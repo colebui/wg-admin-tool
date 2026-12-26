@@ -19,7 +19,7 @@ export function ModelBars({ models, empty, limit = Infinity }: { models: ModelBr
             <span className="num strong">{usd(m.cost)}</span>
           </div>
           <div className="hbar-track"><div className="hbar-fill" style={{ width: `${(m.cost / max) * 100}%`, background: providerColor(m.provider) }} /></div>
-          <div className="caption num" style={{ marginTop: 4 }}>{operationLabel(m.operation)} · {num(m.calls)} calls · {billedBy(m, numCompact)}</div>
+          <div className="caption num" style={{ marginTop: 4 }}>{operationLabel(m.operation)} · {num(m.calls)} {m.calls === 1 ? 'call' : 'calls'} · {billedBy(m, numCompact)}</div>
         </div>
       ))}
       {rest.length ? <p className="caption num">and {rest.length} smaller ones: {usd(rest.reduce((a, m) => a + m.cost, 0))} in {num(rest.reduce((a, m) => a + m.calls, 0))} calls</p> : null}

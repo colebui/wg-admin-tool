@@ -74,8 +74,9 @@ Once it's deployed with an `ADMIN_API_KEY`:
    of fictional usage for them. Every sample row's id starts with `sample-`, and
    `npm run sample:usage -- --clear` removes exactly those rows. Until you clear them, totals include made-up spend.
 5. Every stream arrives with the same sync: users, spend, World Guide's own audit log, traces, trending
-   places, local events, walking alerts, background jobs, batches of guides and the phones' speed timings. For
-   one the deployed backend doesn't have yet, Settings says "Not in the live backend yet" and the rest carries on.
+   places, local events, walking alerts, background jobs, batches of guides, everyone's tokens with the price
+   list, and the phones' speed timings. For one the deployed backend doesn't have yet, Settings says "Not in the
+   live backend yet" and the rest carries on.
 6. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
 
 Tip: keep two databases, one for real data and one seeded with `npm run db:reset` for recording

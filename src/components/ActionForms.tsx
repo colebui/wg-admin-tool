@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useFormStatus } from 'react-dom';
 import {
-  setBudget, setCreditLimit, setEventHidden, resetTrial, setAdminRole, setGroupRole, revokeAdminSessions, createScimToken, revokeScimToken,
+  setCreditLimit, setEventHidden, setTokenLimit, resetTrial, setAdminRole, setGroupRole, revokeAdminSessions, createScimToken, revokeScimToken,
   runSync, verifyChain, type ActionState,
 } from '@/app/actions';
 import { unanswered, useAttempt, useSheetAttempt } from './attempt';
@@ -22,18 +22,29 @@ export function Locked({ text }: { text: string }) {
   return <p className="footnote row" style={{ gap: 6 }}><IconLock width={14} height={14} /> {text}</p>;
 }
 
-export function BudgetForm({ uid, current }: { uid: string; current: number | null }) {
-  const [state, action] = useAttempt(setBudget);
+/** Gives one person another monthly limit, or the usual one again. In dollars, which say more than tokens do. */
+export function TokenLimitButton({ uid, limitUsd, usual }: { uid: string; limitUsd: number; usual: { usd: number; tokens: number } }) {
+  const { open, state, run, show, close } = useSheetAttempt(setTokenLimit);
   return (
-    <form action={action} className="stack" style={{ gap: 10 }}>
-      <input type="hidden" name="uid" value={uid} />
-      <label className="footnote" htmlFor="budget">Monthly budget alert (USD)</label>
-      <div className="row">
-        <input id="budget" name="budget" className="input num" inputMode="decimal" placeholder="No budget" defaultValue={state.values?.budget ?? current ?? ''} style={{ width: 140 }} />
-        <SubmitButton className="btn primary">Save</SubmitButton>
-      </div>
-      <Status state={state} />
-    </form>
+    <>
+      <button type="button" className="btn plain small" onClick={show}><IconPencil /> Change limit</button>
+      {!open && (state.ok || state.error) ? <div style={{ flexBasis: '100%', marginTop: 6 }}><Status state={state} /></div> : null}
+      <Sheet open={open} onClose={close} label="Monthly limit">
+        <h2 className="title-3">Monthly limit</h2>
+        <p className="subhead">What this person may use up a month. The usual limit is ${usual.usd}, which is {usual.tokens.toLocaleString('en-US')} tokens. World Guide goes by a new one right away, and keeps it for the months to come.</p>
+        <form action={run} className="stack" style={{ gap: 12 }}>
+          <input type="hidden" name="uid" value={uid} />
+          <label className="footnote" htmlFor="limit">Dollars a month</label>
+          <input id="limit" name="limit" className="input num" inputMode="decimal" defaultValue={state.values?.limit ?? limitUsd} autoFocus style={{ width: 140 }} />
+          <input name="reason" className="input" placeholder="Reason (e.g. tests the app for us)" aria-label="Reason" maxLength={200} defaultValue={state.values?.reason} />
+          {state.error ? <Status state={state} /> : null}
+          <div className="sheet-actions">
+            <button type="button" className="btn" onClick={close}>Cancel</button>
+            <SubmitButton className="btn primary">Save</SubmitButton>
+          </div>
+        </form>
+      </Sheet>
+    </>
   );
 }
 

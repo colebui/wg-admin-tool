@@ -18,14 +18,14 @@ test('viewer is read-only and always masked', async ({ page }) => {
 
   await page.goto('/users');
   await page.locator('a.list-row').first().click();
-  await expect(page.getByText('Editors can set a monthly budget alert.')).toBeVisible();
+  await expect(page.getByText('Editors can change the monthly limit.')).toBeVisible();
 
   await page.goto('/discover?show=events');
   await expect(page.locator('.event-row').first()).toBeVisible();
   await expect(page.getByRole('button', { name: /^Hide / })).toHaveCount(0);
 });
 
-test('editor can unmask, which is audited, and set a budget', async ({ page }) => {
+test('editor can unmask, which is audited, and change how much someone may use', async ({ page }) => {
   await signIn(page, 'editor');
   const privacy = page.getByRole('switch', { name: 'Privacy mode' });
   await privacy.click();
@@ -35,9 +35,20 @@ test('editor can unmask, which is audited, and set a budget', async ({ page }) =
   await expect(page.locator('a.list-row').filter({ hasText: /@(mail|post|inbox|letters|home)\.example/ }).first()).toBeVisible();
 
   await page.locator('a.list-row').first().click();
-  await page.getByLabel('Monthly budget alert (USD)').fill('12.5');
-  await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Monthly budget set to $12.50')).toBeVisible();
+  const setLimit = async (dollars: string) => {
+    await page.getByRole('button', { name: 'Change limit' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Monthly limit' });
+    await sheet.getByLabel('Dollars a month').fill(dollars);
+    await sheet.getByLabel('Reason').fill('Tests the app for us');
+    await sheet.getByRole('button', { name: 'Save' }).click();
+  };
+  await setLimit('35');
+  await expect(page.getByText('Limit set to $35 a month, 3,500 tokens')).toBeVisible();
+  await expect(page.getByText('of 3,500', { exact: true })).toBeVisible();
+  await setLimit('20');
+  await expect(page.getByText('Back to the usual $20 a month')).toBeVisible();
+  await page.goto('/audit?action=appuser.limit');
+  await expect(page.locator('details.admin-row').first()).toContainText('appuser.limit.update');
 
   await page.goto('/audit?action=privacy.&q=jordan'); // the editor. privacy.spec.ts does the same as the owner, perhaps right now
   await expect(page.locator('details.admin-row').first()).toContainText('privacy.disable');

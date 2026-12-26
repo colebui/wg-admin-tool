@@ -74,7 +74,12 @@ that it happened.
 
 World Guide's backend refuses new paid work past its daily and monthly limits, one pair for AI and one for
 Google. A stolen token or a bug can't cost more than that, and guides that are already written keep
-opening. Overview shows where they stand. The backend writes to its audit log when half of one, 80% of
+opening. Below that, everyone has a limit of their own: $20 a month, unless an editor gives someone another
+one. The backend counts and stops people itself, so nobody gets around it by changing the app, and the
+console only shows it and asks for changes. Both audit logs keep who changed whose limit and why, and privacy
+mode hides the reason, since it can say who it is.
+
+Overview shows where the backend's limits stand. The backend writes to its audit log when half of one, 80% of
 one or all of it is used up. Google's free calls each month don't count, so its total can be lower than
 what the charts add up to at list price.
 
@@ -95,8 +100,8 @@ which is what to look at before making that a requirement. It turns red when no 
   the page run, nothing loads from or is sent to another host, and no other site can frame the console.
 - Security headers: `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, HSTS, permissions policy.
 - Data from the backend is treated as untrusted. Links found on the open web are kept only if they are
-  `http(s)`, and characters Postgres can't store are taken out. A trending place, event, job run, alert day
-  or phone timing in an unknown shape is skipped. A broken user, paid call, log entry or trace stops that
+  `http(s)`, and characters Postgres can't store are taken out. A trending place, event, job run, alert day,
+  phone timing, batch of guides or month of tokens in an unknown shape is skipped. A broken user, paid call, log entry or trace stops that
   stream and shows as an error in Settings: costs and account deletions depend on those, so none is dropped
   in silence.
 - Server actions get Next.js's built-in origin check (CSRF); state-changing routes are POST only.

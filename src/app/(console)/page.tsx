@@ -6,7 +6,9 @@ import { elevenLabsCredits } from '@/lib/credits';
 import { connections } from '@/lib/connections';
 import { getSetting } from '@/lib/settings';
 import { heatOf, hotPlaces, jobStatus, type JobStatus } from '@/lib/discover';
-import { jobLabel } from '@/lib/providers';
+import { jobLabel, readable } from '@/lib/providers';
+import { manualGuides, totals, type ManualGuides } from '@/lib/guides';
+import { thisMonth, tokenPeople, tokenTotals, type PersonTokens, type TokenTotals } from '@/lib/token-use';
 import { usd, num, numCompact, ago } from '@/lib/format';
 import { SpendChart } from '@/components/SpendChart';
 import { ModelBars } from '@/components/ModelBars';
@@ -15,11 +17,12 @@ import { LimitsBody } from '@/components/LimitsCard';
 import { Segmented } from '@/components/Segmented';
 import { CountUp } from '@/components/CountUp';
 import { PageHead } from '@/components/PageHead';
-import { Person } from '@/components/Person';
+import { Person, PersonAvatar, PersonName } from '@/components/Person';
+import { tokenCount, TokenMeter } from '@/components/Tokens';
 import { Delta } from '@/components/Delta';
 import { FastLink } from '@/components/FastLink';
 import { HeatBadge } from '@/components/Heat';
-import { IconCheck, IconChevron, IconClock, IconWarning } from '@/components/Icons';
+import { IconCheck, IconChevron, IconClock, IconPencil, IconStack, IconWarning } from '@/components/Icons';
 
 export const metadata = { title: 'Overview' };
 
@@ -60,12 +63,74 @@ function JobBadge({ job: j, session }: { job: JobStatus; session: Session }) {
   return <span className={`badge ${tone}`} title={j.state === 'waiting' ? 'Today’s budget for searches is used up. It goes on tomorrow.' : session.mask(j.last_error, 'message') || undefined}><Icon /> {word}</span>;
 }
 
+/** Who is closest to their monthly limit. */
+function TokensCard({ totals: t, people, session }: { totals: TokenTotals; people: PersonTokens[]; session: Session }) {
+  return (
+    <div className="card enter" style={i(6)}>
+      <div className="card-head">
+        <h2 className="title-3">Tokens this month</h2>
+        <FastLink href="/tokens" className="btn plain small">See all <IconChevron width={11} height={11} /></FastLink>
+      </div>
+      {people.length ? (
+        <>
+          <p className="footnote num" style={{ marginBottom: 6 }}>
+            {t.reached ? `${num(t.reached)} of ${num(t.people)} ${t.people === 1 ? 'person' : 'people'} ${t.reached === 1 ? 'is' : 'are'} at their limit.` : 'Nobody is at their limit.'}
+            {t.savedCost ? ` Saved answers would have cost ${usd(t.savedCost)} more.` : null}
+          </p>
+          {people.map((p) => (
+            <Link key={p.uid} href={`/users/${encodeURIComponent(p.uid)}`} prefetch={false} className="mini-row">
+              <PersonAvatar user={p} session={session} />
+              <span className="list-main"><strong><PersonName user={p} session={session} /></strong></span>
+              <span className="token-use"><TokenMeter {...p} /><span className="caption num"><strong className="strong">{tokenCount(p.used)}</strong> of {tokenCount(p.limit)}</span></span>
+            </Link>
+          ))}
+        </>
+      ) : <p className="footnote">Nobody has used a token this month. The backend counts them from the deploy on that brings them.</p>}
+    </div>
+  );
+}
+
+/** What we made before anyone asked for it: the latest batches, and what was made one by one. */
+function ManualCard({ manual }: { manual: ManualGuides }) {
+  const t = totals(manual);
+  const { batches, single, unreported } = manual;
+  return (
+    <div className="card enter" style={i(6)}>
+      <div className="card-head">
+        <h2 className="title-3">Manual guides</h2>
+        <FastLink href="/guides" className="btn plain small">See all <IconChevron width={11} height={11} /></FastLink>
+      </div>
+      {t.guides ? (
+        <>
+          <p className="footnote num" style={{ marginBottom: 6 }}>{num(t.guides)} guides made by hand{t.cost ? ` for ${usd(t.cost)}` : ''}. People opened {num(manual.opened)} of them.</p>
+          {unreported ? <div className="mini-row"><span className="tile quiet"><IconClock /></span><span className="list-main"><strong>{num(unreported.texts)} texts from a batch</strong><span className="footnote">{ago(unreported.at)}</span></span></div> : null}
+          {batches.slice(0, 3).map((b) => (
+            <div key={b.id} className="mini-row">
+              <span className="tile"><IconStack /></span>
+              <span className="list-main"><strong>{readable(b.id)}</strong><span className="footnote num">{num(b.guides)} guides · {ago(b.ended_at)}</span></span>
+              <span className="list-value amount num">{usd(b.cost_usd)}</span>
+            </div>
+          ))}
+          {single.guides ? (
+            <div className="mini-row">
+              <span className="tile"><IconPencil /></span>
+              <span className="list-main"><strong>One by one</strong><span className="footnote num">{num(single.guides)} guides · {ago(single.last_at)}</span></span>
+              <span className="list-value amount num">{usd(single.cost)}</span>
+            </div>
+          ) : null}
+        </>
+      ) : <p className="footnote">None yet. Guides that a batch writes ahead, and those an admin has written, are listed here.</p>}
+    </div>
+  );
+}
+
 export default async function Overview({ searchParams }: { searchParams: Promise<{ range?: string }> }) {
   const session = await requirePagePermission('spend:read', '/');
   const range = parseRange((await searchParams).range);
   const days = RANGES[range];
   const { cached } = session;
-  const [summary, daily, models, top, credits, places, jobs] = await Promise.all([
+  const month = thisMonth();
+  const [summary, daily, models, top, credits, places, jobs, manual, [tokens, people]] = await Promise.all([
     cached(`spend:${days}`, () => spendSummary(days)),
     cached(`daily:${days}`, () => dailySpend(days)),
     cached(`models:${days}`, () => byModel(days)),
@@ -76,6 +141,8 @@ export default async function Overview({ searchParams }: { searchParams: Promise
     }),
     cached('hot', () => hotPlaces()),
     cached('jobs', () => jobStatus()),
+    cached('manual-guides', manualGuides),
+    cached(`tokens-overview:${month}`, () => Promise.all([tokenTotals(month), tokenPeople(month, 4)])),
   ]);
   // Background work and deleted accounts cost money, but nobody who is counted here spent it.
   const perUser = summary.activeUsers ? (summary.cost - summary.systemCost) / summary.activeUsers : 0;
@@ -117,7 +184,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         <div className="card fill enter" style={i(5)}>
           <div className="card-head">
             <h2 className="title-3">Daily spend</h2>
-            <span className="footnote num">{num(summary.guides)} guides · {numCompact(summary.inputTokens + summary.outputTokens)} tokens · {numCompact(summary.characters)} characters spoken</span>
+            <span className="footnote num">{num(summary.guides)} guides · {numCompact(summary.inputTokens + summary.outputTokens)} AI tokens · {numCompact(summary.characters)} characters spoken</span>
           </div>
           <SpendChart data={daily} />
         </div>
@@ -141,6 +208,11 @@ export default async function Overview({ searchParams }: { searchParams: Promise
           </div>
           <Suspense fallback={<Loading>Checking</Loading>}><Services session={session} /></Suspense>
         </div>
+      </section>
+
+      <section className="grid grid-2 section">
+        <TokensCard totals={tokens} people={people} session={session} />
+        <ManualCard manual={manual} />
       </section>
 
       <section className="grid grid-2 section">

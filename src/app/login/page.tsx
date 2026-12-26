@@ -22,7 +22,7 @@ const ERRORS: Record<string, string> = {
 
 const PERSONAS = [
   { role: 'owner', name: 'Avery Chen', blurb: 'Everything, including roles and SCIM tokens' },
-  { role: 'editor', name: 'Jordan Patel', blurb: 'Budgets, trial resets, audit log, unmasking' },
+  { role: 'editor', name: 'Jordan Patel', blurb: 'Limits, trial resets, audit log, unmasking' },
   { role: 'viewer', name: 'Sam Rivera', blurb: 'Read-only, always masked' },
 ];
 

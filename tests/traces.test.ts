@@ -123,12 +123,13 @@ describe('trace queries (Performance screen)', () => {
       guide('failed', 900, { status: 'error' }), // before anyone knew where its text would come from
       guide('saved', 150, { cache: 'hit', milestones: { firstWordsMs: 100, guideMs: 100 } }),
       guide('no such place', 90, { statusCode: 404 }),
+      guide('came while it was written', 25_000, { cache: 'along', milestones: null }),
     ]);
-    expect((await slowTraces(7)).map((t) => [t.trace_id, t.guide])).toEqual([['written', 'new'], ['ahead', 'ahead'], ['saved', 'saved'], ['no such place', null]]);
+    expect((await slowTraces(7)).map((t) => [t.trace_id, t.guide])).toEqual([['written', 'new'], ['came while it was written', 'along'], ['ahead', 'ahead'], ['saved', 'saved'], ['no such place', null]]);
     expect((await getTrace('failed'))!.guide).toBe('new');
     expect((await perfSummary(7)).current).toMatchObject({ generations: 2, ahead: 1, hits: 1, p50Gen: 27_000, p95Gen: 27_000, p50Ahead: 600, p50Hit: 100, firstWords: 1100 });
-    expect(await userPerf('u1', 7)).toMatchObject({ requests: 5, p50: 27_000, p95: 27_000 });
-    expect((await dailyLatency(7)).at(-1)).toMatchObject({ requests: 5, p50: 27_000, p95: 27_000 });
+    expect(await userPerf('u1', 7)).toMatchObject({ requests: 6, p50: 27_000, p95: 27_000 });
+    expect((await dailyLatency(7)).at(-1)).toMatchObject({ requests: 6, p50: 27_000, p95: 27_000 });
     expect(await typicalGeneration(7)).toMatchObject({ n: 1, total: 31_000, rows: [{ name: 'write text' }] });
   });
 

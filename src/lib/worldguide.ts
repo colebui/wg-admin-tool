@@ -75,7 +75,7 @@ export interface ApiTrace {
   uid?: string | null;
   requestId?: string | null;
   placeId?: string | null;
-  cache?: 'hit' | 'miss' | null;
+  cache?: 'hit' | 'miss' | 'along' | null;
   tier?: string | null;
   model?: string | null;
   spanCount?: number;
@@ -471,7 +471,7 @@ export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
       [
         t.id, when(t.occurredAt, t.id), t.name, t.route ?? null, t.status === 'error' ? 'error' : 'ok', t.statusCode ?? null,
         num(t.durationMs), t.uid ?? null, t.requestId ?? null, t.placeId ?? null,
-        !refused(t) && (t.cache === 'hit' || t.cache === 'miss') ? t.cache : null, t.tier ?? null, t.model ?? null,
+        !refused(t) && ['hit', 'miss', 'along'].includes(t.cache ?? '') ? t.cache : null, t.tier ?? null, t.model ?? null,
         num(t.spanCount, t.spans?.length ?? 0), num(t.errorCount), t.service?.revision ?? null, isoOrNull(t.anonymizedAt),
         text(t.service?.release, 40), m.firstWords, m.photos, m.firstAudio, m.complete,
       ],

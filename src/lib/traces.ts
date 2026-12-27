@@ -61,11 +61,12 @@ export const MIN_PRIOR_SAMPLE = 20;
 /**
  * Where a guide's text came from: it was "saved", Claude wrote it as a "new" one, or it had been written "ahead" and
  * waited for the first person to open the place (guide.prepare in the backend's log). Then only the narration is new.
+ * Someone who comes while a guide is being written for another request reads "along".
  */
-export type GuideText = 'saved' | 'ahead' | 'new';
-export const GUIDE_TEXT_LABEL: Record<GuideText, string> = { saved: 'Saved', ahead: 'Written ahead', new: 'New' };
-/** SQL for it. The backend says "miss" for the last two, and names the model whenever one wrote the text. Null for other requests. */
-export const GUIDE_TEXT = `case when cache = 'hit' then 'saved' when cache = 'miss' and model is null and complete_ms is not null then 'ahead' when cache = 'miss' then 'new' end`;
+export type GuideText = 'saved' | 'ahead' | 'new' | 'along';
+export const GUIDE_TEXT_LABEL: Record<GuideText, string> = { saved: 'Saved', ahead: 'Written ahead', new: 'New', along: 'Read along' };
+/** SQL for it. The backend says "miss" for "ahead" and "new", and names the model whenever one wrote the text. Null for other requests. */
+export const GUIDE_TEXT = `case when cache = 'hit' then 'saved' when cache = 'along' then 'along' when cache = 'miss' and model is null and complete_ms is not null then 'ahead' when cache = 'miss' then 'new' end`;
 
 export const stepOrder = (s: string | null) => {
   const i = STEPS.indexOf(s as Step);
@@ -281,7 +282,7 @@ export interface TraceRow {
   uid: string | null;
   request_id: string | null;
   place_id: string | null;
-  cache: 'hit' | 'miss' | null;
+  cache: 'hit' | 'miss' | 'along' | null;
   guide: GuideText | null;
   tier: string | null;
   model: string | null;

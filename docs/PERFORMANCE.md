@@ -88,6 +88,9 @@ The user page also gets a **Speed** card: that user's median and p95 and their s
   `model`). Claude isn't asked, so such a guide has no Claude row in `usage_events` either.
 - **New** = every other cache miss: Claude wrote the text. Percentiles use successful ones only, so a model
   timeout shows up as a failure, not as a latency spike.
+- **Read along** = the guide was being written for another request at that moment (`wg.cache = along`). It says
+  nothing about how long a new guide takes, because nobody knows how much was there already. So it counts as a
+  request, but not in the figures for new or saved guides.
 - **Failed** = the root span has `ERROR` status (5xx, or a streamed request whose generation
   failed after the 200). A best-effort step can fail without failing the request: Wikipedia
   timeouts and ElevenLabs 429s are counted per step and listed in Top failures.

@@ -208,6 +208,11 @@ const alertDay = (on: string, usersOn: number, patch: Record<string, unknown> = 
   sent: { favorite: 2, popular: 1, hot: 0, event: 0 }, opened: { favorite: 1, popular: 0, hot: 0, event: 0 }, ended: { user: 1, timer: 0 },
   settings: { distance: { near: 1, medium: 0, far: 0 }, frequency: { few: 0, balanced: 1, many: 0 }, quietHours: { on: 1, off: 0 }, autoOff: { h1: 0, h2: 1, h4: 0, h8: 0, never: 0 }, sources: { favorite: 1, popular: 1, hot: 0, event: 0 } }, ...patch,
 });
+/** The backend dates what comes in today at midnight, which is still ahead. */
+const tonight = (ago: number) => `${day(ago - 1)}T00:00:00.000Z`;
+const step = (n: number, patch: Record<string, unknown> = {}) => ({ n, at: (n - 1) * 5, visit: 1, day: 0, used: 0, screen: 'map', step: 'map.moved', detail: null, ...patch });
+const report = (id: string, journey: string, startedAgo: number, steps: unknown[], patch: Record<string, unknown> = {}) =>
+  ({ id, occurredAt: tonight(0), release: '2.3', journey, began: 'new', startedOn: day(startedAgo), steps, ...patch });
 const system = { actorType: 'system', actorName: 'test' } as const;
 const none = { users: [], usage: [], audit: [], traces: [] };
 
@@ -314,6 +319,40 @@ describe('Discover and speed streams', () => {
     // This one is on screen with privacy mode on or off.
     expect(describeSync({ users: 2, error: 'World Guide API GET /audit failed: 500 documents/users/D8KirXquy3lH1ort28DIUBwLgXar' })).toBe('Sync failed: World Guide API GET /audit failed: 500 documents/users/***gXar');
     expect(await query('select id, ok, error from job_runs order by id')).toEqual([{ id: 'run-1', ok: true, error: null }, { id: 'run-2', ok: false, error: 'timed out' }]);
+  });
+
+  it('stores every step in the app once, however often it comes', async () => {
+    const first = report('r1', 'j1', 1, [step(1, { step: 'app.opened' }), step(2, { at: 5, step: 'setup.started', screen: 'setup_welcome' })]);
+    const f = fakeApi({ ...none, journeys: [first, report('r2', 'j2', 0, [step(1, { used: null })])] });
+    expect(await syncWorldGuide(f.api, system)).toMatchObject({ journeys: 3 });
+    // The phone got no answer and sent the second step again, with a third. In the meantime the app was updated.
+    f.data.journeys!.push(report('r3', 'j1', 1, [step(2, { at: 5, step: 'setup.started', screen: 'setup_welcome' }), step(3, { at: 90_000, visit: 2, day: 1, used: 1, step: 'trial.day_started', detail: '2' })], { release: '2.4' }));
+    expect(await syncWorldGuide(f.api, system)).toMatchObject({ journeys: 1 });
+    expect(await query('select id, began, started_on::text, release from journeys order by id')).toEqual([
+      { id: 'j1', began: 'new', started_on: day(1), release: '2.4' }, { id: 'j2', began: 'new', started_on: day(0), release: '2.3' },
+    ]);
+    expect(await query(`select n, at_seconds, visit, day, used, screen, step, detail from journey_steps where journey = 'j1' order by n`)).toEqual([
+      { n: 1, at_seconds: 0, visit: 1, day: 0, used: 0, screen: 'map', step: 'app.opened', detail: null },
+      { n: 2, at_seconds: 5, visit: 1, day: 0, used: 0, screen: 'setup_welcome', step: 'setup.started', detail: null },
+      { n: 3, at_seconds: 90_000, visit: 2, day: 1, used: 1, screen: 'map', step: 'trial.day_started', detail: '2' },
+    ]);
+    expect(await one(`select rows_total from sync_state where stream = 'journeys'`)).toEqual({ rows_total: 4 });
+  });
+
+  it('leaves out steps that make no sense, and keeps those the console has no name for', async () => {
+    const odd = [step(0), step(4, { step: ' ' }), { n: 5 }, null, step(6, { step: 'kiosk.button_pressed', screen: 7, used: 'x' })] as unknown[];
+    await syncWorldGuide(fakeApi({ ...none, journeys: [report('r4', 'j3', 2, odd), report('r5', 'j4', 2, [step(1)], { startedOn: 'yesterday' }), report('r6', 'j5', 2, 'none' as never)] }).api, system);
+    expect(await query(`select n, used, screen, step from journey_steps where journey in ('j3', 'j4')`)).toEqual([{ n: 6, used: null, screen: null, step: 'kiosk.button_pressed' }]);
+  });
+
+  it('forgets all steps of someone who turned that off', async () => {
+    const f = fakeApi({ ...none, journeys: [report('r7', 'j6', 3, [step(1), step(2)])] });
+    await query(`delete from sync_state where stream = 'journeys'`); // the fake API's cursor is a row index
+    await syncWorldGuide(f.api, system);
+    f.data.journeys = [{ id: 'deleted_j6', occurredAt: tonight(0), journey: 'j6', deleted: true }];
+    await syncWorldGuide(f.api, system);
+    expect(await query(`select id from journeys where id = 'j6'`)).toEqual([]);
+    expect(await query(`select n from journey_steps where journey = 'j6'`)).toEqual([]);
   });
 
   it('keeps updating the other streams when one fails, and stops when nothing answers', async () => {
@@ -432,6 +471,14 @@ describe('forgetting', () => {
     const timing = (id: string, ago: number) => ({ id, occurredAt: morning(ago), action: 'tap_to_first_words', durationMs: 800 });
     await syncWorldGuide(fakeApi({ ...none, timings: [timing('old', 92), timing('new', 88)] }).api, system);
     expect(await query('select id from app_timings')).toEqual([{ id: 'new' }]);
+  });
+
+  it('drops the steps someone took in the app 90 days after their first, and takes no more of them', async () => {
+    await syncWorldGuide(fakeApi({ ...none, journeys: [report('a', 'over', 91, [step(1)]), report('b', 'last-day', 90, [step(1)])] }).api, system);
+    expect(await query('select id from journeys')).toEqual([{ id: 'last-day' }]);
+    await query(`update journeys set started_on = started_on - 1`);
+    await syncWorldGuide(new WorldGuideApi('https://fn.example/adminApi', 'k', (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch), system);
+    expect(await query('select journey from journey_steps')).toEqual([]);
   });
 
   it('leaves a demo database alone: its personas sign in without a password', async () => {

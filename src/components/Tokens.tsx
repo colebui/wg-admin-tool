@@ -55,7 +55,7 @@ export function AnswersTable({ rows, used }: { rows: ActionUse[]; used: number }
           <tfoot><tr><td>Together</td><AnswerCells row={together} /></tr></tfoot>
         </table>
       </div>
-      {beyond > 0 ? <p className="caption" style={{ marginTop: 28 }}>{num(beyond)} more tokens are counted where the calls really cost more than usual.</p> : null}
+      {beyond > 0 ? <p className="caption" style={{ marginTop: 28 }}>{num(beyond)} more {beyond === 1 ? 'token is' : 'tokens are'} counted where the calls really cost more than usual.</p> : null}
     </>
   );
 }

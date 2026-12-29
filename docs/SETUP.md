@@ -75,7 +75,7 @@ Once it's deployed with an `ADMIN_API_KEY`:
    `npm run sample:usage -- --clear` removes exactly those rows. Until you clear them, totals include made-up spend.
 5. Every stream arrives with the same sync: users, spend, World Guide's own audit log, traces, trending
    places, local events, walking alerts, background jobs, batches of guides, everyone's tokens with the price
-   list, risk scores with what gives how many points, and the phones' speed timings. For one the deployed
+   list, risk scores with what gives how many points, the phones' speed timings, and what new people do in the app. For one the deployed
    backend doesn't have yet, Settings says "Not in the live backend yet" and the rest carries on.
 6. Schedule `GET /api/cron/sync` (for example every 15 minutes) with `Authorization: Bearer $CRON_SECRET`.
 7. Say once how many points each sign gives in the risk score, see below. Until then the Risk page says "No points

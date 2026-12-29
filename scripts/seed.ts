@@ -1,7 +1,8 @@
 // Seeds a realistic demo dataset: admins + Entra-style groups, ~50 World Guide users,
 // 90 days of usage priced with the backend's real price table, app audit events, traces,
-// trending places, events, walking alerts, everyone's tokens and risk scores, and a console audit
-// history. Every person, venue and number is fictional.
+// trending places, events, walking alerts, everyone's tokens and risk scores, a hundred guests who
+// only looked around, the steps new people took in the app, and a console audit history. Every
+// person, venue and number is fictional.
 import './env';
 import { changeData, pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
@@ -14,6 +15,7 @@ import { ADMINS, FIRST, LAST } from './demo-people';
 import { seedDiscover } from './discover-gen';
 import { generateUsage, helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
 import { isMain } from './main';
+import { makeGuests, seedJourneys, type Newcomer } from './journey-gen';
 import { makeBots, samePerson, seedRisks } from './risk-gen';
 import { keepWithinLimits, LIMIT, RAISED, seedTokens } from './token-gen';
 import { AHEAD_DAYS, FAST_DAYS, seedDemoTraces } from './trace-gen';
@@ -82,7 +84,7 @@ export async function seedDemo({ log = console.log } = {}) {
   log(`SCIM token for local testing (shown once): ${scim.token}`);
 
   // ---------- World Guide app users ----------
-  type U = { uid: string; weight: number; plan: 'free' | 'subscriber'; joined: number; premiumShare: number; guest: boolean };
+  type U = Newcomer & { weight: number; premiumShare: number };
   const users: U[] = [];
   const now = Date.now();
   for (let i = 0; i < 52; i++) {
@@ -103,7 +105,7 @@ export async function seedDemo({ log = console.log } = {}) {
         anonymous ? null : i === 5 ? `${first} 🌊` : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
         plan, usedDays, new Date(now - joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000)],
     );
-    users.push({ uid, weight, plan, joined, premiumShare: plan === 'subscriber' ? 0.45 : 0.12, guest: anonymous });
+    users.push({ uid, weight, plan, joined, usedDays, premiumShare: plan === 'subscriber' ? 0.45 : 0.12, guest: anonymous });
   }
 
   // ---------- 90 days of usage ----------
@@ -160,6 +162,15 @@ export async function seedDemo({ log = console.log } = {}) {
   // ---------- Everyone's tokens, from all of the above, and then what every sync does ----------
   log(`seeded ${await seedTokens(db, { now, raised: heaviest })} months of tokens and ${await seedRisks(db, bots, { now })} risk scores`);
   await forgetOldTraces(db);
+
+  // ---------- Guests who only looked around, and what everyone new does in the app ----------
+  const guests = makeGuests(now);
+  await db.query(
+    `insert into app_users (uid, is_anonymous, plan, used_days, created_at, last_sign_in_at)
+     select uid, true, 'free', array(select jsonb_array_elements_text(days)), at, at from unnest($1::text[], $2::jsonb[], $3::timestamptz[]) as g(uid, days, at)`,
+    [guests.map((g) => g.uid), guests.map((g) => JSON.stringify(g.usedDays)), guests.map((g) => new Date(now - g.joined * 86_400_000))],
+  );
+  log(`seeded ${guests.length} guests, and ${await seedJourneys(db, [...users, ...guests], now)} steps that new people took in the app`);
 
   // What the backend writes down once the limits exist: an event an editor hid, texts that were written ahead, and
   // how close each day came to a limit.

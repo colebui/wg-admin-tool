@@ -227,6 +227,33 @@ export interface ApiTiming {
   network?: string | null;
 }
 
+export interface ApiStep {
+  /** 1 for the journey's first step, and one more for each after that. */
+  n: number;
+  /** Seconds since the first step. */
+  at: number;
+  visit?: number;
+  day?: number;
+  used?: number | null;
+  screen?: string | null;
+  /** Open-ended: the app adds steps when it adds buttons. */
+  step: string;
+  detail?: string | null;
+}
+/** Some steps that someone took in the app, or the news that all steps of theirs are deleted. */
+export interface ApiJourney {
+  id: string;
+  /** The end of the day it came on (UTC): the backend doesn't say more. */
+  occurredAt: string;
+  journey: string;
+  deleted?: boolean;
+  release?: string | null;
+  began?: string;
+  /** The day of the first step. */
+  startedOn?: string;
+  steps?: ApiStep[];
+}
+
 // ---------- The API client ----------
 
 export class WorldGuideApiError extends Error {
@@ -538,6 +565,8 @@ async function finishDeletions(db: Queryable) {
 export const TRACE_MEMORY_DAYS = 30;
 /** As long as the backend keeps what phones measured. */
 const TIMING_DAYS = 90;
+/** World Guide's privacy policy says so for the steps people take in the app. Here all of someone's go together, counted from their first day. */
+export const JOURNEY_DAYS = 90;
 /** What spans keep after that: which step, which service, how it went, how much. Anything not listed goes, also what the backend adds later. */
 const KEPT_ATTRIBUTES = [
   'wg.step', 'wg.cache', 'wg.tier', 'wg.rejected', 'wg.app_check', 'wg.subscribed', 'wg.prompt_version', 'wg.photos.count', 'wg.wikipedia.found',
@@ -719,6 +748,34 @@ export async function insertTimings(db: Queryable, rows: ApiTiming[]) {
   return res.rowCount ?? 0;
 }
 
+/**
+ * What people did in the app, step by step. Today's reports are read again on every sync, and a phone that got no
+ * answer sends its steps twice, so a step that is already here stays as it is.
+ */
+export async function insertJourneys(db: Queryable, reports: ApiJourney[]) {
+  const oldest = daysBefore(new Date().toISOString().slice(0, 10), JOURNEY_DAYS);
+  const kept = reports.filter((r) => r.journey && !r.deleted && r.began && isDay(r.startedOn) && r.startedOn >= oldest);
+  const journeys = [...new Map(kept.map((r) => [r.journey, r])).values()];
+  if (journeys.length) {
+    await db.query(
+      `insert into journeys (id, began, started_on, release) select * from unnest($1::text[], $2::text[], $3::date[], $4::text[])
+       on conflict (id) do update set release = excluded.release where journeys.release is distinct from excluded.release`,
+      [journeys.map((r) => r.journey), journeys.map((r) => r.began), journeys.map((r) => r.startedOn), journeys.map((r) => text(r.release, 40))],
+    );
+  }
+  const steps = kept.flatMap((r) => (Array.isArray(r.steps) ? r.steps : []).filter((s) => text(s?.step) && num(s.n) >= 1).map((s) => ({ ...s, journey: r.journey })));
+  const res = steps.length ? await db.query(
+    `insert into journey_steps (journey, n, at_seconds, visit, day, used, screen, step, detail)
+     select * from unnest($1::text[], $2::int[], $3::int[], $4::int[], $5::int[], $6::int[], $7::text[], $8::text[], $9::text[])
+     on conflict (journey, n) do nothing`,
+    [steps.map((s) => s.journey), steps.map((s) => count(s.n)), steps.map((s) => count(s.at)), steps.map((s) => count(s.visit ?? 1)), steps.map((s) => count(s.day)),
+      steps.map((s) => (numOrNull(s.used) === null ? null : count(s.used))), steps.map((s) => text(s.screen, 40)), steps.map((s) => text(s.step, 80)), steps.map((s) => text(s.detail, 40))],
+  ) : null;
+  const deleted = reports.filter((r) => r.journey && r.deleted).map((r) => r.journey);
+  if (deleted.length) await db.query('delete from journeys where id = any($1::text[])', [deleted]);
+  return res?.rowCount ?? 0;
+}
+
 /** What each batch of guides made and cost. It has everything about one at once, so a batch that is already here is replaced. */
 export async function upsertGuideBatches(db: Queryable, batches: ApiGuideBatch[]) {
   let stored = 0;
@@ -865,6 +922,7 @@ export const STREAMS = {
   prices: { label: 'Token prices', path: '/token-prices', rows: 'actions', pageSize: 200, mode: 'all', table: 'token_prices', write: replaceTokenPrices, optional: true },
   risk: { label: 'Risk scores', path: '/risk', rows: 'accounts', pageSize: 200, mode: 'replace', table: 'risk_scores', key: 'uid', write: upsertRisks, optional: true },
   timings: { label: 'App speed', path: '/timings', rows: 'events', pageSize: 500, mode: 'cursor', table: 'app_timings', write: insertTimings, optional: true },
+  journeys: { label: 'Steps in the app', path: '/journeys', rows: 'events', pageSize: 100, mode: 'cursor', table: 'journey_steps', write: insertJourneys, optional: true },
 } as const satisfies Record<string, StreamDef>;
 
 export type Stream = keyof typeof STREAMS;
@@ -997,6 +1055,7 @@ export async function syncWorldGuide(
     return forgetOldTraces(db);
   });
   await query('delete from app_timings where occurred_at < now() - make_interval(days => $1)', [TIMING_DAYS]);
+  await query(`delete from journeys where started_on < (now() at time zone 'UTC')::date - $1::int`, [JOURNEY_DAYS]);
   return done(result, forgotten);
 }
 

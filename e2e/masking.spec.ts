@@ -66,6 +66,11 @@ test('privacy mode names nobody on any page, whatever the texts from elsewhere s
     await look(page, (await page.locator('a.token-row').filter({ hasText: what }).first().getAttribute('href'))!);
   }
 
+  // Someone who tried the app: a random number, and what they did, which says nothing about where or who.
+  await page.goto('/funnels');
+  const visitor = await look(page, (await page.locator('a.visitor-row').first().getAttribute('href'))!);
+  expect(visitor).toMatch(/^Visitor\s+[\dA-F]{4}$/m);
+
   // The database's words about a request, on the list of what fails most and in the request itself.
   expect(await look(page, '/performance?range=30d')).toMatch(/No document to update: \S+\/documents\/users\/\*{3}/);
   const failure = await page.locator('a[href^="/performance/"]').filter({ hasText: 'No document to update' }).getAttribute('href');

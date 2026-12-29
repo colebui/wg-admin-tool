@@ -69,6 +69,14 @@ Paid calls lose the place at the same age. They keep who made them, when, and wh
 account is deleted, because a user's cost is counted from them. Both keep their times, so someone with the
 database in hand could still match an old request to a user. Where that user was is gone.
 
+What new people tap in the app comes under a random number that the app made up. The backend doesn't write down whose
+it is, so there is no page that says what a certain user tapped. A journey has the day it began and the seconds since
+then, no time of day, and never a place, a search or anything else someone typed: a step has a name from a fixed list
+and at most one of the app's own words, like "museums". Ninety days after it began, a journey is deleted. Someone who
+turns this off in the app's settings has theirs deleted with the next sync. There is no name in it to mask, so privacy
+mode changes nothing here. As long as only a few people a day are new, an admin who compares days with the Users page
+could still guess whose journey one is.
+
 When someone deletes their account, the next sync removes their name and email, and takes their id off
 every paid call and request, also where an error names it. Their months of tokens, their risk score and the note
 which other accounts are theirs are deleted. Audit entries keep the id: they are the record that it happened.
@@ -116,7 +124,7 @@ page shows it.
 - Security headers: `X-Frame-Options: DENY`, `nosniff`, strict referrer policy, HSTS, permissions policy.
 - Data from the backend is treated as untrusted. Links found on the open web are kept only if they are
   `http(s)`, and characters Postgres can't store are taken out. A trending place, event, job run, alert day,
-  phone timing, batch of guides, month of tokens or risk score in an unknown shape is skipped. A broken user,
+  phone timing, step in the app, batch of guides, month of tokens or risk score in an unknown shape is skipped. A broken user,
   paid call, log entry or trace stops that stream and shows as an error in Settings: costs and account deletions
   depend on those, so none is dropped in silence.
 - Server actions get Next.js's built-in origin check (CSRF); state-changing routes are POST only.

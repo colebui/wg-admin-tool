@@ -59,6 +59,19 @@ export function duration(msValue: number | null | undefined): string {
   return `${Math.floor(s / 60)} m ${s % 60} s`;
 }
 
+/** 8 s, 2 m 10 s, 3 h 5 m, 2.1 days. For how long people take, in seconds. */
+export function timeSpan(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—';
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} s`;
+  const pair = (big: number, unit: string, small: number, smaller: string) => `${big} ${unit}${small ? ` ${small} ${smaller}` : ''}`;
+  if (s < 3600) return pair(Math.floor(s / 60), 'm', s % 60, 's');
+  const m = Math.round(s / 60);
+  if (m < 1440) return pair(Math.floor(m / 60), 'h', m % 60, 'm');
+  const d = Math.round(m / 144) / 10;
+  return d === 1 ? '1 day' : `${d < 10 ? d : Math.round(d)} days`;
+}
+
 export const pct = (n: number, digits = 1) => `${(n * 100).toFixed(digits)}%`;
 
 /** The part of an address after `prefix` in its #hash, or null. Broken encoding is left as it is: it matches nothing. */

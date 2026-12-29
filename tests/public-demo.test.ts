@@ -8,6 +8,7 @@ import { createToken } from '@/lib/tokens';
 import { resetPublicDemo } from '@/lib/demo-reset';
 import { verifyAuditChain } from '@/lib/audit';
 import { hit, LIMITS, allowRequest } from '@/lib/rate-limit';
+import { funnelsPage } from '@/lib/funnels';
 import { riskTotals } from '@/lib/risk';
 import { getSetting, setSetting } from '@/lib/settings';
 import { NextRequest } from 'next/server';
@@ -95,7 +96,7 @@ describe('public demo mode', () => {
       `select (select count(*)::int from app_users) users, (select count(*)::int from usage_events) events,
               (select count(*)::int from admins where source = 'demo') personas`,
     );
-    expect(counts).toMatchObject({ users: 52, personas: 3 });
+    expect(counts).toMatchObject({ users: 164, personas: 3 }); // 52 who spend something, and 112 who just looked at the app
     expect(counts!.events).toBeGreaterThan(5000);
     const tokens = await one<{ people: number; prices: number; most: number }>(
       `select count(distinct uid)::int as people, max(used / token_limit)::float8 as most, (select count(*)::int from token_prices) as prices from token_months`,
@@ -104,6 +105,13 @@ describe('public demo mode', () => {
     expect(tokens!.most).toBeLessThan(1.1); // the last thing someone starts can go a little past their limit
     // One account for each thing that a score can lead to, whatever day it is.
     expect(await riskTotals()).toMatchObject({ accounts: expect.any(Number), now: { check: 1, block: 1, review: 1 }, worst: { block: 2 } });
+    // Every funnel has someone at its end, and someone who stopped before it.
+    const { people, trial, funnels } = await funnelsPage(90);
+    expect(people.length).toBeGreaterThan(80);
+    for (const f of [{ label: 'trial', stages: trial }, ...funnels]) {
+      expect(f.stages.at(-1)!.people, f.label).toBeGreaterThan(0);
+      if (f.label !== 'Another city') expect(f.stages.at(-1)!.people, f.label).toBeLessThan(f.stages[0]!.people);
+    }
     expect((await verifyAuditChain()).ok).toBe(true);
   });
 

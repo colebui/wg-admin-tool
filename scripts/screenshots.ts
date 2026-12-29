@@ -48,6 +48,11 @@ async function main() {
   await page.goto(`${BASE}/users`);
   const first = await page.locator('a.list-row').first().getAttribute('href');
   await shot(page, first!, 'user-detail');
+  await shot(page, '/funnels', 'funnels');
+  await page.goto(`${BASE}/funnels`);
+  // Someone who came back.
+  const visitor = await page.locator('a.visitor-row').filter({ hasText: /in \d+ days/ }).first().getAttribute('href');
+  await shot(page, visitor!, 'visitor');
   await shot(page, '/tokens', 'tokens');
   await shot(page, '/risk', 'risk');
   await shot(page, '/guides', 'guides');

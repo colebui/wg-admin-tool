@@ -242,6 +242,9 @@ Never: infinite decorative loops, parallax, bounce on data, animations over 600m
   days with no data instead of dropping to zero.
 - **Before and now:** two bars on one scale, the old one grey, the new one in accent, both with their time,
   and how many times faster in rounded bold. A slower result is shown the same way.
+- **Funnel:** one bar per stage on one scale, from the left, with the count and its share of the first stage. The
+  pale end of a bar is who was there a stage before and isn't any more. Below it, how long the stage took (the
+  median), and on the trial how many stopped there. Never a funnel shape: slanted sides say nothing and are hard to compare.
 - Sparklines: always the same range and the same scale (30 days, 0 to 100), so rows can be compared, with a dot on today.
 - Waterfalls (a trace's spans): one row per span on a shared time axis, indented by depth;
   top-level steps in accent, nested spans in a lighter tint of it, failures in red with a

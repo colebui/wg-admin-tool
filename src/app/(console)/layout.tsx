@@ -14,7 +14,7 @@ import { IntroGate } from '@/components/IntroGate';
 import { PublicDemoBanner } from '@/components/PublicDemoBanner';
 import { PrivacyToggle } from '@/components/PrivacyToggle';
 import { Avatar } from '@/components/Avatar';
-import { BrandMark, IconBell, IconCalendar, IconChart, IconCoin, IconCompass, IconFlame, IconGauge, IconGear, IconList, IconLogout, IconPlug, IconPulse, IconShield, IconStack, IconUsers } from '@/components/Icons';
+import { BrandMark, IconBell, IconCalendar, IconChart, IconCoin, IconCompass, IconFlame, IconFunnel, IconGauge, IconGear, IconList, IconLogout, IconPlug, IconPulse, IconShield, IconStack, IconUsers } from '@/components/Icons';
 import { SignOutForm } from '@/components/SignOutForm';
 import { ErrorReady } from './error';
 
@@ -27,7 +27,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
     { href: '/users', label: 'Users', icon: <IconUsers /> },
   ];
   // On phones the rest is reached from Settings and from search, which keeps the tab bar at four tabs.
-  const main: NavItem[] = [...tabs, { href: '/tokens', label: 'Tokens', icon: <IconCoin /> }, { href: '/risk', label: 'Risk', icon: <IconGauge /> }, { href: '/guides', label: 'Manual guides', icon: <IconStack /> }];
+  const main: NavItem[] = [...tabs, { href: '/funnels', label: 'Funnels', icon: <IconFunnel /> }, { href: '/tokens', label: 'Tokens', icon: <IconCoin /> }, { href: '/risk', label: 'Risk', icon: <IconGauge /> }, { href: '/guides', label: 'Manual guides', icon: <IconStack /> }];
   const manage: NavItem[] = [
     { href: '/connections', label: 'Connections', icon: <IconPlug /> },
     { href: '/admins', label: 'Admins', icon: <IconShield /> },
@@ -36,6 +36,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
   ];
   const words: Record<string, string> = {
     '/': 'home spend cost money credits elevenlabs jobs', '/performance': 'speed latency traces slow errors 10x', '/users': 'people accounts trial',
+    '/funnels': 'funnel trial drop off stop leave retention steps buttons clicks journey visitors sign up favorites lists search analytics',
     '/tokens': 'limit limits monthly budget usage prices cached saved new cost per user',
     '/risk': 'fraud bots score suspicious block ban captcha abuse cheat points',
     '/guides': 'batch batches bulk by hand made written ahead prepared cities',

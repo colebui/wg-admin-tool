@@ -74,8 +74,12 @@ it is, so there is no page that says what a certain user tapped. A journey has t
 then, no time of day, and never a place, a search or anything else someone typed: a step has a name from a fixed list
 and at most one of the app's own words, like "museums". Ninety days after it began, a journey is deleted. Someone who
 turns this off in the app's settings has theirs deleted with the next sync. There is no name in it to mask, so privacy
-mode changes nothing here. As long as only a few people a day are new, an admin who compares days with the Users page
-could still guess whose journey one is.
+mode changes nothing here.
+
+That isn't the same as anonymous. With the whole database in hand, someone could match most journeys with a user,
+because the seconds between two opened guides fit the requests and paid calls of only one. As long as only a few people
+a day are new, the days on the Users page can be enough. So World Guide promises that it stores the steps without the
+account and doesn't connect the two, and no more than that. No page here connects them, and none should.
 
 When someone deletes their account, the next sync removes their name and email, and takes their id off
 every paid call and request, also where an error names it. Their months of tokens, their risk score and the note

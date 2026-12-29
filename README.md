@@ -86,7 +86,8 @@ The World Guide backend logs one row per paid API call (model, tokens, character
 OpenTelemetry trace per request, counts everyone's tokens, and works out how much an account looks like a
 bot. The app tells it which buttons people tap, under a random number. The console pulls all of it on a
 schedule, together with trending places, events and Walk mode's daily totals, stores it in Postgres, and
-joins it to users and to each other. Only the taps stay apart, because nothing says whose they are.
+joins it to users and to each other. Only the taps stay apart: they come without an account, and nothing here
+connects them with one.
 More in World Guide's [design doc](https://github.com/colebui/world-tour-guide/blob/main/docs/DESIGN.md#15-admin-console).
 
 ## Roles

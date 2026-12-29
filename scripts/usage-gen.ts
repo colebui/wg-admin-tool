@@ -55,8 +55,8 @@ export interface UsageRow {
   tier?: string;
 }
 
-/** weight scales guides per day; joined is how many days ago usage may start. */
-export type UsageUser = { uid: string; weight: number; joined: number; premiumShare: number };
+/** weight scales guides per day; joined is how many days ago usage may start, and `days` how many it goes on for. */
+export type UsageUser = { uid: string; weight: number; joined: number; premiumShare: number; days?: number };
 
 /** From `aheadFrom` on, some of the guides find a text that was written ahead, so Claude isn't asked for one. */
 export function generateUsage(users: UsageUser[], rand: () => number, { now = Date.now(), days = 90, idPrefix = '', aheadFrom = Infinity } = {}): UsageRow[] {
@@ -68,13 +68,13 @@ export function generateUsage(users: UsageUser[], rand: () => number, { now = Da
     const date = new Date(now - day * 86_400_000);
     const weekend = [0, 6].includes(date.getUTCDay()) ? 1.5 : 1;
     for (const u of users) {
-      if (day > u.joined) continue;
+      if (day > u.joined || day <= u.joined - (u.days ?? Infinity)) continue;
       const moment = () => {
         const at = new Date(date);
         at.setUTCHours(int(7, 22), int(0, 59), int(0, 59), int(0, 999));
         return at;
       };
-      const guides = Math.floor(u.weight * growth * weekend * between(0, 7));
+      const guides = Math.floor(u.weight * growth * weekend * between(0, 7) + rand());
       for (let g = 0; g < guides; g++) {
         const at = moment();
         if (at.getTime() > now) continue; // later today
@@ -101,7 +101,7 @@ export function generateUsage(users: UsageUser[], rand: () => number, { now = Da
         );
       }
       // A plan for a day out takes a few questions, and people who make many guides make more plans.
-      if (day < 16 && rand() < u.weight * 0.12) {
+      if (day < 16 && rand() < u.weight * 0.5) {
         for (let turn = int(2, 5), at = moment().getTime(); turn > 0 && at <= now; turn--, at += int(25, 90) * 1000) {
           const [inputTokens, outputTokens] = [int(1800, 5200), int(260, 820)];
           rows.push({ uid: u.uid, at: new Date(at), requestId: randomUUID(), provider: 'anthropic', model: 'claude-sonnet-5-6', operation: 'itinerary_chat', inputTokens, outputTokens, cost: price.sonnet(inputTokens, 0, outputTokens) });

@@ -582,6 +582,7 @@ dialog.finder[open] { animation: finder-in 180ms var(--ease-ios) both; }
 .table tfoot td { border-top: 1px solid var(--line); font-weight: 600; }
 @media (max-width: 640px) {
   .token-row { flex-wrap: wrap; }
+  .token-row .list-value.amount { min-width: 0; }
   .token-row .token-use { order: 1; width: auto; flex: 1 0 calc(100% - 46px); margin-left: 44px; }
 }
 @media (max-width: 760px) {

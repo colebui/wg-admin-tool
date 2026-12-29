@@ -1,8 +1,9 @@
 import { one, query } from './db';
 import type { PersonInfo } from './people';
 import { NOT_PEOPLE, PROVIDERS } from './providers';
+import type { Plan } from './settings';
 import { containing } from './text';
-import { PERSON_MONTHS } from './token-use';
+import { TOKEN_USE, type TokenUse } from './token-use';
 
 export const RANGES = { '7d': 7, '30d': 30, '90d': 90 } as const;
 export type RangeKey = keyof typeof RANGES;
@@ -135,16 +136,14 @@ export interface UserSpendRow {
   uid: string;
   email: string | null;
   display_name: string | null;
-  plan: string;
+  plan: Plan;
   is_anonymous: boolean;
   auth_deleted: boolean;
   cost: number;
   guides: number;
   last_at: Date | null;
-  /** This month's tokens, with all accounts of the same person. Null for someone who hasn't used any yet. */
-  tokens: number | null;
-  token_limit: number | null;
-  token_reached_at: Date | null;
+  /** Null until the live backend has tokens. */
+  tokens: TokenUse | null;
 }
 
 export async function topUsers(days: number, opts: { q?: string; idOnly?: boolean; limit?: number; sort?: 'cost' | 'recent' } = {}) {
@@ -159,15 +158,13 @@ export async function topUsers(days: number, opts: { q?: string; idOnly?: boolea
   params.push(opts.limit ?? 50);
   return query<UserSpendRow>(
     `select u.uid, u.email, u.display_name, u.plan, u.is_anonymous, u.auth_deleted,
-            coalesce(s.cost, 0)::float8 as cost, coalesce(s.guides, 0)::int as guides, s.last_at,
-            t.used as tokens, t."limit" as token_limit, t."reachedAt" as token_reached_at
+            coalesce(s.cost, 0)::float8 as cost, coalesce(s.guides, 0)::int as guides, s.last_at, ${TOKEN_USE} as tokens
        from app_users u
        left join (
          select uid, sum(cost_usd) as cost, count(distinct request_id) filter (where ${FOR_A_GUIDE}) as guides,
                 max(occurred_at) as last_at
            from usage_events where occurred_at >= $1 and occurred_at < $2 group by uid
        ) s on s.uid = u.uid
-       left join ${PERSON_MONTHS} t on t.owner = coalesce(u.person, u.uid) and t.month = to_char(now() at time zone 'UTC', 'YYYY-MM')
        ${where}
       order by ${opts.sort === 'recent' ? 's.last_at desc nulls last' : 'cost desc, u.uid'}
       limit $${params.length}`,
@@ -182,14 +179,16 @@ export interface AppUserRow {
   providers: string[];
   is_anonymous: boolean;
   auth_deleted: boolean;
-  plan: 'free' | 'subscriber';
+  plan: Plan;
   used_days: string[];
   last_sign_in_at: Date | null;
   created_at: Date | null;
   synced_at: Date;
+  /** Null until the live backend has tokens. */
+  tokens: TokenUse | null;
 }
 
-export const getAppUser = (uid: string) => one<AppUserRow>('select * from app_users where uid = $1', [uid]);
+export const getAppUser = (uid: string) => one<AppUserRow>(`select u.*, ${TOKEN_USE} as tokens from app_users u where uid = $1`, [uid]);
 
 /** The other accounts of the same person, the newest first. */
 export const otherAccounts = (uid: string) =>

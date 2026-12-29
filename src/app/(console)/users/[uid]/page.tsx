@@ -7,8 +7,8 @@ import { operationLabel, providerColor } from '@/lib/providers';
 import { usd, num, numCompact, dateTime, date, ago, duration } from '@/lib/format';
 import { GUIDE_TEXT_LABEL, routeLabel, userPerf, slowTraces } from '@/lib/traces';
 import { TraceStatus } from '@/components/TraceStatus';
-import { getSetting } from '@/lib/settings';
-import { monthName, thisMonth, tokensByAction, tokensOf } from '@/lib/token-use';
+import { getSetting, PLAN_LABEL } from '@/lib/settings';
+import { monthName, monthOf, thisMonth, tokensByAction } from '@/lib/token-use';
 import { riskOf } from '@/lib/risk';
 import { maskDetails } from '@/lib/mask';
 import { SpendChart } from '@/components/SpendChart';
@@ -39,9 +39,9 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
 
   const canTraces = session.can('traces:read');
   const month = thisMonth();
-  const [totals, daily, models, events, appAudit, tokens, answers, system, risk, others, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
+  const [totals, daily, models, events, appAudit, inMonth, answers, system, risk, others, perf, slow] = await session.cached(`user:${uid}:${canTraces}`, () =>
     Promise.all([
-      userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, LATEST), appAuditFor(uid), tokensOf(uid), tokensByAction(month, uid), getSetting('token_system'),
+      userTotals(uid), dailySpend(30, uid), byModel(90, uid), recentEvents(uid, LATEST), appAuditFor(uid), monthOf(uid, month), tokensByAction(month, uid), getSetting('token_system'),
       riskOf(uid), otherAccounts(uid),
       canTraces ? userPerf(uid, 30) : null, canTraces ? slowTraces(30, { uid, limit: 4 }) : [],
     ]),
@@ -64,7 +64,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
           </p>
         </div>
         <div className="row wrap">
-          {user.plan === 'subscriber' ? <span className="badge sub">World Guide Plus</span> : <span className="badge">Free plan</span>}
+          {user.plan === 'free' ? <span className="badge">No plan</span> : <span className="badge sub">World Guide {PLAN_LABEL[user.plan]}</span>}
           {user.auth_deleted ? <span className="badge bad">Account deleted</span> : null}
         </div>
       </section>
@@ -89,11 +89,11 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
         </div>
 
         <div className="stack">
-          {user.auth_deleted ? null : <TokenCard uid={uid} tokens={tokens} system={system} month={month} together={others.length > 0} canWrite={canWrite} />}
+          {user.auth_deleted ? null : <TokenCard user={user} system={system} together={others.length > 0} canWrite={canWrite} />}
           {others.length ? (
             <div className="card enter" style={{ '--i': 5 } as CSSProperties}>
               <h2 className="title-3" style={{ marginBottom: 6 }}>Same person</h2>
-              <p className="caption" style={{ marginBottom: 6 }}>These accounts come with the same Apple Account, so they share the free trial and a month’s tokens.</p>
+              <p className="caption" style={{ marginBottom: 6 }}>These accounts come with the same Apple Account, so they share the free trial and the tokens.</p>
               {others.map((o) => (
                 <Link key={o.uid} href={`/users/${encodeURIComponent(o.uid)}`} prefetch={false} className="mini-row">
                   <PersonAvatar user={o} session={session} />
@@ -105,7 +105,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
           {risk ? <RiskCard risk={risk} session={session} /> : null}
           <div className="card enter" style={{ '--i': 6 } as CSSProperties}>
             <h2 className="title-3" style={{ marginBottom: 12 }}>Free trial</h2>
-            {user.plan === 'subscriber' ? (
+            {user.plan !== 'free' ? (
               <p className="footnote">Subscribers don’t use the free trial.</p>
             ) : (
               <>
@@ -154,7 +154,7 @@ export default async function UserDetail({ params }: { params: Promise<{ uid: st
       {answers.length ? (
         <section className="card section enter" style={{ '--i': 6 } as CSSProperties}>
           <div className="card-head"><h2 className="title-3">New and saved answers</h2><span className="footnote">{monthName(month)}{others.length ? ', all accounts of this person' : ''}. Google’s free calls count as free here.</span></div>
-          <AnswersTable rows={answers} used={tokens?.used ?? 0} />
+          <AnswersTable rows={answers} used={inMonth?.used ?? 0} />
         </section>
       ) : null}
 

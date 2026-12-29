@@ -4,6 +4,7 @@ import { query } from './db';
 import type { Session } from './session';
 import { clock, heatOf, isRun, nextDate, NOT_EXPIRED, occurs, shows } from './discover';
 import { isGuest, nameless } from './people';
+import { PLAN_LABEL, type Plan } from './settings';
 import { containing, typed } from './text';
 import type { Recurrence } from './worldguide';
 
@@ -31,7 +32,7 @@ export async function search(session: Session, input: string): Promise<SearchGro
   if (session.can('appusers:read')) {
     groups.push(
       // While masked, a search by name or email would let someone confirm who uses the app: uids only.
-      query<{ uid: string; email: string | null; display_name: string | null; is_anonymous: boolean; auth_deleted: boolean; plan: string }>(
+      query<{ uid: string; email: string | null; display_name: string | null; is_anonymous: boolean; auth_deleted: boolean; plan: Plan }>(
         `select uid, email, display_name, is_anonymous, auth_deleted, plan from app_users
           where uid ilike $1 ${p ? '' : 'or email ilike $1 or display_name ilike $1'}
           order by last_sign_in_at desc nulls last limit ${LIMIT}`,
@@ -40,7 +41,7 @@ export async function search(session: Session, input: string): Promise<SearchGro
         title: 'App users', icon: 'users',
         hits: rows.map((u) => ({
           id: u.uid, href: `/users/${encodeURIComponent(u.uid)}`, title: isGuest(u) ? nameless(u) : session.mask(u.display_name, 'name'),
-          detail: `${session.mask(u.email ?? u.uid, u.email ? 'email' : 'id')}${u.plan === 'subscriber' ? ' · Plus' : ''}`,
+          detail: `${session.mask(u.email ?? u.uid, u.email ? 'email' : 'id')}${u.plan === 'free' ? '' : ` · ${PLAN_LABEL[u.plan]}`}`,
         })),
       })),
     );

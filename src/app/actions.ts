@@ -14,7 +14,8 @@ import { WorldGuideApi, describeSync, liveBackend, syncWorldGuide } from '@/lib/
 import { localEvents, shows } from '@/lib/discover';
 import { demoSignInOpen } from '@/lib/demo-login';
 import { getSetting, setSetting } from '@/lib/settings';
-import { thisMonth, tokensOf } from '@/lib/token-use';
+import { getAppUser } from '@/lib/spend';
+import { num } from '@/lib/format';
 import { requestMeta } from '@/lib/request';
 import { allowRequest } from '@/lib/rate-limit';
 import { typed } from '@/lib/text';
@@ -108,46 +109,51 @@ const demoAppLog = (session: Session, action: string, targetUid: string | null, 
 /** SQL: the account `$1`, and every other one of the same person. The backend changes them all, so the console's copy has to follow. */
 const THEIR_ACCOUNTS = '(uid = $1 or person = (select person from app_users where uid = $1))';
 
+/** The most the backend gives one person a month, so that a typing mistake can't become expensive. */
+const MOST_USD = 1000;
+
 /**
- * What one person may use up a month from now on, or the usual limit again. World Guide's backend keeps it and goes by
- * it. The console changes its own copy as well, so the page doesn't show the old limit until the next sync.
+ * How many tokens one person gets a month from now on, or what comes with their plan again. World Guide's backend keeps
+ * it and goes by it. The console changes its own copy as well, so the page doesn't show the old number until the next sync.
  */
 export async function setTokenLimit(_: ActionState, formData: FormData): Promise<ActionState> {
   return guarded(async () => {
     const session = await requirePermission('appusers:write', 'appuser.limit');
     const uid = String(formData.get('uid') ?? '');
     const reason = typed(formData.get('reason'), 200);
-    const raw = (typed(formData.get('limit'), 40) ?? '').replace(/[$,\s]/g, '');
-    if (!/^\d{1,4}(\.\d{1,2})?$/.test(raw) || Number(raw) > 1000) return fail('Enter an amount between $0 and $1,000.');
-    const [user, system, now] = await Promise.all([one('select 1 from app_users where uid = $1 and not auth_deleted', [uid]), getSetting('token_system'), tokensOf(uid)]);
-    if (!user) return fail('User not found.');
+    const raw = (typed(formData.get('tokens'), 40) ?? '').replace(/[,\s]/g, '');
+    const [user, system] = await Promise.all([getAppUser(uid), getSetting('token_system')]);
+    if (!user || user.auth_deleted) return fail('User not found.');
     const api = await liveBackend();
     const simulated = !api && Boolean(await getSetting('demo_data')); // the demo has no backend: apply it locally, so the flow can be shown
     if (!api && !simulated) return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
-    if (!system || !now) return fail('The backend that is live now has no token limits yet. They come with its next deploy.');
-    const limitUsd = Number(raw) === system.usd ? null : Number(raw); // the usual one, also when that changes some day
+    const usual = system?.plans[user.plan]?.tokens;
+    if (!system || usual === undefined || !user.tokens) return fail('The backend that is live now has no tokens yet. They come with its next deploy.');
     const inDollars = (tokens: number) => Math.round(tokens * system.usdPerToken * 100) / 100;
+    const tokens = Number(raw);
+    if (!/^\d{1,9}$/.test(raw) || inDollars(tokens) > MOST_USD) return fail(`Enter a whole number, up to ${num(MOST_USD / system.usdPerToken)}.`);
+    const isUsual = tokens === usual; // what comes with the plan, also when that changes some day
     const target = { targetType: 'app_user', targetId: uid } as const;
     if (api) {
       try {
-        await api.setTokenLimit(uid, limitUsd, { id: session.admin.id, email: session.admin.email }, reason);
+        await api.setTokenLimit(uid, isUsual ? null : inDollars(tokens), { id: session.admin.id, email: session.admin.email }, reason);
       } catch (err) {
         await auditAs(session, { action: 'appuser.limit.update', outcome: 'failure', ...target, details: { error: (err as Error).message } });
         return fail('World Guide backend refused the change. See the audit log for details.');
       }
     }
-    const limit = limitUsd === null ? system.tokens : Math.round(limitUsd / system.usdPerToken);
+    const before = user.tokens.limit;
     await changeData(async (db) => {
+      // Each account goes back to its own plan. Only one of them may have the subscription.
       await db.query(
-        `insert into token_months (uid, month, token_limit) select uid, $2, $3 from app_users where ${THEIR_ACCOUNTS}
-         on conflict (uid, month) do update set token_limit = excluded.token_limit, limit_reached_at = null`,
-        [uid, thisMonth(), limit],
+        `update app_users set tokens_limit = coalesce($2, ($3::jsonb->plan->>'tokens')::numeric) where ${THEIR_ACCOUNTS} and tokens_limit is not null`,
+        [uid, isUsual ? null : tokens, system.plans],
       );
-      if (simulated) await demoAppLog(session, 'tokens.limit', uid, { limitUsd, previousLimitUsd: inDollars(now.limit), reason: reason ?? null }, db);
-      await auditAs(session, { action: 'appuser.limit.update', ...target, details: { from: inDollars(now.limit), to: inDollars(limit), reason: reason ?? null, simulated } }, db);
+      if (simulated) await demoAppLog(session, 'tokens.limit', uid, { limitUsd: isUsual ? null : inDollars(tokens), previousLimitUsd: before === usual ? null : inDollars(before), reason: reason ?? null }, db);
+      await auditAs(session, { action: 'appuser.limit.update', ...target, details: { tokens, before, reason: reason ?? null, simulated } }, db);
     });
     revalidatePath(`/users/${uid}`);
-    return { ok: limitUsd === null ? `Back to the usual $${system.usd} a month` : `Limit set to $${limitUsd} a month, ${limit.toLocaleString('en-US')} tokens` };
+    return { ok: isUsual ? `Back to the usual ${num(usual)} tokens a month` : `${num(tokens)} tokens a month from now on` };
   });
 }
 
@@ -156,7 +162,7 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
     const session = await requirePermission('appusers:write', 'appuser.trial.reset');
     const uid = String(formData.get('uid') ?? '');
     const reason = typed(formData.get('reason'), 200);
-    const user = await one<{ used_days: string[]; plan: string }>('select used_days, plan from app_users where uid = $1', [uid]);
+    const user = await one<{ used_days: string[] }>('select used_days from app_users where uid = $1', [uid]);
     if (!user) return fail('User not found.');
     const api = await liveBackend();
     let previousUsedDays = user.used_days;
@@ -173,8 +179,10 @@ export async function resetTrial(_: ActionState, formData: FormData): Promise<Ac
     } else {
       return fail('World Guide backend is not connected (WORLD_GUIDE_ADMIN_API_URL).');
     }
+    const startTokens = (await getSetting('token_system'))?.startTokens ?? 0;
     await changeData(async (db) => {
-      await db.query(`update app_users set used_days = '{}' where ${THEIR_ACCOUNTS}`, [uid]);
+      // They have at least as many tokens as at the start again.
+      await db.query(`update app_users set used_days = '{}', tokens_extra = case when tokens_extra < $2 then $2 else tokens_extra end where ${THEIR_ACCOUNTS}`, [uid, startTokens]);
       if (simulated) await demoAppLog(session, 'trial.reset', uid, { previousUsedDays, reason: reason ?? null }, db);
       await auditAs(session, { action: 'appuser.trial.reset', targetType: 'app_user', targetId: uid, details: { previousUsedDays: previousUsedDays.length, reason: reason ?? null, simulated } }, db);
     });

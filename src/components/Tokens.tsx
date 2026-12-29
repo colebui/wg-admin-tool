@@ -1,29 +1,40 @@
 import { num, usd } from '@/lib/format';
-import { tokenState, type ActionUse, type TokenUse } from '@/lib/token-use';
+import { PLAN_LABEL, type Plan } from '@/lib/settings';
+import { tokensLeft, type ActionUse, type PersonTokens, type TokenUse } from '@/lib/token-use';
 import { IconWarning } from './Icons';
 
 /** Tokens are whole numbers to read. A real cost past the usual price adds parts of one. */
 export const tokenCount = (n: number) => num(Math.round(n));
-/** "$20" for a round amount, "$12.50" for any other. */
-export const dollars = (n: number) => usd(n).replace(/\.00$/, '');
+/** The plan someone pays for. Nothing for those who don't. */
+export const PlanBadge = ({ plan, className = '' }: { plan: Plan | null; className?: string }) =>
+  plan && plan !== 'free' ? <span className={`badge sub ${className}`}>{PLAN_LABEL[plan]}</span> : null;
 
-/** How much of a month's tokens someone used. */
-export function TokenMeter(use: TokenUse) {
-  const state = tokenState(use);
-  const share = use.limit ? use.used / use.limit : 1;
+const TONE = { fine: '', near: 'warn', reached: 'bad' } as const;
+
+/** How much of this month's tokens someone used. The color goes by all they have left, so with extra ones it stays calm. */
+export function TokenMeter({ used, limit, state }: TokenUse) {
+  const share = limit ? used / limit : 1;
   return (
-    <div className={`meter ${state === 'reached' ? 'bad' : state === 'near' ? 'warn' : ''}`} role="img" aria-label={`${Math.round(share * 100)}% of this month’s tokens used`}>
+    <div className={`meter ${TONE[state]}`} role="img" aria-label={`${Math.round(share * 100)}% of this month’s tokens used`}>
       <span style={{ width: `${Math.min(100, share * 100)}%` }} />
     </div>
   );
 }
 
-/** Only for those who are at their limit or close to it. */
-export function TokenBadge(use: TokenUse) {
-  const state = tokenState(use);
-  if (state === 'fine') return null;
-  return <span className={`badge ${state === 'reached' ? 'bad' : 'warn'}`}><IconWarning /> {state === 'reached' ? 'Limit reached' : 'Close to the limit'}</span>;
-}
+/** Only for those who have none left, or few. */
+export const TokenBadge = ({ state }: TokenUse) =>
+  state === 'fine' ? null : <span className={`badge ${TONE[state]}`}><IconWarning /> {state === 'reached' ? 'Out of tokens' : 'Few tokens left'}</span>;
+
+/** All that someone has left. Once this month's are gone, the meter is full, and what's left are extra ones. */
+const left = (t: TokenUse) => `${tokenCount(tokensLeft(t))}${t.used >= t.limit && t.extra ? ' extra' : ''} left`;
+
+/** What someone used in a month, and in the current one what they have left. */
+export const PersonUse = ({ person: { used, tokens }, isNow }: { person: PersonTokens; isNow: boolean }) => (
+  <span className="token-use">
+    {isNow && tokens ? <TokenMeter {...tokens} /> : null}
+    <span className="caption num"><strong className="strong">{tokenCount(used)}</strong> used{isNow && tokens ? ` · ${left(tokens)}` : ''}</span>
+  </span>
+);
 
 type Answers = Pick<ActionUse, 'new' | 'saved' | 'tokens' | 'cost' | 'savedCost'>;
 

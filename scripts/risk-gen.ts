@@ -12,7 +12,7 @@ const WEEKS = 4;
 
 export const DEMO_RULES: RiskRules = {
   points: {
-    no_proof: { 8: 30 }, shared_copy: { 4: 20 }, apple_account: { 2: 20, 6: 30 }, only_guides: { 15: 25 }, burst: { 25: 25 }, clockwork: { 75: 20 }, daily_limit: { 3: 15 },
+    no_proof: { 8: 30 }, shared_copy: { 4: 20 }, apple_account: { 2: 20, 6: 30 }, only_guides: { 12: 25 }, burst: { 14: 25 }, clockwork: { 75: 20 }, daily_limit: { 3: 15 },
     rushed: { 20: 15 }, data_center: { 5: 10 }, same_network: { 10: 10 }, throwaway_email: { 1: 15 }, paying: { 60: -30 }, apple_sign_in: { 1: -10 }, regular: { 45: -5 },
   },
   most: { behavior: 65, network: 15 },
@@ -26,26 +26,27 @@ const KIND: Record<string, string> = {
 
 type Someone = { uid: string; weight: number; joined: number; plan: string; guest: boolean };
 
-/** What gave each bot away. It asked for `guides` in less than an hour, that many days ago. */
+/** What gave each bot away. It asked for `guides` in less than an hour, that many days ago. A new guest has tokens for 17. */
 const BOTS = [
-  { daysAgo: 1, at: '03:12', guides: 34, signs: ['no_proof', 'only_guides', 'burst', 'data_center'] },
-  { daysAgo: 4, at: '09:40', guides: 27, signs: ['no_proof', 'only_guides', 'clockwork'] },
-  { daysAgo: 16, at: '22:05', guides: 31, signs: ['only_guides', 'burst', 'clockwork', 'data_center'] },
+  { daysAgo: 1, at: '03:12', guides: 17, signs: ['no_proof', 'only_guides', 'burst', 'data_center'] },
+  { daysAgo: 4, at: '09:40', guides: 14, signs: ['no_proof', 'only_guides', 'clockwork'] },
+  { daysAgo: 16, at: '22:05', guides: 16, signs: ['only_guides', 'burst', 'clockwork', 'data_center'] },
 ];
 type Bot = (typeof BOTS)[number] & { uid: string };
 
 /**
  * Turns three new guests into bots, which ask for one guide after the other. These are guides that others would have
- * asked for around that time, so the days cost what they did before.
+ * asked for around that time, so the days cost what they did before. Returns the usage without what the three had before.
  */
-export function makeBots(rows: UsageRow[], users: Someone[], now: number): Bot[] {
+export function makeBots(usage: UsageRow[], users: Someone[], now: number): { bots: Bot[]; rows: UsageRow[] } {
   const guests = users.filter((u) => u.guest).sort((a, b) => a.joined - b.joined);
+  const bots = BOTS.map((bot) => ({ ...bot, uid: guests.splice(guests.findIndex((g) => g.joined > bot.daysAgo), 1)[0]!.uid }));
+  const rows = usage.filter((r) => !bots.some((b) => b.uid === r.uid));
   const written = new Set(rows.filter((r) => r.operation === 'place_content').map((r) => r.requestId));
   const requests = new Map<string, UsageRow[]>();
   for (const r of rows) if (r.requestId && written.has(r.requestId)) requests.set(r.requestId, [...(requests.get(r.requestId) ?? []), r]);
   const free = [...requests.values()].filter((calls) => !calls.some((c) => c.tier === 'premium'));
-  return BOTS.map((bot) => {
-    const { uid } = guests.splice(guests.findIndex((g) => g.joined > bot.daysAgo), 1)[0]!;
+  for (const bot of bots) {
     const start = Date.parse(`${new Date(now - bot.daysAgo * DAY).toISOString().slice(0, 10)}T${bot.at}:00Z`);
     // Every second one of those nearby, so that the others still have a day of their own.
     const taken = free.sort((a, b) => Math.abs(+a[0]!.at - start) - Math.abs(+b[0]!.at - start)).filter((_, i) => i % 2 === 0).slice(0, bot.guides);
@@ -53,10 +54,10 @@ export function makeBots(rows: UsageRow[], users: Someone[], now: number): Bot[]
       free.splice(free.indexOf(calls), 1);
       const uneven = bot.signs.includes('clockwork') ? 0 : ((n * 17) % 41) * 1000;
       const later = start + n * 97_000 + uneven - calls[0]!.at.getTime();
-      for (const c of calls) Object.assign(c, { uid, at: new Date(c.at.getTime() + later) });
+      for (const c of calls) Object.assign(c, { uid: bot.uid, at: new Date(c.at.getTime() + later) });
     }
-    return { ...bot, uid };
-  });
+  }
+  return { bots, rows };
 }
 
 /** Accounts that belong to the same person: three that someone made one after the other, and a guest who has signed in since. */
@@ -97,7 +98,7 @@ export async function seedRisks(db: Pool | PoolClient, bots: Bot[], { now = Date
     [new Date(now - WEEKS * 7 * DAY)],
   );
   const { rows: users } = await db.query<{ uid: string; made: Date; paying: boolean; apple: boolean; named: boolean; recent: number }>(
-    `select u.uid, u.created_at as made, u.plan = 'subscriber' as paying, 'apple.com' = any(u.providers) as apple, not u.is_anonymous as named,
+    `select u.uid, u.created_at as made, u.plan <> 'free' as paying, 'apple.com' = any(u.providers) as apple, not u.is_anonymous as named,
             (select count(*)::int from app_users o where o.person = u.person and o.created_at > $1) as recent
        from app_users u where not u.auth_deleted order by u.created_at desc`,
     [new Date(now - 30 * DAY)],

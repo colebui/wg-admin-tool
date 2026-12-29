@@ -253,7 +253,8 @@ Never: infinite decorative loops, parallax, bounce on data, animations over 600m
   goes below it as a caption.
 - Meters are for a share of something known (a limit, a score out of 100). They turn orange at 80% of a limit
   and red at 100%, always with the words. A risk score's meter is orange when it would lead to a check and red
-  when it would lead to a block, next to a badge that says which.
+  when it would lead to a block, next to a badge that says which. A person's tokens are the exception: the bar
+  is the month's, and its color goes by all they have left. With bought ones it can be full and still calm.
 
 ## 9. Privacy and sensitive data
 

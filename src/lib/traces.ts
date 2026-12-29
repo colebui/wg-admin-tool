@@ -30,6 +30,7 @@ export const SPAN_LABEL: Record<string, string> = {
   'photos.backfill': 'Photos looked up again',
   'firestore.getAll places': 'Saved guides lookup',
   'firestore.getAll now_cells': 'Hot places and events lookup',
+  'firestore.get known_places': 'Well-known places lookup',
 };
 export const spanLabel = (name: string, step: string | null) => SPAN_LABEL[name] ?? STEP_LABEL[step ?? ''] ?? name;
 
@@ -37,6 +38,7 @@ const ROUTE_LABEL: Record<string, string> = {
   '/streamPlaceContent': 'Streamed guide',
   '/getPlaceContent': 'Guide',
   '/itineraryChat': 'Trip planner',
+  '/knownPlaces': 'Well-known places',
   '/mapPins': 'Map pins',
   '/popularPlaces': 'Popular places',
   '/searchPlaces': 'Search',

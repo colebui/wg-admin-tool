@@ -55,7 +55,7 @@ test('an answer that comes after its sheet was closed is still shown', async ({ 
   // The first person without a subscription who has used any of their free days.
   for (let i = 0; i < 12; i++) {
     await page.goto('/users');
-    await page.locator('a.list-row').filter({ hasNotText: 'Plus' }).nth(i).click();
+    await page.locator('a.list-row').filter({ hasNotText: /Plus|Pro/ }).nth(i).click();
     await expect(reset).toBeVisible();
     if (await reset.isEnabled()) break;
   }

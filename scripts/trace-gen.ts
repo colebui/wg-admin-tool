@@ -78,7 +78,8 @@ const ARTICLES = ["St.%20Aldwyn's%20Church", 'Harbour%20Light%20(Riverside)', 'O
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const FIRESTORE = { 'db.system.name': 'firestore', 'db.collection.name': 'places' };
 
-export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], uids: string[], rand: () => number, { now = Date.now(), days = 60 } = {}) {
+/** `payers`: the ones of `uids` who have a plan. Google's free calls are theirs, so they are the ones who look around the most. */
+export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], uids: string[], payers: string[], rand: () => number, { now = Date.now(), days = 60 } = {}) {
   const { between, int, pick } = helpers(rand);
   const hex = (bytes: number) => Array.from({ length: bytes }, () => int(0, 255).toString(16).padStart(2, '0')).join('');
   const traces: GenTrace[] = [];
@@ -367,8 +368,9 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
   const usage: UsageRow[] = [];
   const google = (model: string, operation: string, cost: number) => ({ model, operation, cost });
   const SMALL: { route: string; perDay: number; asks?: { model: string; operation: string; cost: number }; host?: string; path?: string; ms?: [number, number]; reads?: string }[] = [
-    { route: '/mapPins', perDay: 60, asks: google('places-nearby-pro', 'map_pins', price.nearby(1)), path: '/v1/places:searchNearby', ms: [130, 320] },
-    { route: '/popularPlaces', perDay: 10, asks: google('places-nearby-enterprise', 'popular_places', price.nearbyRated(1)), path: '/v1/places:searchNearby', ms: [160, 380] },
+    { route: '/knownPlaces', perDay: 58, reads: 'firestore.get known_places' },
+    { route: '/mapPins', perDay: 20, asks: google('places-nearby-pro', 'map_pins', price.nearby(1)), path: '/v1/places:searchNearby', ms: [130, 320] },
+    { route: '/popularPlaces', perDay: 8, asks: google('places-nearby-enterprise', 'popular_places', price.nearbyRated(1)), path: '/v1/places:searchNearby', ms: [160, 380] },
     { route: '/searchPlaces', perDay: 15, asks: google('places-text-search-pro', 'place_search', price.textSearch(1)), path: '/v1/places:searchText', ms: [180, 460] },
     { route: '/transitRoute', perDay: 9, asks: google('routes-essentials', 'transit_route', price.route(1)), host: 'routes.googleapis.com', path: '/directions/v2:computeRoutes', ms: [140, 420] },
     { route: '/walkNearby', perDay: 14, asks: google('places-nearby-enterprise', 'walk_nearby', price.nearbyRated(1)), path: '/v1/places:searchNearby', ms: [160, 380], reads: 'firestore.getAll places' },
@@ -393,7 +395,7 @@ export function buildDemoTraces(requests: GuideRequest[], trips: TripRequest[], 
           continue;
         }
         // A paid call has a time, so with a name on it Walk mode's would say when someone was out walking.
-        const uid = kind.route === '/walkNearby' ? 'system' : pick(uids);
+        const uid = kind.route === '/walkNearby' ? 'system' : pick(payers.length ? payers : uids);
         usage.push({ id: `${DEMO_CALLS}${randomUUID()}`, uid, at: new Date(at), provider: 'google', model: kind.asks.model, operation: kind.asks.operation, requests: 1, cost: kind.asks.cost });
       }
       if (kind.reads) {
@@ -474,10 +476,10 @@ export async function seedDemoTraces(db: Pool | PoolClient, { days = 60, now = D
       order by min(occurred_at), request_id`,
     [new Date(now - days * DAY)],
   );
-  const { rows: users } = await db.query<{ uid: string }>(`select uid from app_users where not auth_deleted order by uid`);
+  const { rows: users } = await db.query<{ uid: string; pays: boolean }>(`select uid, plan <> 'free' as pays from app_users where not auth_deleted order by uid`);
   if (!users.length) return 0;
   const { traces, usage } = buildDemoTraces(
-    rows.filter((r) => !r.trip), rows.filter((r) => r.trip), users.map((u) => u.uid), rng(seed), { now, days },
+    rows.filter((r) => !r.trip), rows.filter((r) => r.trip), users.map((u) => u.uid), users.filter((u) => u.pays).map((u) => u.uid), rng(seed), { now, days },
   );
   await insertUsageRows(db, usage);
   return insertDemoTraces(db, traces);

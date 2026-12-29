@@ -18,14 +18,14 @@ test('viewer is read-only and always masked', async ({ page }) => {
 
   await page.goto('/users');
   await page.locator('a.list-row').first().click();
-  await expect(page.getByText('Editors can change the monthly limit.')).toBeVisible();
+  await expect(page.getByText('Editors can change how many they get.')).toBeVisible();
 
   await page.goto('/discover?show=events');
   await expect(page.locator('.event-row').first()).toBeVisible();
   await expect(page.getByRole('button', { name: /^Hide / })).toHaveCount(0);
 });
 
-test('editor can unmask, which is audited, and change how much someone may use', async ({ page }) => {
+test('editor can unmask, which is audited, and change how many tokens someone gets', async ({ page }) => {
   await signIn(page, 'editor');
   const privacy = page.getByRole('switch', { name: 'Privacy mode' });
   await privacy.click();
@@ -35,18 +35,19 @@ test('editor can unmask, which is audited, and change how much someone may use',
   await expect(page.locator('a.list-row').filter({ hasText: /@(mail|post|inbox|letters|home)\.example/ }).first()).toBeVisible();
 
   await page.locator('a.list-row').first().click();
-  const setLimit = async (dollars: string) => {
-    await page.getByRole('button', { name: 'Change limit' }).click();
-    const sheet = page.getByRole('dialog', { name: 'Monthly limit' });
-    await sheet.getByLabel('Dollars a month').fill(dollars);
+  const sheet = page.getByRole('dialog', { name: 'Tokens a month' });
+  const give = async (tokens: string) => {
+    await page.getByRole('button', { name: 'Change tokens a month' }).click();
+    await sheet.getByLabel('Tokens a month').fill(tokens);
     await sheet.getByLabel('Reason').fill('Tests the app for us');
     await sheet.getByRole('button', { name: 'Save' }).click();
   };
-  await setLimit('35');
-  await expect(page.getByText('Limit set to $35 a month, 3,500 tokens')).toBeVisible();
-  await expect(page.getByText('of 3,500', { exact: true })).toBeVisible();
-  await setLimit('20');
-  await expect(page.getByText('Back to the usual $20 a month')).toBeVisible();
+  await give('3,500');
+  await expect(page.getByText('3,500 tokens a month from now on')).toBeVisible();
+  await expect(page.getByText(/^[\d,]+ of 3,500 used\. New ones come on /)).toBeVisible();
+  const usual = (await page.getByText(/, others get [\d,]+ a month\.$/).innerText()).match(/get ([\d,]+) a/)![1]!;
+  await give(usual);
+  await expect(page.getByText(`Back to the usual ${usual} tokens a month`)).toBeVisible();
   await page.goto('/audit?action=appuser.limit');
   await expect(page.locator('details.admin-row').first()).toContainText('appuser.limit.update');
 

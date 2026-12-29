@@ -257,7 +257,7 @@ export interface FailureRow {
   last_trace: string;
 }
 
-/** The most common failing spans (steps that failed, even when the guide was still returned). */
+/** The most common failing spans (steps that failed, even when the guide was still returned). Someone who was turned away isn't one. */
 export async function topFailures(days: number, limit = 6) {
   const { start } = windows(days);
   return query<FailureRow>(
@@ -265,11 +265,11 @@ export async function topFailures(days: number, limit = 6) {
             count(*)::int as count, max(t.occurred_at) as last_at,
             (array_agg(t.trace_id order by t.occurred_at desc))[1] as last_trace
        from trace_spans s join traces t using (trace_id)
-      where t.occurred_at >= $1 and s.status = 'error' and s.depth >= 1
+      where t.occurred_at >= $1 and s.status = 'error' and s.depth >= 1 and coalesce(t.status_code, 0) <> all($3::int[])
         and not exists (select 1 from trace_spans c where c.trace_id = s.trace_id and c.parent_span_id = s.span_id and c.status = 'error')
       group by s.step, s.attributes->>'error.type'
       order by count desc limit $2`,
-    [start, limit],
+    [start, limit, REJECTED_CODES],
   );
 }
 

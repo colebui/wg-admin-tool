@@ -45,7 +45,7 @@ flowchart LR
 | New guides, day by day | Did it change, and when? Daily p95 and median, with a line where a release went live. | `dailyLatency` |
 | By step | Which step is slow, which one fails? p95, median, calls and failure rate per `wg.step`, for guides only. | `stepStats` |
 | Anatomy of a typical new guide | Where does the time go? Median start and duration of each step on the newest release, as one waterfall. | `typicalGeneration` |
-| Top failures | What breaks most? The leaf-most failing span per step and `error.type`, linked to the latest example. | `topFailures` |
+| Top failures | What breaks most? The leaf-most failing span per step and `error.type`, linked to the latest example. Requests that were turned away (401, 402 and 429) don't count. | `topFailures` |
 | Every kind of request | How do the map, search, Walk mode and trip planner requests do? New routes show up by themselves. | `routeStats` |
 | Slowest / Failed requests | Who waited longest, and what failed? With user (masked), cost and status. | `slowTraces` |
 | This dashboard | How long do this console's own pages take for the people using it? | `pageSpeed` |

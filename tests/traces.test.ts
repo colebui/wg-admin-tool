@@ -35,9 +35,12 @@ describe('trace queries (Performance screen)', () => {
     expect(s.current.errors).toBe(1);
     expect(s.current.rejected).toBe(1); // the 401 is an outcome, not an error
 
-    const failures = await topFailures(7);
     // Leaf-most failing spans only: the Wikipedia GET, not also its parent grounding span.
-    expect(failures.map((f) => f.step).sort()).toEqual(['llm', 'places', 'wikipedia']);
+    const failed = async () => (await topFailures(7)).map((f) => f.step).sort();
+    expect(await failed()).toEqual(['llm', 'places', 'wikipedia']);
+    // Nor what stopped someone who had no tokens left.
+    await query('update traces set status_code = 429 where trace_id = $1', [miss.id]);
+    expect(await failed()).toEqual([]);
   });
 
   it('builds realistic demo traces that line up with usage and cost', async () => {

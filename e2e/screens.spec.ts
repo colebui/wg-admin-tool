@@ -310,9 +310,12 @@ test('Tokens says who used how much of their month, what was new, and what each 
   await page.getByRole('navigation', { name: 'Month' }).getByRole('link').nth(-2).click();
   await expect(page).toHaveURL(/\/tokens\?month=\d{4}-\d\d$/);
   await expect(page.getByText(/^(\d+|nobody) (else|more).* past 80% of it$/)).toBeVisible();
-  // What the figures say is what the table adds up to.
-  const figures = page.getByLabel('Key figures');
-  for (const n of [3, 4, 5]) await expect(figures).toContainText(await page.locator('.answers tfoot td').nth(n).innerText());
+  // What the figures say is what the table adds up to, and the line below it if some calls cost more than usual.
+  const [figures, together] = [page.getByLabel('Key figures'), page.locator('.answers tfoot td')];
+  const number = (text = '0') => Number(text.match(/^[\d,]+/)![0].replaceAll(',', ''));
+  const beyond = number((await page.getByText(/^[\d,]+ more tokens? /).allInnerTexts())[0]);
+  await expect(figures).toContainText(`Tokens used${(number(await together.nth(3).innerText()) + beyond).toLocaleString('en-US')}`);
+  for (const n of [4, 5]) await expect(figures).toContainText(await together.nth(n).innerText());
   const people = page.locator('a.token-row:visible');
   await expect(people).toHaveCount(8);
   await page.getByText(/^Show all \d+$/).click();
@@ -362,6 +365,42 @@ test('the accounts of one person lead to each other, and have one month of token
   expect(new Set(used).size, `the same number for each: ${used}`).toBe(1);
 });
 
+test('Funnels says how far new people get, where they stop, and what one of them did, step by step', async ({ page }) => {
+  await signIn(page, 'viewer');
+  await page.getByRole('link', { name: 'Funnels' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Funnels' })).toBeVisible();
+  const card = (name: string) => page.locator('.card').filter({ has: page.getByRole('heading', { name, exact: true }) });
+
+  // Nobody gets further than those at the stage before, and the first one has everybody.
+  const counts = (await card('Through the free trial').locator('.hbar-top .num strong').allInnerTexts()).map(Number);
+  expect(counts).toHaveLength(12);
+  expect(counts).toEqual(counts.toSorted((a, b) => b - a));
+  await expect(page.getByLabel('Key figures').locator('.stat').first()).toContainText(`New people${counts[0]}`);
+  await expect(card('Through the free trial')).toContainText(/\d+ people stopped along the way\. The biggest loss is after “/);
+  // What Cole asked about: do they sign up, search, make favorites and lists, and when?
+  for (const what of ['Signed up', 'Searched for a place', 'Added a favorite', 'Created a list']) {
+    await expect(card('What people try, and when').locator('li').filter({ hasText: what })).toContainText(/\d+ \d+%after [\d.]+ /);
+  }
+  await expect(page.locator('.funnel-cards .card')).toHaveCount(15);
+
+  // More days, more people.
+  await page.getByRole('link', { name: '90 days' }).click();
+  await expect(page).toHaveURL(/range=90d/);
+  await expect.poll(async () => Number(await card('Through the free trial').locator('.hbar-top .num strong').first().innerText())).toBeGreaterThan(counts[0]!);
+
+  // Every button, also those that nobody has tapped.
+  const lists = page.locator('details.admin-row').filter({ hasText: 'Favorites and lists' });
+  await lists.locator('summary').click();
+  await expect(lists.getByRole('row', { name: /^Created a list/ })).toBeVisible();
+  await expect(lists).toContainText('Nobody did this in that time:');
+
+  await page.locator('a.visitor-row').nth(3).click();
+  await expect(page.getByRole('heading', { name: /^Visitor [\dA-F]{4}$/ })).toBeVisible();
+  await expect(page.locator('.timeline li').first()).toContainText(/0:00\s*Opened the app/);
+  await page.getByRole('link', { name: 'Funnels' }).last().click();
+  await expect(page.getByRole('heading', { name: 'Funnels' })).toBeVisible();
+});
+
 test('Manual guides says how many were made in batches and one by one, where, and what they cost', async ({ page }) => {
   await signIn(page, 'viewer');
   await page.getByRole('link', { name: 'Manual guides' }).first().click();
@@ -386,7 +425,7 @@ test('Connections lists what World Guide talks to, and names no key', async ({ p
 
 test('an address that leads nowhere says so', async ({ page }) => {
   await signIn(page, 'owner');
-  for (const [path, status] of [['/users/nobody-has-this-id', 404], ['/users/%25E0%25A4', 404], ['/performance/not-a-trace', 404], ['/nowhere', 404]] as const) {
+  for (const [path, status] of [['/users/nobody-has-this-id', 404], ['/users/%25E0%25A4', 404], ['/performance/not-a-trace', 404], ['/funnels/nobody', 404], ['/funnels/00000000-0000-4000-8000-000000000000', 404], ['/nowhere', 404]] as const) {
     expect((await page.request.get(path)).status(), path).toBe(status);
   }
   expect((await page.request.get('/users/%E0%A4%A')).status(), 'broken encoding').toBeLessThan(500);
@@ -399,7 +438,7 @@ test('no page breaks its own security policy or logs an error', async ({ page })
     await page.goto(path);
     await expect(page.locator('main h1').first()).toBeVisible();
   }
-  for (const list of ['/users', '/performance']) {
+  for (const list of ['/users', '/performance', '/funnels']) {
     await page.goto(list);
     await page.locator(`a[href^="${list}/"]`).first().click();
     await expect(page.locator('main h1, main h2').first()).toBeVisible();
@@ -417,7 +456,8 @@ test.describe('on a phone', () => {
     const cdp = await page.context().newCDPSession(page);
     const user = await page.request.get('/users').then(async (r) => (await r.text()).match(/href="(\/users\/[^"?]+)"/)![1]!);
     const trace = await page.request.get('/performance').then(async (r) => (await r.text()).match(/href="(\/performance\/[0-9a-f]{32})"/)![1]!);
-    for (const path of [...PAGES, '/audit', '/audit?log=app', user, trace]) {
+    const visitor = await page.request.get('/funnels').then(async (r) => (await r.text()).match(/href="(\/funnels\/[0-9a-f-]{36})"/)![1]!);
+    for (const path of [...PAGES, '/audit', '/audit?log=app', user, trace, visitor]) {
       await page.goto(path);
       await expect(page.locator('main h1').first()).toBeVisible();
       expect((await cdp.send('Page.getLayoutMetrics')).cssContentSize.width, path).toBe(360);

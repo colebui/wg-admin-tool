@@ -12,7 +12,7 @@ import { Avatar } from '@/components/Avatar';
 import { FastLink } from '@/components/FastLink';
 import { CreateTokenForm, RevokeTokenForm, SyncButton, Locked } from '@/components/ActionForms';
 import { SignOutForm } from '@/components/SignOutForm';
-import { IconCheck, IconChevron, IconCoin, IconGauge, IconList, IconPlug, IconShield, IconStack, IconWarning, IconLogout } from '@/components/Icons';
+import { IconCheck, IconChevron, IconCoin, IconFunnel, IconGauge, IconList, IconPlug, IconShield, IconStack, IconWarning, IconLogout } from '@/components/Icons';
 
 export const metadata = { title: 'Settings' };
 
@@ -49,6 +49,7 @@ export default async function SettingsPage() {
   const connected = config.worldGuide.configured && !session.demoData;
   const name = adminLabel(session.admin);
   const more = [
+    { href: '/funnels', label: 'Funnels', about: 'Where people stop during their free days', icon: <IconFunnel /> },
     { href: '/tokens', label: 'Tokens', about: 'Who used how much of their month', icon: <IconCoin /> },
     { href: '/risk', label: 'Risk', about: 'Who looks like a bot', icon: <IconGauge /> },
     { href: '/guides', label: 'Manual guides', about: 'Made in batches or one by one', icon: <IconStack /> },

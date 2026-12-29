@@ -438,11 +438,25 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 .hbar-fill { height: 100%; border-radius: 999px; transform-origin: left; }
 /* Many short ones, read down and then across. */
 .hbars.columns { display: block; columns: 3 230px; column-gap: 32px; margin-bottom: -14px; }
-.hbars.columns > div { break-inside: avoid; padding-bottom: 14px; }
+.hbars.columns > * { break-inside: avoid; padding-bottom: 14px; }
 .show-more { margin-top: 16px; }
 .show-more > summary { display: inline-flex; list-style: none; }
 .show-more > summary::-webkit-details-marker { display: none; }
 .show-more[open] > summary { display: none; }
+/* Funnels: the pale end of a bar is who was lost since the stage before. */
+.funnel { margin: 0; padding: 0; list-style: none; }
+.hbar-track:has(> .hbar-lost) { position: relative; }
+.hbar-track.tall { height: 12px; }
+.hbar-lost { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.hbar-lost + .hbar-fill { position: relative; }
+.funnel-cards { columns: 3 290px; column-gap: 16px; }
+.funnel-cards > .card { break-inside: avoid; margin-bottom: 16px; }
+.visitor-row .chev { flex: none; width: 14px; height: 14px; color: var(--faint); }
+.visitor-far { display: grid; justify-items: end; gap: 3px; max-width: 46%; text-align: right; }
+.timeline { margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
+.timeline > li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 6px 0; }
+.timeline > li + li { border-top: 1px solid var(--line); }
+.timeline > li > :first-child { text-align: right; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
 
 /* Charts. The picture is drawn at the size of its box, and never gives the box its size. */

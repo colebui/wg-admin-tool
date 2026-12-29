@@ -54,6 +54,9 @@ export const IconTable = (p: P) => (<svg {...base} {...p}><rect x="3.5" y="4.5" 
 export const IconPencil = (p: P) => (<svg {...base} {...p}><path d="m4.5 19.5 1-4.3L16.3 4.4a2 2 0 0 1 2.9 0l.4.4a2 2 0 0 1 0 2.9L8.8 18.5l-4.3 1ZM14.5 6.2l3.3 3.3" /></svg>);
 export const IconStack = (p: P) => (<svg {...base} {...p}><path d="M12 3.8 3.8 8 12 12.2 20.2 8 12 3.8ZM3.8 12 12 16.2l8.2-4.2M3.8 16 12 20.2l8.2-4.2" /></svg>);
 export const IconCoin = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="9" /><path d="M14.8 9.4a3.8 3.8 0 1 0 0 5.2M12 6.2v11.6" /></svg>);
+export const IconFunnel = (p: P) => (<svg {...base} {...p}><path d="M4 5h16l-6.2 7.4v6.1l-3.6 1.8v-7.9L4 5Z" /></svg>);
+export const IconHeart = (p: P) => (<svg {...base} {...p}><path d="M12 20s-7.8-4.6-7.8-10.3A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 7.8 2.7C19.8 15.4 12 20 12 20Z" /></svg>);
+export const IconSun = (p: P) => (<svg {...base} {...p}><circle cx="12" cy="12" r="4" /><path d="M12 3v1.8M12 19.2V21M3 12h1.8M19.2 12H21M5.6 5.6l1.3 1.3M17.1 17.1l1.3 1.3M18.4 5.6l-1.3 1.3M6.9 17.1l-1.3 1.3" /></svg>);
 export const IconGauge = (p: P) => (<svg {...base} {...p}><path d="M5.6 18.4a9 9 0 1 1 12.8 0" /><path d="m12 12 3.6-4.4" /><circle cx="12" cy="12" r="1.3" /></svg>);
 export const IconMicrosoft = (p: P) => (
   <svg viewBox="0 0 24 24" aria-hidden {...p}>

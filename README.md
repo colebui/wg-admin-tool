@@ -5,8 +5,8 @@ an AI tour-guide iPhone app.** Admins sign in with Microsoft Entra ID, can be pr
 deprovisioned over SCIM 2.0, get viewer / editor / owner permissions by hand or from their Entra groups,
 and every action lands in a tamper-evident audit log. The main screen shows what each app user
 costs in Anthropic, OpenAI, ElevenLabs and Google Maps calls, down to the tokens of a single request.
-Others show what is trending near the app's users, how long each step of a guide takes, and whether every
-service World Guide depends on is up.
+Others show where new people stop during their free trial, what is trending near the app's users, how long each
+step of a guide takes, and whether every service World Guide depends on is up.
 
 ![Overview dashboard in dark mode, with privacy mode masking user names and emails](docs/screenshots/overview-dark.png)
 
@@ -30,6 +30,7 @@ service World Guide depends on is up.
 | **Role-based access** | Viewer, editor and owner roles mapped from Entra groups. One permission matrix, enforced on the server for every page, action and API route; denials are audited. |
 | **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, changed limits, hidden events, guides made by hand) is one tab away. |
 | **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page with the latest paid calls and their input, cached and output tokens. The backend's daily and monthly spending limits and the ElevenLabs credits left are on top. |
+| **Funnels** | Where new people stop during their free days. The trial from the first tap to the subscription, 15 funnels from setup to sign-up, search, favorites and lists, and every button in the app: how many people, in which order, and how long after. The app counts by a random number that isn't kept with the account, and never says which place, list or words it was about. |
 | **Tokens** | What each person may use up in a month: $20, counted as 2,000 tokens, and every action in the app takes as many as it costs cents on average. Shows who is at their limit, what was new and what was there already, and what those saved answers would have cost. An editor can give someone another limit, and the backend goes by it at once. |
 | **Risk** | How much each account looks like a bot, or like someone who gets around the limits: a score from 0 to 100, and the reasons behind it in plain words. For now it only watches, and shows who would have been checked or blocked. Several accounts of one person lead to each other and share one month of tokens. |
 | **Manual guides** | Guides that were made before anyone opened the place, in batches or one by one: how many, in which cities, what they cost next to one that somebody waits for, and how many have been opened since. |
@@ -47,6 +48,10 @@ service World Guide depends on is up.
   <tr>
     <td><img src="docs/screenshots/user-detail-light.png" alt="A user's spend by model and per-call token table"></td>
     <td><img src="docs/screenshots/performance-dark.png" alt="Performance screen: before and now, latency over time, per-step latency and failures"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/funnels-dark.png" alt="Funnels: how far new people get in their free trial, where they stop, and how long they stay"></td>
+    <td><img src="docs/screenshots/visitor-light.png" alt="One visitor, known by a random number only: every step in the app with its time"></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/tokens-light.png" alt="Tokens: how much of their month everyone has used, and what each thing in the app takes"></td>
@@ -73,21 +78,22 @@ flowchart LR
   Entra["Microsoft Entra ID"] -- "OIDC sign-in" --> Console
   Entra -- "SCIM 2.0 (users, groups)" --> Console
   Console["World Guide Admin<br/>Next.js + TypeScript"] --> PG[("Postgres")]
-  Console -- "pull users, spend, tokens, risk scores, traces, trending places, events" --> API["World Guide backend<br/>(Firebase Functions)"]
+  Console -- "pull users, spend, tokens, risk scores, traces, steps in the app, trending places, events" --> API["World Guide backend<br/>(Firebase Functions)"]
   App["World Guide iPhone app"] --> API
 ```
 
 The World Guide backend logs one row per paid API call (model, tokens, characters, cost) and one
 OpenTelemetry trace per request, counts everyone's tokens, and works out how much an account looks like a
-bot. The console pulls all of it on a schedule, together with trending places, events and Walk mode's daily
-totals, stores it in Postgres, and joins it to users and to each other.
+bot. The app tells it which buttons people tap, under a random number. The console pulls all of it on a
+schedule, together with trending places, events and Walk mode's daily totals, stores it in Postgres, and
+joins it to users and to each other. Only the taps stay apart, because nothing says whose they are.
 More in World Guide's [design doc](https://github.com/colebui/world-tour-guide/blob/main/docs/DESIGN.md#15-admin-console).
 
 ## Roles
 
 | Can… | Viewer | Editor | Owner |
 |---|:-:|:-:|:-:|
-| See the dashboard, Discover, performance, tokens, risk scores, manual guides, connections, app users and admins | ✓ | ✓ | ✓ |
+| See the dashboard, Discover, performance, funnels, tokens, risk scores, manual guides, connections, app users and admins | ✓ | ✓ | ✓ |
 | Change someone's monthly limit, reset free trials, hide an event from the app, run a sync | | ✓ | ✓ |
 | Turn off privacy mode, read and export the audit log | | ✓ | ✓ |
 | Change roles and group mappings, manage SCIM tokens | | | ✓ |
@@ -127,8 +133,8 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 218 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
-npm run test:e2e    # 49 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
+npm test            # 247 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
+npm run test:e2e    # 50 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
                     # signing out, every page works on a phone and logs no error, charts read as tables
 npm run measure     # how long every page takes, on the server and from click to page
 ```

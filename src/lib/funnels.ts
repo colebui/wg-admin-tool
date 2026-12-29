@@ -2,8 +2,9 @@
 //
 // It counts people who opened World Guide for the first time in the last 7, 30 or 90 days. Everyone who had it before,
 // signed in to an account they already had, or brought free days along from another phone is left out, because for them
-// it isn't the start of a trial. A funnel asks for its steps in this order, so someone who did the third without the
-// second counts for the first only. Where the app has a shortcut past a step, the stage names it too.
+// it isn't the start of a trial. The page has a view of its own for them. A funnel asks for its steps in this order, so
+// someone who did the third without the second counts for the first only. Where the app has a shortcut past a step, the
+// stage names it too.
 import { one, query } from './db';
 import { windows } from './spend';
 
@@ -162,9 +163,11 @@ export const THINGS: { label: string; any: string[] }[] = [
 
 // ---------- The people ----------
 
-/** Someone on their trial, as far as the console knows them: by a random number. All times are in seconds since the first step. */
+/** Someone who used the app, as far as the console knows them: by a random number. All times are in seconds since the first step. */
 export interface Person {
   id: string;
+  /** `new`, or what they had before: the app (`update`, `back`, `signed_out`), an `account`, or free `days` used on another phone. */
+  began: string;
   startedOn: string;
   release: string | null;
   steps: number;
@@ -184,11 +187,14 @@ export interface Person {
   lastScreen: string | null;
 }
 
-/** Everyone whose trial began in the last `days` days, the latest first. */
-export async function people(days: number): Promise<Person[]> {
+/** Whose steps: of people on their trial, or of those who had the app or an account before. */
+export type Who = 'new' | 'before';
+
+/** Everyone who began in the last `days` days, the latest first. */
+export async function people(days: number, who: Who = 'new'): Promise<Person[]> {
   return query<Person>(
     // An alert comes without anybody doing something. Such steps have no screen.
-    `select j.id, j.started_on::text as "startedOn", j.release, s.steps, s.visits, s.days, s."lastAt", s."firstVisit", s.used, s."gotGuide", s.subscribed,
+    `select j.id, h.began, j.started_on::text as "startedOn", j.release, s.steps, s.visits, s.days, s."lastAt", s."firstVisit", s.used, s."gotGuide", s.subscribed,
             l.step as "lastStep", l.detail as "lastDetail", l.screen as "lastScreen"
        from journeys j
        cross join lateral (
@@ -199,19 +205,23 @@ export async function people(days: number): Promise<Person[]> {
                 min(n) filter (where used > 0) as "firstUsed", min(n) filter (where step = any($2::text[])) as "firstAsked"
            from journey_steps where journey = j.id
        ) s
+       cross join lateral (
+         select case when j.began <> 'new' then j.began when s."hadAccount" then 'account'
+                     when s."firstUsed" is null or s."firstUsed" > s."firstAsked" then 'new' else 'days' end as began
+       ) h
        left join lateral (
          select step, detail, screen from journey_steps
           where journey = j.id and screen is not null and step not in ('app.opened', 'app.left', 'screen.closed') order by n desc limit 1
        ) l on true
-      where j.began = 'new' and j.started_on >= $1::date and s.steps > 0 and not s."hadAccount" and (s."firstUsed" is null or s."firstUsed" > s."firstAsked")
+      where (h.began = 'new') = $3 and j.started_on >= $1::date and s.steps > 0
       order by j.started_on desc, s."lastAt" desc, j.id`,
-    [firstDay(days), STARTS_A_DAY],
+    [firstDay(days), STARTS_A_DAY, who === 'new'],
   );
 }
 
 const firstDay = (days: number) => windows(days).start.toISOString().slice(0, 10);
 
-/** Everyone else who used the app and began in that time: they had it before, or came with an account or free days of their own. */
+/** How many more began in that time, besides those counted already. */
 export async function others(days: number, counted: number): Promise<number> {
   const row = await one<{ n: number }>('select count(*)::int as n from journeys where started_on >= $1::date', [firstDay(days)]);
   return row!.n - counted;
@@ -386,9 +396,9 @@ export const median = (values: number[]): number | null => {
   return sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
 };
 
-/** Everything the Funnels page shows. */
-export async function funnelsPage(days: number) {
-  const found = await people(days);
+/** Everything the Funnels page shows. `others` is how many are in the other view. */
+export async function funnelsPage(days: number, who: Who = 'new') {
+  const found = await people(days, who);
   const ids = found.map((p) => p.id);
   const [left, [trial, ...funnels], reached, things, steps] = await Promise.all([
     others(days, ids.length), countFunnels([TRIAL, ...FUNNELS], ids), trialStages(ids), countThings(ids), countSteps(ids),

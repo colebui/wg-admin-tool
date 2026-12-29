@@ -399,6 +399,19 @@ test('Funnels says how far new people get, where they stop, and what one of them
   await expect(page.locator('.timeline li').first()).toContainText(/0:00\s*Opened the app/);
   await page.getByRole('link', { name: 'Funnels' }).last().click();
   await expect(page.getByRole('heading', { name: 'Funnels' })).toBeVisible();
+
+  // Testers had the app before. They have a page of their own, on which nobody is on a trial.
+  await page.getByRole('link', { name: 'Had it before' }).click();
+  await expect(page).toHaveURL(/who=before/);
+  await expect(page.getByLabel('Key figures').locator('.stat').first()).toContainText(/Had it before\d+and \d+ new in that time/);
+  await expect(card('Through the free trial')).toHaveCount(0);
+  await expect(page.locator('.funnel-cards .card')).toHaveCount(15);
+  await page.getByRole('link', { name: '90 days' }).click();
+  await expect(page).toHaveURL(/range=90d&who=before/);
+  await page.locator('a.visitor-row').filter({ hasText: 'Used it before' }).first().click();
+  await expect(page.getByText(/^Had the app before it took note of steps on /)).toBeVisible();
+  await page.getByRole('link', { name: 'Funnels' }).last().click();
+  await expect(page).toHaveURL(/who=before/);
 });
 
 test('Manual guides says how many were made in batches and one by one, where, and what they cost', async ({ page }) => {

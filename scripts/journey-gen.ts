@@ -194,6 +194,7 @@ class Visitor {
     this.maybe(0.07, ['map.look_changed', 'satellite'], ['map.located'], ['map.filter_off', this.r.pick(INTERESTS)], ['map.hot_tapped']);
     this.step('map.pin_tapped', [2, 12]);
     while (this.chance(0.35)) { this.step('map.card_closed', [2, 7]); this.step('map.pin_tapped', [2, 9]); }
+    if (!isFreeDay && this.chance(0.08)) this.listen(); // the card has a button for it
     if (this.chance(isFreeDay ? 0.95 : 0.7)) this.place('card', isFreeDay);
     else this.step('map.card_closed', [2, 7]);
   }
@@ -227,6 +228,7 @@ class Visitor {
     this.step('search.typed', [2, 7]);
     if (this.chance(0.5)) {
       this.step('search.suggestion_picked', [2, 8]);
+      if (!isFreeDay && this.chance(0.15)) { this.step('search.city_picked', [1, 2]); this.screens = ['discover']; return; }
       return this.place('suggestion', isFreeDay);
     }
     this.step('search.submitted', [2, 8]);
@@ -235,39 +237,47 @@ class Visitor {
     if (isFreeDay || this.chance(0.75)) this.place('result', isFreeDay);
   }
 
-  private planner() {
-    this.tab('discover');
-    this.step('plan.opened', [3, 12]);
+  /** From Discover, or from a list, which asks for a plan with its places by itself. */
+  private planner(withList = false) {
+    if (!withList) this.tab('discover');
+    this.step('plan.opened', withList ? [0, 0] : [3, 12]);
     this.open('planner');
-    if (this.chance(0.22)) return this.close();
-    this.step(this.chance(0.5) ? 'plan.typed' : 'plan.starter_picked', [3, 14], null);
-    this.step('plan.asked', [1, 20]);
+    if (!withList) {
+      if (this.chance(0.22)) return this.close();
+      const typed = this.chance(0.5);
+      this.step(typed ? 'plan.typed' : 'plan.starter_picked', [3, 14], typed ? null : this.r.int(1, 5));
+    }
+    this.step('plan.asked', withList ? [0, 1] : [1, 20]);
     if (this.chance(0.06)) { this.step('plan.failed', [8, 30], 'offline'); this.step('plan.retried', [2, 9]); }
     this.step('plan.answered', [6, 28]);
     this.maybe(0.1, ['plan.restarted'], ['plan.shared']);
     if (this.chance(0.55)) this.place('plan', false);
-    if (this.chance(0.35)) { this.step('plan.saved', [4, 20]); this.lists += 1; }
+    if (!withList && this.chance(0.35)) { this.step('plan.saved', [4, 20]); this.step('list.created', [0, 0]); this.step('list.place_added', [0, 0]); this.lists += 1; }
     this.close();
   }
 
   private saved() {
     this.tab('saved');
-    if (!this.favorites && !this.lists) return;
+    if (!this.favorites && !this.lists) {
+      if (this.chance(0.4)) { this.step('list.find_places_tapped', [2, 8]); this.screens = ['discover']; }
+      return;
+    }
     const own = this.lists > 0 && this.chance(0.5);
     this.step('list.opened', [2, 7], own || !this.favorites ? 'own' : 'favorites');
     this.open('list');
-    this.maybe(0.07, ['list.visited'], ['list.places_moved'], ['list.place_removed'], ['list.plan_tapped'], ...(own ? [['list.renamed'] as [string]] : []));
-    if (this.chance(0.55)) this.place('list', false);
+    this.maybe(0.07, ['list.visited'], ['list.places_moved'], ['list.place_removed'], ...(own ? [['list.renamed'] as [string]] : []));
+    if (this.chance(0.07)) { this.step('list.plan_tapped', [3, 12]); this.planner(true); }
+    else if (this.chance(0.55)) this.place('list', false);
     else if (this.chance(0.3)) this.step('list.map_tapped', [2, 8]);
     this.close();
   }
 
   private walkMode() {
-    this.step('walk.opened', [1, 9]);
-    this.open('walk_mode');
-    if (this.chance(0.14)) this.step('walk.refused', [2, 8], this.r.pick(['notifications_off', 'location_approximate']));
+    const atOnce = this.chance(0.1); // with Siri, or from its button's menu
+    if (!atOnce) { this.step('walk.opened', [1, 9]); this.open('walk_mode'); }
+    if (!atOnce && this.chance(0.14)) this.step('walk.refused', [2, 8], this.r.pick(['notifications_off', 'location_approximate']));
     else {
-      this.maybe(0.2, ['walk.distance_changed', this.r.pick(['near', 'far'])], ['walk.frequency_changed', this.r.pick(['few', 'many'])], ['walk.source_off', 'hot'], ['walk.example_sent'],
+      if (!atOnce) this.maybe(0.2, ['walk.distance_changed', this.r.pick(['near', 'far'])], ['walk.frequency_changed', this.r.pick(['few', 'many'])], ['walk.source_off', 'hot'], ['walk.example_sent'],
         ['walk.quiet_on'], ['walk.auto_off_changed', this.r.pick(['h1', 'h4', 'never'])], ['walk.kinds_opened'], ['walk.kind_off', this.r.pick(INTERESTS)]);
       this.step('walk.on', [2, 9]);
       this.screens = ['map'];

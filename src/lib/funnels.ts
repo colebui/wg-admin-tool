@@ -3,7 +3,7 @@
 // It counts people who opened World Guide for the first time in the last 7, 30 or 90 days. Everyone who had it before,
 // signed in to an account they already had, or brought free days along from another phone is left out, because for them
 // it isn't the start of a trial. A funnel asks for its steps in this order, so someone who did the third without the
-// second counts for the first only.
+// second counts for the first only. Where the app has a shortcut past a step, the stage names it too.
 import { one, query } from './db';
 import { windows } from './spend';
 
@@ -60,7 +60,7 @@ export const FUNNELS: FunnelDef[] = [
     { label: 'Read it to the end', any: ['place.read_to_end'] },
   ] },
   { id: 'listen', label: 'Listening', stages: [
-    { label: 'Opened a place', any: ['place.opened'] },
+    { label: 'Tapped or opened a place', any: ['map.pin_tapped', 'place.opened'] }, // a place's card on the map has Listen, too
     { label: 'Started to listen', any: ['listen.tapped', 'listen.autoplayed'] },
     { label: 'Heard the voice', any: ['listen.heard'] },
     { label: 'Heard a quarter', any: ['listen.reached 25'] },
@@ -69,10 +69,10 @@ export const FUNNELS: FunnelDef[] = [
     { label: 'Heard all of it', any: ['listen.finished'] },
   ] },
   { id: 'search', label: 'Searching for a place', stages: [
-    { label: 'Opened Search', any: ['tab.tapped search', 'list.find_places_tapped'] },
+    { label: 'Opened Search', any: ['tab.tapped search'] },
     { label: 'Typed something', any: ['search.typed'] },
     { label: 'Searched, or picked a suggestion', any: ['search.submitted', 'search.suggestion_picked'] },
-    { label: 'Opened a place they found', any: ['place.opened result', 'place.opened suggestion'] },
+    { label: 'Opened a place or a city they found', any: ['place.opened result', 'place.opened suggestion', 'search.city_picked'] },
     { label: 'Got the guide', any: ['place.guide_shown'] },
   ] },
   { id: 'favorite', label: 'Favorites', stages: [
@@ -83,7 +83,7 @@ export const FUNNELS: FunnelDef[] = [
     { label: 'Opened a place from there', any: ['place.opened list'] },
   ] },
   { id: 'list', label: 'Lists', stages: [
-    { label: 'Tapped Add to list or New list', any: ['list.picker_opened', 'list.new_tapped'] },
+    { label: 'Tapped Add to list or New list, or saved a plan', any: ['list.picker_opened', 'list.new_tapped', 'plan.saved'] },
     { label: 'Created a list', any: ['list.created'] },
     { label: 'Added a place to it', any: ['list.place_added'] },
     { label: 'Opened the list', any: ['list.opened own'] },
@@ -102,12 +102,12 @@ export const FUNNELS: FunnelDef[] = [
   ] },
   { id: 'plan', label: 'Trip planner', stages: [
     { label: 'Opened it', any: ['plan.opened'] },
-    { label: 'Typed, or picked an example', any: ['plan.typed', 'plan.starter_picked'] },
+    { label: 'Typed, picked an example or came with a list', any: ['plan.typed', 'plan.starter_picked', 'plan.asked'] }, // a list asks by itself
     { label: 'Got an answer', any: ['plan.answered'] },
     { label: 'Used it: opened a place, saved or shared', any: ['place.opened plan', 'plan.saved', 'plan.shared'] },
   ] },
   { id: 'discover', label: 'Discover', stages: [
-    { label: 'Opened Discover', any: ['tab.tapped discover'] },
+    { label: 'Opened Discover', any: ['tab.tapped discover', 'list.find_places_tapped', 'search.city_picked'] }, // the last two lead there
     { label: 'Opened a place or an event there', any: ['place.opened interest', 'place.opened hot', 'event.opened'] },
     { label: 'Got a guide', any: ['place.guide_shown'] },
   ] },
@@ -127,7 +127,7 @@ export const FUNNELS: FunnelDef[] = [
     { label: 'Went on in Maps', any: ['route.maps_opened'] },
   ] },
   { id: 'walk', label: 'Walk mode', stages: [
-    { label: 'Opened it', any: ['walk.opened', 'setup.finished walk_mode'] },
+    { label: 'Opened it, or turned it on right away', any: ['walk.opened', 'setup.finished walk_mode', 'walk.on'] }, // with Siri or its button's menu
     { label: 'Turned it on', any: ['walk.on'] },
     { label: 'Got an alert', any: ['walk.alerted'] },
     { label: 'Tapped an alert', any: ['walk.alert_tapped'] },
@@ -243,8 +243,8 @@ export interface Funnel {
 
 /**
  * SQL: how far each person got in each funnel, and when. For the first stage it's the first step that fits, and for
- * each one after it the first that fits and came later. A free day can begin at the very step that the one before
- * began at, when someone used up two on another phone.
+ * each one after it the first that fits and didn't come earlier. One step can do for two stages: Siri opens Walk mode and
+ * turns it on in one go, and someone who used up two free days on another phone begins both at once.
  */
 const REACHED = `
   with recursive stage as materialized (
@@ -260,7 +260,7 @@ const REACHED = `
 function next(journey: string, after: string): string {
   return `
     (select s.n, s.at_seconds from journey_steps s
-      where s.journey = ${journey} and s.n > ${after} and s.step = any(d.steps) and (s.step = any(d.matches) or s.step || ' ' || s.detail = any(d.matches))
+      where s.journey = ${journey} and s.n >= ${after} and s.step = any(d.steps) and (s.step = any(d.matches) or s.step || ' ' || s.detail = any(d.matches))
       order by s.n limit 1)
     union all
     (select s.n, s.at_seconds from journey_steps s where d.used is not null and s.journey = ${journey} and s.n >= ${after} and s.used >= d.used order by s.n limit 1)`;

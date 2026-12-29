@@ -137,6 +137,22 @@ describe('funnels', () => {
     await pool().query(`delete from journeys where id = 'jumped'`);
   });
 
+  it('know the shortcuts past a step', async () => {
+    const reached = async (funnel: string, taken: Taken[]) => {
+      await add('shortcut', 9, [...start, ...taken]);
+      const [found] = await countFunnels(FUNNELS.filter((f) => f.id === funnel), ['shortcut']);
+      await pool().query(`delete from journeys where id = 'shortcut'`);
+      return found!.stages.map((s) => s.people).join('');
+    };
+    expect(await reached('listen', [['map.pin_tapped', 50], ['listen.tapped', 55], ['listen.heard', 58]])).toBe('1110000'); // on the place's card on the map
+    expect(await reached('search', [['tab.tapped search', 50], ['search.typed', 55], ['search.suggestion_picked', 58], ['search.city_picked', 59]])).toBe('11110');
+    expect(await reached('discover', [['search.city_picked', 59], ['place.opened interest', 70]])).toBe('110');
+    expect(await reached('plan', [['list.plan_tapped', 60], ['plan.opened', 60], ['plan.asked', 60], ['plan.answered', 70]])).toBe('1110');
+    expect(await reached('list', [['plan.saved', 80], ['list.created', 80], ['list.place_added', 80]])).toBe('11100');
+    expect(await reached('walk', [['walk.on', 60]])).toBe('1100'); // with Siri: one step for two stages
+    expect(await reached('walk', [['walk.opened', 60], ['walk.refused location_off', 65]])).toBe('1000');
+  });
+
   it('come back empty for nobody', async () => {
     expect((await countFunnels(FUNNELS, [])).flatMap((f) => f.stages).every((s) => s.people === 0 && s.at === null)).toBe(true);
     expect(await countThings([])).toHaveLength(THINGS.length);

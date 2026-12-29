@@ -5,6 +5,7 @@
 // without. As in real life, nothing says which one is whose.
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import type { Plan } from '../src/lib/settings';
 import { insertJourneys, JOURNEY_DAYS, type ApiJourney, type ApiStep } from '../src/lib/worldguide';
 import { helpers, rng } from './usage-gen';
 
@@ -17,7 +18,7 @@ export interface Newcomer {
   /** Days ago. */
   joined: number;
   usedDays: string[];
-  plan: 'free' | 'subscriber';
+  plan: Plan;
   guest: boolean;
 }
 
@@ -25,7 +26,7 @@ export interface Newcomer {
 export function makeGuests(now: number): Newcomer[] {
   const { rand, int, pick } = helpers(rng(20261229));
   const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.split('');
-  return Array.from({ length: 112 }, () => {
+  return Array.from({ length: 100 }, () => {
     const joined = Math.floor(Math.pow(rand(), 1.5) * (JOURNEY_DAYS - 2));
     const days = Math.min(joined + 1, rand() < 0.4 ? 0 : rand() < 0.55 ? 1 : int(2, 5));
     return {
@@ -196,7 +197,10 @@ class Visitor {
 
   private map(isFreeDay: boolean) {
     this.tab('map');
-    if (this.chance(0.5)) this.step('map.moved', [2, 9]);
+    if (this.chance(0.5)) {
+      this.step('map.moved', [2, 9]);
+      if (this.chance(0.12)) this.step('map.area_searched', [2, 8]);
+    }
     if (this.chance(0.2)) this.step('map.filter_on', [2, 9], this.r.pick(INTERESTS));
     this.maybe(0.07, ['map.look_changed', 'satellite'], ['map.located'], ['map.filter_off', this.r.pick(INTERESTS)], ['map.hot_tapped']);
     this.step('map.pin_tapped', [2, 12]);
@@ -224,6 +228,7 @@ class Visitor {
       if (this.chance(0.3)) { this.step('event.calendar_tapped', [3, 12]); if (this.chance(0.7)) this.step('event.calendar_saved', [4, 14]); }
       this.close();
     }
+    if (this.chance(0.12)) this.step('discover.more_tapped', [3, 14], this.r.pick(INTERESTS));
     if (this.chance(0.3)) { this.step('discover.interest_opened', [2, 10], this.r.pick(INTERESTS)); this.open('interest'); }
     else if (this.chance(0.25)) { this.step('discover.hot_opened', [2, 10]); this.open('hot_places'); }
     if (isFreeDay || this.chance(0.7)) this.place(this.screens.at(-1) === 'hot_places' ? 'hot' : 'interest', isFreeDay);
@@ -313,25 +318,38 @@ class Visitor {
         if (!signUp) this.step('account.apple_cancelled', [3, 12]);
       }
       if (signUp) { this.step('account.signed_up', email ? [1, 3] : [6, 20], email ? 'email' : 'apple'); this.signedUp = true; }
-    } else this.maybe(0.15, ['legal.opened', 'privacy'], ['legal.opened', 'terms'], ['settings.autoplay_on'], ['tokens.opened'], ['interests.opened'], ['recent.cleared']);
+    } else this.maybe(0.15, ['legal.opened', 'privacy'], ['legal.opened', 'terms'], ['settings.autoplay_on'], ['interests.opened'], ['recent.cleared']);
+    if (this.used && this.chance(0.25)) this.tokens();
     this.close();
   }
 
-  private plus(subscribe: boolean) {
+  private plus(gets: Plan) {
     this.step('plus.shown', [1, 6]);
     this.open('plus');
     this.step('plus.prices_shown', [0.5, 2]);
-    if (subscribe || this.chance(0.18)) {
-      this.step('plus.subscribe_tapped', [6, 40], this.chance(0.4) ? 'year' : 'month');
-      this.step(subscribe ? 'plus.subscribed' : 'plus.cancelled', [5, 20]);
-      this.hasPlus ||= subscribe;
+    if (gets !== 'free' || this.chance(0.18)) {
+      const isPro = gets === 'pro' || (gets === 'free' && this.chance(0.25)); // World Guide Plus is picked already
+      if (isPro) this.step('plus.plan_picked', [3, 15], 'pro');
+      this.step('plus.subscribe_tapped', [6, 40], isPro ? 'pro' : 'plus');
+      this.step(gets === 'free' ? 'plus.cancelled' : 'plus.subscribed', [5, 20]);
+      this.hasPlus ||= gets !== 'free';
+    }
+    this.close();
+  }
+
+  private tokens() {
+    this.step('tokens.opened', [2, 10]);
+    this.open('tokens');
+    if (this.chance(0.3)) {
+      this.step('tokens.pack_tapped', [4, 25], this.r.pick([200, 500, 1200]));
+      this.step(this.chance(0.3) ? 'tokens.pack_bought' : 'tokens.pack_cancelled', [5, 20]);
     }
     this.close();
   }
 
   /** What they do before they leave again. A free day begins with the first guide. */
-  lookAround(o: { isFreeDay: boolean; signUp?: boolean; subscribe?: boolean; isOver?: boolean }) {
-    if (o.isOver) { this.step('trial.used_up', [0, 1]); this.step('map.pin_tapped', [2, 12]); this.plus(o.subscribe ?? false); return; }
+  lookAround(o: { isFreeDay: boolean; signUp?: boolean; subscribe?: Plan; isOver?: boolean }) {
+    if (o.isOver) { this.step('trial.used_up', [0, 1]); this.step('map.pin_tapped', [2, 12]); this.plus(o.subscribe ?? 'free'); return; }
     const first = this.r.rand();
     if (o.isFreeDay) {
       if (first < 0.62) this.map(true);
@@ -351,7 +369,7 @@ class Visitor {
       else if (!this.hasWalkMode) { this.hasWalkMode = true; this.walkMode(); }
     }
     if (o.signUp) this.settings(true);
-    if (o.subscribe) this.plus(true);
+    if (o.subscribe) this.plus(o.subscribe);
   }
 
   /** Looks at the map without opening anything. */
@@ -364,7 +382,7 @@ class Visitor {
 
 /** `payAfterwards`: subscribes once the free days are over, not before. `hadIt`: without the first pages. */
 function journeyOf(who: Newcomer, r: Rand, { payAfterwards = false, hadIt = false } = {}): ApiStep[] {
-  const pays = who.plan === 'subscriber';
+  const pays = who.plan !== 'free';
   const days = Math.min(who.joined + 1, payAfterwards ? 5 : pays ? r.int(2, 5) : who.usedDays.length);
   const v = new Visitor(r, Math.min(1, r.rand() * 0.5 + days * 0.1));
   if (hadIt) v.start();
@@ -381,12 +399,12 @@ function journeyOf(who: Newcomer, r: Rand, { payAfterwards = false, hadIt = fals
       day += Math.max(1, Math.min(room, Math.ceil(Math.pow(r.rand(), 2) * 6)));
       v.comeBack(day);
     }
-    v.lookAround({ isFreeDay: true, signUp: used === signUpOn, subscribe: pays && !payAfterwards && used === days });
+    v.lookAround({ isFreeDay: true, signUp: used === signUpOn, subscribe: pays && !payAfterwards && used === days ? who.plan : undefined });
     if (r.rand() < 0.25) { v.comeBack(day); v.lookAround({ isFreeDay: false }); }
   }
   if (days === 5 && who.joined > day && (payAfterwards || (!pays && r.rand() < 0.75))) {
     v.comeBack(day + r.int(1, Math.min(4, who.joined - day)));
-    v.lookAround({ isFreeDay: false, isOver: true, subscribe: payAfterwards });
+    v.lookAround({ isFreeDay: false, isOver: true, subscribe: payAfterwards ? who.plan : 'free' });
   }
   v.leave();
   return v.steps;
@@ -400,7 +418,7 @@ export async function seedJourneys(db: Pool | PoolClient, people: Newcomer[], no
     ({ id: randomUUID(), occurredAt: new Date(now).toISOString(), journey: randomUUID(), began, startedOn: day(ago), release: RELEASE, steps });
   // Every other subscriber waited for the end of their free days, if they have had the time for it.
   let subscribers = 0;
-  const waits = (p: Newcomer) => p.plan === 'subscriber' && p.joined >= 10 && subscribers++ % 2 === 0;
+  const waits = (p: Newcomer) => p.plan !== 'free' && p.joined >= 10 && subscribers++ % 2 === 0;
   const came = people.filter((p) => p.joined < JOURNEY_DAYS - 1).map((p) => report(upTo(journeyOf(p, r, { payAfterwards: waits(p) }), p.joined, now), p.joined, 'new'));
   const again = Array.from({ length: 14 }, (_, i) => {
     const [joined, began] = [r.int(0, 60), ['back', 'update', 'signed_out'][i % 3]!];

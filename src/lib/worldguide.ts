@@ -9,7 +9,7 @@ import { changeData, one, query, type Queryable } from './db';
 import { config } from './config';
 import { recordAudit, type AuditEntry } from './audit';
 import { mask } from './mask';
-import { getSetting, setSetting, type Settings } from './settings';
+import { getSetting, PLANS, setSetting, type Offer, type Settings } from './settings';
 import { cut, storable, storableJson } from './text';
 
 type Fetch = typeof fetch;
@@ -87,14 +87,24 @@ export interface ApiTrace {
   spans?: ApiSpan[];
 }
 
-interface ApiUser {
+export interface ApiUser {
   uid: string;
   email?: string | null;
   displayName?: string | null;
   providers?: string[];
   isAnonymous?: boolean;
   authDeleted?: boolean;
+  /** Whether they pay, from a backend without tokens. Otherwise their plan comes with those. */
   plan?: 'free' | 'subscriber';
+  /** Where they stand now. Accounts of one person have the same numbers here, so they don't add up. */
+  tokens?: {
+    plan?: string;
+    used?: number;
+    limit?: number;
+    /** Left of those that never run out. */
+    extra?: number;
+    resetsAt?: string | null;
+  } | null;
   usedDays?: string[];
   /** The same for all accounts of one person. Missing for an account that never said which Apple Account it comes with. */
   person?: string | null;
@@ -176,15 +186,15 @@ export interface ApiGuideBatch {
   cities?: { city?: string; guides?: number }[];
 }
 
-/** What one person used in one month (UTC). A new month starts from nothing. */
+/** What one account used in one calendar month (UTC). */
 export interface ApiTokenMonth {
   uid: string;
   month: string;
   /** The larger of the tokens and the real cost in cents, so it can be more than the actions add up to. */
   used: number;
-  limit: number;
   costUsd?: number;
   savedUsd?: number;
+  /** When the app first refused them something, because they had too few tokens for it. */
   limitReachedAt?: string | null;
   updatedAt?: string | null;
   /** Tokens per day (UTC), without the searches that could tell where someone was. */
@@ -356,6 +366,8 @@ const numOrNull = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ?
 const count = (v: unknown) => clamp(Math.round(num(v)), 0, 2_147_483_647); // as much as an integer column holds
 const text = (v: unknown, max = 300) => (typeof v === 'string' && cut(storable(v).trim(), max)) || null;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+/** Tokens, or dollars that go with them: as much as those columns hold. */
+const amount = (v: unknown) => clamp(num(v), 0, 1e10);
 
 /** Links to event pages come from the open web, so only http(s) ones are kept: never javascript: or data:. */
 export function webUrl(v: unknown): string | null {
@@ -418,16 +430,20 @@ export function milestonesOf(t: ApiTrace): Milestones {
 
 export async function upsertUsers(db: Queryable, users: ApiUser[]) {
   for (const u of users) {
+    const t = numOrNull(u.tokens?.limit) === null ? null : u.tokens!;
     await db.query(
-      `insert into app_users (uid, email, display_name, providers, is_anonymous, auth_deleted, plan, used_days, person, created_at, last_sign_in_at, synced_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now())
+      `insert into app_users (uid, email, display_name, providers, is_anonymous, auth_deleted, plan, used_days, person, created_at, last_sign_in_at,
+         tokens_used, tokens_limit, tokens_extra, tokens_resets_at, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, now())
        on conflict (uid) do update set email = excluded.email, display_name = excluded.display_name,
          providers = excluded.providers, is_anonymous = excluded.is_anonymous, auth_deleted = excluded.auth_deleted,
          plan = excluded.plan, used_days = excluded.used_days, person = excluded.person, created_at = excluded.created_at,
-         last_sign_in_at = excluded.last_sign_in_at, synced_at = now()`,
+         last_sign_in_at = excluded.last_sign_in_at, tokens_used = excluded.tokens_used, tokens_limit = excluded.tokens_limit,
+         tokens_extra = excluded.tokens_extra, tokens_resets_at = excluded.tokens_resets_at, synced_at = now()`,
       [
         u.uid, u.email ?? null, u.displayName ?? null, u.providers ?? [], u.isAnonymous ?? false, u.authDeleted ?? false,
-        u.plan === 'subscriber' ? 'subscriber' : 'free', u.usedDays ?? [], text(u.person, 100), isoOrNull(u.createdAt), isoOrNull(u.lastSignInAt),
+        PLANS.find((p) => p === t?.plan) ?? (u.plan === 'subscriber' ? 'plus' : 'free'), u.usedDays ?? [], text(u.person, 100), isoOrNull(u.createdAt), isoOrNull(u.lastSignInAt),
+        t && amount(t.used), t && amount(t.limit), t && amount(t.extra), isoOrNull(t?.resetsAt),
       ],
     );
   }
@@ -528,7 +544,11 @@ export async function insertTraces(db: Queryable, traces: ApiTrace[]) {
 export async function anonymizeUser(db: Queryable, uid: string) {
   await db.query(`update usage_events set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
   await db.query(`update traces set uid = 'deleted', anonymized_at = coalesce(anonymized_at, now()) where uid = $1`, [uid]);
-  await db.query(`update app_users set email = null, display_name = null, person = null, auth_deleted = true where uid = $1`, [uid]);
+  await db.query(
+    `update app_users set email = null, display_name = null, person = null, auth_deleted = true,
+            tokens_used = null, tokens_limit = null, tokens_extra = null, tokens_resets_at = null where uid = $1`,
+    [uid],
+  );
   await db.query('delete from token_months where uid = $1', [uid]);
   await db.query('delete from risk_scores where uid = $1', [uid]);
 }
@@ -804,11 +824,9 @@ export async function upsertGuideBatches(db: Queryable, batches: ApiGuideBatch[]
 
 /** What people used per month. The current month keeps growing, so a row that is already here is replaced. */
 export async function upsertTokenMonths(db: Queryable, months: ApiTokenMonth[]) {
-  const amount = (v: unknown) => clamp(num(v), 0, 1e10); // as much as the columns hold
   let stored = 0;
   for (const m of months) {
-    const limit = numOrNull(m.limit);
-    if (!m.uid || !isMonth(m.month) || limit === null) continue;
+    if (!m.uid || !isMonth(m.month)) continue;
     const days = Object.fromEntries(Object.entries(m.days ?? {}).filter(([d]) => isDay(d) && d.startsWith(m.month)).map(([d, n]) => [d, amount(n)]));
     const actions = Object.fromEntries(
       Object.entries(m.actions ?? {}).map(([action, a]) => [
@@ -816,23 +834,29 @@ export async function upsertTokenMonths(db: Queryable, months: ApiTokenMonth[]) 
       ]),
     );
     await db.query(
-      `insert into token_months (uid, month, used, token_limit, cost_usd, saved_usd, limit_reached_at, updated_at, days, actions, synced_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
-       on conflict (uid, month) do update set used = excluded.used, token_limit = excluded.token_limit, cost_usd = excluded.cost_usd,
-         saved_usd = excluded.saved_usd, limit_reached_at = excluded.limit_reached_at, updated_at = excluded.updated_at, days = excluded.days,
-         actions = excluded.actions, synced_at = now()`,
-      [m.uid, m.month, amount(m.used), amount(limit), amount(m.costUsd), amount(m.savedUsd), isoOrNull(m.limitReachedAt), isoOrNull(m.updatedAt), days, actions],
+      `insert into token_months (uid, month, used, cost_usd, saved_usd, limit_reached_at, updated_at, days, actions, synced_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
+       on conflict (uid, month) do update set used = excluded.used, cost_usd = excluded.cost_usd, saved_usd = excluded.saved_usd,
+         limit_reached_at = excluded.limit_reached_at, updated_at = excluded.updated_at, days = excluded.days, actions = excluded.actions, synced_at = now()`,
+      [m.uid, m.month, amount(m.used), amount(m.costUsd), amount(m.savedUsd), isoOrNull(m.limitReachedAt), isoOrNull(m.updatedAt), days, actions],
     );
     stored += 1;
   }
   return stored;
 }
 
-/** How many tokens each action takes, and what everyone gets. It comes in one piece, so it replaces what was there. */
+/** What comes with each plan and what there is to buy, or null when the answer doesn't say. */
+function tokenSystem({ version, usdPerToken, startTokens, plans, packs }: Record<string, unknown>): Settings['token_system'] | null {
+  const offers = (list: unknown) => (Array.isArray(list) ? (list as Record<string, unknown>[]) : []).flatMap((o): [unknown, Offer][] =>
+    numOrNull(o?.tokens) === null ? [] : [[o.plan, { name: text(o.name, 60) ?? `${num(o.tokens)} tokens`, tokens: amount(o.tokens), usd: amount(o.usd) }]]);
+  const known = Object.fromEntries(offers(plans).filter(([plan]) => PLANS.some((p) => p === plan))) as Settings['token_system']['plans'];
+  if (!numOrNull(usdPerToken) || !known.free) return null;
+  return { version: String(version ?? ''), usdPerToken: amount(usdPerToken), startTokens: amount(startTokens), plans: known, packs: offers(packs).map(([, pack]) => pack) };
+}
+
+/** How many tokens each action takes, and how many people get. It comes in one piece, so it replaces what was there. */
 export async function replaceTokenPrices(db: Queryable, prices: ApiTokenPrice[], body: Record<string, unknown> = {}) {
-  const limit = (body.limit ?? {}) as Record<string, unknown>;
-  const [tokens, usd, usdPerToken] = [limit.tokens, limit.usd, body.usdPerToken].map(numOrNull);
-  await setSetting('token_system', tokens && usd && usdPerToken ? { version: String(body.version ?? ''), usdPerToken, tokens, usd } : null, db);
+  await setSetting('token_system', tokenSystem(body), db);
   const known = prices.filter((p, i) => p.action && numOrNull(p.tokens) !== null && prices.findIndex((o) => o.action === p.action) === i);
   await db.query('delete from token_prices');
   for (const [position, p] of known.entries()) {

@@ -1,10 +1,10 @@
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import { requirePagePermission, type Session } from '@/lib/session';
-import { monthName, startsOver, thisMonth, tokenMonths, tokenPeople, tokensByAction, tokensByDay, tokenSystem, tokenTotals, type PersonTokens, type TokenPrice, type TokenSystem } from '@/lib/token-use';
-import { NEARLY } from '@/lib/limits';
+import { monthName, planUse, thisMonth, tokenMonths, tokenPeople, tokensByAction, tokensByDay, tokenSystem, tokenTotals, type PersonTokens, type PlanUse, type TokenPrice } from '@/lib/token-use';
+import { PLANS, type TokenSystem } from '@/lib/settings';
 import { num, usd } from '@/lib/format';
-import { AnswersTable, dollars, tokenCount, TokenMeter } from '@/components/Tokens';
+import { AnswersTable, PersonUse, PlanBadge, tokenCount } from '@/components/Tokens';
 import { StackedChart } from '@/components/StackedChart';
 import { PageHead } from '@/components/PageHead';
 import { Segmented } from '@/components/Segmented';
@@ -16,7 +16,7 @@ export const metadata = { title: 'Tokens' };
 
 const i = (n: number) => ({ '--i': n }) as CSSProperties;
 
-function PersonRow({ person: p, session }: { person: PersonTokens; session: Session }) {
+function PersonRow({ person: p, isNow, session }: { person: PersonTokens; isNow: boolean; session: Session }) {
   return (
     // Not prefetched: opening a user is recorded in the audit log.
     <Link href={`/users/${encodeURIComponent(p.uid)}`} prefetch={false} className="mini-row token-row">
@@ -25,10 +25,8 @@ function PersonRow({ person: p, session }: { person: PersonTokens; session: Sess
         <strong><PersonName user={p} session={session} /></strong>
         <span className="footnote num">{num(p.new)} new · {num(p.saved)} saved{p.accounts > 1 ? ` · ${num(p.accounts)} accounts` : ''}</span>
       </span>
-      <span className="token-use">
-        <TokenMeter {...p} />
-        <span className="caption num"><strong className="strong">{tokenCount(p.used)}</strong> of {tokenCount(p.limit)}</span>
-      </span>
+      <PlanBadge plan={p.plan} />
+      <PersonUse person={p} isNow={isNow} />
       <span className="list-value amount num">{usd(p.cost)}</span>
       <IconChevron className="chev" />
     </Link>
@@ -36,27 +34,51 @@ function PersonRow({ person: p, session }: { person: PersonTokens; session: Sess
 }
 
 /** People on the page from the start. The rest is one click away, unless it's just a few. */
-const FIRST = 8;
+const FIRST = 12;
 
-function People({ people, session }: { people: PersonTokens[]; session: Session }) {
+function People({ people, isNow, session }: { people: PersonTokens[]; isNow: boolean; session: Session }) {
   const first = people.length > FIRST + 2 ? FIRST : people.length;
+  const row = (p: PersonTokens) => <PersonRow key={p.uid} person={p} isNow={isNow} session={session} />;
   return (
     <>
-      {people.slice(0, first).map((p) => <PersonRow key={p.uid} person={p} session={session} />)}
+      {people.slice(0, first).map(row)}
       {people.length > first ? (
         <details className="show-more">
           <summary className="btn">Show all {num(people.length)}</summary>
-          {people.slice(first).map((p) => <PersonRow key={p.uid} person={p} session={session} />)}
+          {people.slice(first).map(row)}
         </details>
       ) : null}
     </>
   );
 }
 
-function Prices({ system, prices }: { system: TokenSystem; prices: TokenPrice[] }) {
+/** What everyone gets, what comes with each plan, and what there is to buy on top. */
+function Plans({ system, use }: { system: TokenSystem; use: PlanUse[] }) {
+  const line = (label: string, caption: string, tokens: number) => (
+    <div key={label}>
+      <dt>{label}<span className="caption num">{caption}</span></dt>
+      <dd className="num">{tokenCount(tokens)}</dd>
+    </div>
+  );
+  return (
+    <div className="card enter" style={i(5)}>
+      <div className="card-head"><h2 className="title-3">What people get</h2><span className="footnote num">1 token = {system.usdPerToken === 0.01 ? '1 cent' : usd(system.usdPerToken, true)}</span></div>
+      <dl className="prices">
+        {line('To start with', 'Once, for everyone. They never run out', system.startTokens)}
+        {PLANS.flatMap((plan) => {
+          const [offer, people] = [system.plans[plan], use.find((u) => u.plan === plan)?.people ?? 0];
+          return offer ? [line(offer.name, `Each month${offer.usd ? ` for ${usd(offer.usd)}` : ''} · ${num(people)} ${people === 1 ? 'person has' : 'people have'} ${plan === 'free' ? 'none' : 'it'}`, offer.tokens)] : [];
+        })}
+        {system.packs.map((pack) => line(`Pack of ${pack.name}`, `${usd(pack.usd)}. They never run out`, pack.tokens))}
+      </dl>
+    </div>
+  );
+}
+
+function Prices({ prices }: { prices: TokenPrice[] }) {
   return (
     <div className="card enter" style={i(6)}>
-      <div className="card-head"><h2 className="title-3">What each thing takes</h2><span className="footnote num">1 token = {system.usdPerToken === 0.01 ? '1 cent' : usd(system.usdPerToken, true)}</span></div>
+      <div className="card-head"><h2 className="title-3">What each thing takes</h2><span className="footnote">in tokens</span></div>
       <dl className="prices">
         {prices.map((p) => (
           <div key={p.action}>
@@ -74,15 +96,13 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   const { cached } = session;
   const [known, months, asked] = await Promise.all([cached('token-system', tokenSystem), cached('token-months', () => tokenMonths()), searchParams.then((p) => p.month)]);
   const month = asked && months.includes(asked) ? asked : months[0]!;
-  const [totals, actions, days, people] = await cached(`tokens:${month}`, () => Promise.all([tokenTotals(month), tokensByAction(month), tokensByDay(month), tokenPeople(month)]));
-  const system = known?.system;
+  const isNow = month === thisMonth();
+  const [totals, actions, days, people, plans] = await cached(`tokens:${month}`, () => Promise.all([tokenTotals(month), tokensByAction(month), tokensByDay(month), tokenPeople(month), planUse()]));
 
   const head = (
     <PageHead
       title="Tokens"
-      about={system
-        ? `Whatever costs us money in the app takes tokens, one for each cent it costs on average. Everyone gets ${num(system.tokens)} a month, worth ${dollars(system.usd)}. Someone who has used them up can still open every guide that is already written.`
-        : 'What everyone may use up a month, and what they did use.'}
+      about="Whatever costs us money in the app takes tokens, one for each cent it costs on average. How many someone gets each month goes by their plan, and they can buy more. Someone who has used them up can still open every guide that is already written."
     >
       {months.length > 1 ? <Segmented label="Month" value={month} options={months.toReversed().map((m) => ({ value: m, label: monthName(m, 'short'), href: `/tokens?month=${m}` }))} /> : null}
     </PageHead>
@@ -102,7 +122,7 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   }
 
   const each = totals.people || 1;
-  const until = startsOver(month).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+  const [out, few] = [plans.reduce((n, p) => n + p.out, 0), plans.reduce((n, p) => n + p.few, 0)];
   return (
     <>
       {head}
@@ -123,25 +143,25 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
           <span className="caption num">{num(totals.saved)} answers that were there already</span>
         </div>
         <div className="card stat enter" style={i(4)}>
-          <span className="stat-label">At their limit</span>
-          <span className="stat-value"><CountUp value={totals.reached} /></span>
-          <span className="caption num">{totals.near ? `${num(totals.near)} more past ${NEARLY * 100}% of it` : `nobody else is past ${NEARLY * 100}% of it`}</span>
+          <span className="stat-label">Ran out of tokens</span>
+          <span className="stat-value"><CountUp value={totals.ranOut} /></span>
+          <span className="caption num">{isNow ? `${out ? num(out) : 'nobody'} without any now, ${few ? num(few) : 'nobody'} with only a few` : 'and were refused something new'}</span>
         </div>
       </section>
 
       <section className="grid grid-main section" style={{ alignItems: 'start' }}>
         <div className="stack">
           <div className="card enter" style={i(5)}>
-            <div className="card-head"><h2 className="title-3">Tokens by person</h2><span className="footnote">{monthName(month)}{month === thisMonth() ? `, starts over on ${until}` : ''}</span></div>
-            {people.length ? <People people={people} session={session} /> : <p className="footnote">Nobody has used a token in {monthName(month)} yet.</p>}
+            <div className="card-head"><h2 className="title-3">Tokens by person</h2><span className="footnote">{monthName(month)}</span></div>
+            {people.length ? <People people={people} isNow={isNow} session={session} /> : <p className="footnote">Nobody has used a token in {monthName(month)} yet.</p>}
           </div>
           <div className="card enter" style={i(6)}>
             <div className="card-head"><h2 className="title-3">Tokens per day</h2><span className="footnote">{monthName(month)}</span></div>
             <StackedChart data={days} series={[{ key: 'tokens', label: 'Tokens', color: 'var(--accent)' }]} unit="count" title="Tokens per day" />
-            <p className="caption" style={{ marginTop: 10 }}>Without searches of areas and venues. Their day isn’t kept, because it could tell who was where.</p>
+            <p className="caption" style={{ marginTop: 10 }}>Without searches for what’s on at a venue. Their day isn’t kept, because it could tell who was where.</p>
           </div>
         </div>
-        {known ? <Prices {...known} /> : null}
+        {known ? <div className="stack"><Plans system={known.system} use={plans} /><Prices prices={known.prices} /></div> : null}
       </section>
 
       <section className="card section enter" style={i(6)}>

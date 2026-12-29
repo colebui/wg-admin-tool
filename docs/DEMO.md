@@ -1,6 +1,6 @@
 # Recording the demo video
 
-A walkthrough of about six minutes that shows SSO, SCIM, RBAC, auditing, the spend dashboard, funnels and people's limits.
+A walkthrough of about six minutes that shows SSO, SCIM, RBAC, auditing, the spend dashboard, funnels and people's tokens.
 Everything on screen stays masked.
 
 ## Before you record
@@ -8,7 +8,7 @@ Everything on screen stays masked.
 If your `.env` normally points at real data, point `DATABASE_URL` at your demo database first. The next
 command deletes everything in the one it names. It refuses when that isn't marked as a demo, but don't rely
 on it. The backend's address and key can stay: with a demo database the console never uses them, and trial
-resets, new limits and hidden events are simulated.
+resets, new numbers of tokens and hidden events are simulated.
 
 ```bash
 npm run db:reset                 # fresh fictional dataset
@@ -31,10 +31,11 @@ npm run build && npm start
    from the Firebase backend."*
 3. **A user (40s).** Users → open the top spender (the avatar moves into the header). Show
    "Where it goes" and the per-call table with input, cached and output tokens. Change
-   their monthly limit to $30 and watch the bar follow.
-4. **Tokens (25s).** The four figures, the people at the top of the list, then the price list. *"Whatever costs
-   us money takes tokens, one for each cent it costs on average. Everyone gets $20 a month. An answer that is
-   there already takes none, and here is what those would have cost."*
+   their tokens a month to 3,000 and watch the bar follow.
+4. **Tokens (25s).** The four figures, the people at the top of the list, then what people get. *"Whatever costs
+   us money takes tokens, one for each cent it costs on average. How many someone gets goes by their plan, so
+   a subscription pays for itself. An answer that is there already takes none, and here is what those would
+   have cost."*
 5. **Funnels (35s).** Through the free trial: read the sentence on top, then follow the bars down. Point at *What
    people try, and when*: sign-up, search, favorites, lists. Open *Favorites and lists* below, then a visitor at the
    end. *"Every button in the app says when it was tapped, so I can see at which step people leave, and how long it
@@ -60,10 +61,10 @@ npm run build && npm start
     group → role mapping and the permission matrix. If Entra is connected: move a test user
     between groups, **Provision on demand**, refresh to show the new role.
 13. **Audit log (30s).** Filter **Denied**, open an entry (IP masked, hash chain). Click
-    **Verify integrity**. Export CSV. Switch to World Guide's own log and find the limit you changed and
-    the event you hid.
+    **Verify integrity**. Export CSV. Switch to World Guide's own log and find the tokens you gave someone
+    and the event you hid.
 14. **Least privilege (20s).** Sign out, sign in as **Viewer**: no Audit tab, privacy locked,
-    no way to change a limit. Visit `/audit` → "You don't have access". Sign back in as Owner and
+    no way to change anyone's tokens. Visit `/audit` → "You don't have access". Sign back in as Owner and
     show the new `access.denied` entry.
 15. **Settings (10s).** SCIM tenant URL and tokens, single sign-on, privacy mode.
 16. **Close (10s).** GitHub repo: README, tests passing, docs.

@@ -85,10 +85,10 @@ which other accounts are theirs are deleted. Audit entries keep the id: they are
 
 World Guide's backend refuses new paid work past its daily and monthly limits, one pair for AI and one for
 Google. A stolen token or a bug can't cost more than that, and guides that are already written keep
-opening. Below that, everyone has a limit of their own: $20 a month, unless an editor gives someone another
-one. The backend counts and stops people itself, so nobody gets around it by changing the app, and the
-console only shows it and asks for changes. Both audit logs keep who changed whose limit and why, and privacy
-mode hides the reason, since it can say who it is.
+opening. Below that, everyone has tokens of their own, as many a month as their plan pays for, unless an editor
+gives someone another number. The backend counts them and stops people itself, so nobody gets around it by changing
+the app, and the console only shows it and asks for changes. Both audit logs keep who changed whose tokens and why,
+and privacy mode hides the reason, since it can say who it is.
 
 Overview shows where the backend's limits stand. The backend writes to its audit log when half of one, 80% of
 one or all of it is used up. Google's free calls each month don't count, so its total can be lower than

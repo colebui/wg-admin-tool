@@ -1,4 +1,4 @@
-// Seeds a realistic demo dataset: admins + Entra-style groups, ~50 World Guide users,
+// Seeds a realistic demo dataset: admins + Entra-style groups, ~100 World Guide users,
 // 90 days of usage priced with the backend's real price table, app audit events, traces,
 // trending places, events, walking alerts, everyone's tokens and risk scores, a hundred guests who
 // only looked around, the steps new people took in the app, and a console audit history. Every
@@ -6,18 +6,18 @@
 import './env';
 import { changeData, pool, closePool } from '../src/lib/db';
 import { recordAudit } from '../src/lib/audit';
-import { setSetting } from '../src/lib/settings';
+import { setSetting, type Plan } from '../src/lib/settings';
 import { forgetOldTraces, STREAMS, upsertGuideBatches } from '../src/lib/worldguide';
 import { createToken } from '../src/lib/tokens';
 import { DEMO_LIMITS, NEARLY } from '../src/lib/limits';
 import { createHash, randomUUID } from 'node:crypto';
 import { ADMINS, FIRST, LAST } from './demo-people';
 import { seedDiscover } from './discover-gen';
-import { generateUsage, helpers, insertUsageRows, price, rng, type UsageRow } from './usage-gen';
+import { generateUsage, helpers, insertUsageRows, price, rng, type UsageRow, type UsageUser } from './usage-gen';
 import { isMain } from './main';
 import { makeGuests, seedJourneys, type Newcomer } from './journey-gen';
 import { makeBots, samePerson, seedRisks } from './risk-gen';
-import { keepWithinLimits, LIMIT, RAISED, seedTokens } from './token-gen';
+import { RAISED, seedStandings, seedTokens, spendTokens } from './token-gen';
 import { AHEAD_DAYS, FAST_DAYS, seedDemoTraces } from './trace-gen';
 
 const rand = rng(20261203);
@@ -34,6 +34,10 @@ const BATCHES = [
   },
   { id: 'landmarks', leftOut: 1, failed: 0, minutes: 4, cities: { 'Tokyo, Japan': 6, 'London, United Kingdom': 6, 'New York, United States': 5, 'Mexico City, Mexico': 4, 'Lisbon, Portugal': 3 } },
 ];
+
+/** With this weight someone asks for about as many guides as their plan pays for. Without one, that's within their free days. */
+const PLAN_WEIGHT: Record<Plan, number> = { free: 1, plus: 0.14, pro: 0.28 };
+const FREE_DAYS = 5;
 
 const DOMAINS = ['mail.example', 'post.example', 'inbox.example', 'letters.example', 'home.example'];
 
@@ -84,59 +88,59 @@ export async function seedDemo({ log = console.log } = {}) {
   log(`SCIM token for local testing (shown once): ${scim.token}`);
 
   // ---------- World Guide app users ----------
-  type U = Newcomer & { weight: number; premiumShare: number };
-  const users: U[] = [];
+  const users: (Newcomer & UsageUser)[] = [];
   const now = Date.now();
-  for (let i = 0; i < 52; i++) {
+  for (let i = 0; i < 96; i++) {
     const uid = Array.from({ length: 28 }, () => pick('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.split(''))).join('');
-    const anonymous = rand() < 0.3;
-    const first = pick(FIRST);
-    const last = pick(LAST);
-    const plan = !anonymous && rand() < 0.3 ? 'subscriber' : 'free';
-    const joined = int(1, 120);
-    const weight = Math.pow(rand(), 2.2) * (plan === 'subscriber' ? 3 : 1); // a few heavy users, a long tail
-    const usedDays = plan === 'free'
-      ? Array.from({ length: Math.min(5, int(0, 6)) }, (_, d) => new Date(now - (d * 3 + 1) * 86_400_000).toISOString().slice(0, 10))
-      : [];
-    await db.query(
-      `insert into app_users (uid, email, display_name, providers, is_anonymous, plan, used_days, created_at, last_sign_in_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [uid, anonymous ? null : `${first.toLowerCase()}.${last.toLowerCase()}${int(1, 99)}@${pick(DOMAINS)}`,
-        anonymous ? null : i === 5 ? `${first} 🌊` : `${first} ${last}`, anonymous ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], anonymous,
-        plan, usedDays, new Date(now - joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000)],
-    );
-    users.push({ uid, weight, plan, joined, usedDays, premiumShare: plan === 'subscriber' ? 0.45 : 0.12, guest: anonymous });
+    const guest = rand() < 0.3;
+    const plan: Plan = guest || rand() < 0.5 ? 'free' : rand() < 0.4 ? 'pro' : 'plus';
+    // Most people use some of what their plan pays for, and a few want more than that.
+    const wants = rand() < 0.12 ? between(1.3, 1.8) : between(0.2, 1.1);
+    users.push({ uid, plan, guest, joined: int(1, 120), usedDays: [], weight: PLAN_WEIGHT[plan] * wants, ...(plan === 'free' ? { days: FREE_DAYS, premiumShare: 0.12 } : { premiumShare: 0.45 }) });
   }
 
-  // ---------- 90 days of usage ----------
-  const deleted = users.find((u) => u.plan === 'free' && u.weight < 0.2)!;
-  const calls = generateUsage(users, rand, { now, aheadFrom: now - AHEAD_DAYS * 86_400_000 });
-  const bots = makeBots(calls, users.filter((u) => u !== deleted), now);
-  const people = samePerson(users.filter((u) => u !== deleted && !bots.some((s) => s.uid === u.uid)));
-  // The accounts of one person have one limit, and one free trial.
-  for (const uids of people) {
-    await db.query(
-      `update app_users set person = $2, used_days = (select coalesce(array_agg(day), '{}') from (select distinct unnest(used_days) as day from app_users where uid = any($1) order by day limit 5) x) where uid = any($1)`,
-      [uids, createHash('sha256').update(uids[0]!).digest('hex')],
-    );
-  }
-  const taken = new Set([deleted.uid, ...bots.map((s) => s.uid), ...people.flat()]);
-  const heaviest = keepWithinLimits(calls, users.filter((u) => !taken.has(u.uid)), now, people);
-  const usage = await insertUsageRows(db, calls);
+  // ---------- 90 days of usage, as far as everyone's tokens go ----------
+  const deleted = users.find((u) => u.plan === 'free' && !u.guest && u.joined > 10 && u.joined < 60)!;
+  const others = users.filter((u) => u !== deleted);
+  const { bots, rows: wanted } = makeBots(generateUsage(users, rand, { now, aheadFrom: now - AHEAD_DAYS * 86_400_000 }), others, now);
+  const people = samePerson(others.filter((u) => !bots.some((b) => b.uid === u.uid)));
+  const taken = new Set([deleted.uid, ...bots.map((b) => b.uid)]);
+  const spent = spendTokens(wanted, users, now, { people, usual: users.filter((u) => !taken.has(u.uid)) });
+  const usage = await insertUsageRows(db, spent.rows);
   log(`seeded ${usage} usage events for ${users.length} app users`);
 
+  // A free day is one with a guide. The accounts of one person have the same ones.
+  for (const [i, u] of users.entries()) {
+    const same = people.find((uids) => uids.includes(u.uid));
+    const guideDays = spent.rows.filter((r) => (same ?? [u.uid]).includes(r.uid)).map((r) => r.at.toISOString().slice(0, 10));
+    if (u.plan === 'free') u.usedDays = [...new Set(guideDays)].sort().slice(0, FREE_DAYS);
+    const [first, last] = [pick(FIRST), pick(LAST)];
+    await db.query(
+      `insert into app_users (uid, email, display_name, providers, is_anonymous, plan, used_days, person, created_at, last_sign_in_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [u.uid, u.guest ? null : `${first.toLowerCase()}.${last.toLowerCase()}${int(1, 99)}@${pick(DOMAINS)}`,
+        u.guest ? null : i === 5 ? `${first} 🌊` : `${first} ${last}`, u.guest ? [] : [pick(['apple.com', 'apple.com', 'google.com'])], u.guest,
+        u.plan, u.usedDays, same ? createHash('sha256').update(same[0]!).digest('hex') : null, new Date(now - u.joined * 86_400_000), new Date(now - int(0, 10) * 86_400_000)],
+    );
+  }
+
   // ---------- World Guide's own audit trail ----------
-  const raised = { limitUsd: RAISED.limit / 100, previousLimitUsd: LIMIT / 100, reason: 'Tries out new cities for us' };
+  const byJordan = { type: 'admin', id: adminIds.editor!, email: 'jordan.patel@contoso-travel.example' };
+  const revenuecat = { type: 'system', id: 'revenuecat' };
+  const store = { store: 'APP_STORE', environment: 'PRODUCTION' };
+  const reason = 'Tries out new cities for us';
+  const ago = (at: Date) => (now - at.getTime()) / 86_400_000;
   const appAudit = [
-    ...users.filter((u) => u.plan === 'subscriber').slice(0, 6).map((u) => ({
-      action: 'subscription.update', actor: { type: 'system', id: 'revenuecat' }, uid: u.uid, source: 'revenuecat',
-      details: { eventType: 'INITIAL_PURCHASE', active: true, productId: 'worldguide_plus_monthly', store: 'APP_STORE' }, ago: int(5, 80),
+    ...users.filter((u) => u.plan !== 'free').slice(0, 6).map((u) => ({
+      action: 'subscription.update', actor: revenuecat, uid: u.uid, source: 'revenuecat',
+      details: { eventType: 'INITIAL_PURCHASE', active: true, productId: `worldguide.${u.plan}.monthly`, ...store }, ago: int(0, Math.min(80, u.joined)),
     })),
+    ...spent.bought.map(({ uid, at, product, tokens }) => ({ action: 'tokens.buy', actor: revenuecat, uid, source: 'revenuecat', details: { productId: product, tokens, ...store }, ago: ago(at) })),
     ...users.filter((u) => u.plan === 'free').slice(0, 3).map((u) => ({
-      action: 'trial.reset', actor: { type: 'admin', id: adminIds.editor!, email: 'jordan.patel@contoso-travel.example' }, uid: u.uid,
+      action: 'trial.reset', actor: byJordan, uid: u.uid,
       source: 'admin_api', details: { previousUsedDays: ['2026-11-02', '2026-11-04', '2026-11-05', '2026-11-08', '2026-11-09'], reason: 'Support ticket' }, ago: int(3, 40),
     })),
-    { action: 'tokens.limit', actor: { type: 'admin', id: adminIds.editor!, email: 'jordan.patel@contoso-travel.example' }, uid: heaviest, source: 'admin_api', details: raised, ago: RAISED.daysAgo },
+    { action: 'tokens.limit', actor: byJordan, uid: spent.raised.uid, source: 'admin_api', details: { limitUsd: RAISED.tokens / 100, previousLimitUsd: null, reason }, ago: RAISED.daysAgo },
     { action: 'account.delete', actor: { type: 'user', id: deleted.uid }, uid: deleted.uid, source: 'app', details: { listsDeleted: 2, usageRowsAnonymized: 0 }, ago: 2 },
   ];
   for (const e of appAudit) {
@@ -156,11 +160,11 @@ export async function seedDemo({ log = console.log } = {}) {
 
   // ---------- Trending places, events, walking alerts, jobs and timings ----------
   const discover = await seedDiscover(db, { now });
-  await setSetting('elevenlabs_credits', { monthly: 2_000_000, resetDay: 9 }, db);
+  await setSetting('elevenlabs_credits', { monthly: 500_000, resetDay: 9 }, db);
   log(`seeded ${discover.places} trending places, ${discover.events} events and ${discover.jobs} job runs`);
 
-  // ---------- Everyone's tokens, from all of the above, and then what every sync does ----------
-  log(`seeded ${await seedTokens(db, { now, raised: heaviest })} months of tokens and ${await seedRisks(db, bots, { now })} risk scores`);
+  // ---------- What everyone's tokens went to, from all of the above, and then what every sync does ----------
+  log(`seeded ${await seedTokens(db, spent, now)} months of tokens and ${await seedRisks(db, bots, { now })} risk scores`);
   await forgetOldTraces(db);
 
   // ---------- Guests who only looked around, and what everyone new does in the app ----------
@@ -170,24 +174,24 @@ export async function seedDemo({ log = console.log } = {}) {
      select uid, true, 'free', array(select jsonb_array_elements_text(days)), at, at from unnest($1::text[], $2::jsonb[], $3::timestamptz[]) as g(uid, days, at)`,
     [guests.map((g) => g.uid), guests.map((g) => JSON.stringify(g.usedDays)), guests.map((g) => new Date(now - g.joined * 86_400_000))],
   );
+  await seedStandings(db, spent.purses, now);
   log(`seeded ${guests.length} guests, and ${await seedJourneys(db, [...users, ...guests], now)} steps that new people took in the app`);
 
   // What the backend writes down once the limits exist: an event an editor hid, texts that were written ahead, and
   // how close each day came to a limit.
-  const jordan = 'jordan.patel@contoso-travel.example';
   const appLog = (id: string, at: Date, action: string, actor: [type: string, id: string, email: string | null], source: string, details: object) =>
     db.query('insert into app_audit_events (id, occurred_at, action, actor_type, actor_id, actor_email, source, details) values ($1,$2,$3,$4,$5,$6,$7,$8)', [id, at, action, ...actor, source, details]);
-  await appLog(randomUUID(), new Date(now - 4 * 86_400_000), 'event.hide', ['admin', adminIds.editor!, jordan], 'admin_api', { eventId: discover.hidden.id, placeId: discover.hidden.placeId, title: discover.hidden.title, reason: 'The bar says it has stopped' });
-  const byJordan: Parameters<typeof appLog>[3] = ['admin', adminIds.editor!, jordan];
+  const jordan: Parameters<typeof appLog>[3] = [byJordan.type, byJordan.id, byJordan.email];
+  await appLog(randomUUID(), new Date(now - 4 * 86_400_000), 'event.hide', jordan, 'admin_api', { eventId: discover.hidden.id, placeId: discover.hidden.placeId, title: discover.hidden.title, reason: 'The bar says it has stopped' });
   const handedIn = now - AHEAD_DAYS * 86_400_000;
   for (const [n, { cities, minutes, ...b }] of BATCHES.entries()) {
     const guides = Object.values(cities).reduce((a, c) => a + c, 0);
     const at = handedIn - (BATCHES.length - n) * 60_000;
     // A hundred at a time, as the backend takes them, and then what it made.
-    for (let i = 0; i * 100 < guides; i++) await appLog(randomUUID(), new Date(at + i * 2000), 'guide.prepare', byJordan, 'admin_api', { count: Math.min(100, guides - i * 100) });
+    for (let i = 0; i * 100 < guides; i++) await appLog(randomUUID(), new Date(at + i * 2000), 'guide.prepare', jordan, 'admin_api', { count: Math.min(100, guides - i * 100) });
     const each = price.sonnet(10_500, 0, 750) / 2 + price.webSearch(3); // a batch pays half for Claude, and all of it for searches
     const costUsd = Math.round((guides + b.leftOut + b.failed) * each * 1e4) / 1e4;
-    await appLog(randomUUID(), new Date(at + 20_000), 'guide.batch', byJordan, 'admin_api', { batch: b.id, count: guides, costUsd });
+    await appLog(randomUUID(), new Date(at + 20_000), 'guide.batch', jordan, 'admin_api', { batch: b.id, count: guides, costUsd });
     const endedAt = handedIn - (BATCHES.length - n) * 40 * 60_000;
     await upsertGuideBatches(db, [{
       ...b, guides, costUsd, startedAt: new Date(endedAt - minutes * 60_000).toISOString(), endedAt: new Date(endedAt).toISOString(), model: 'claude-sonnet-5-6', promptVersion: '3.0.0',
@@ -207,7 +211,7 @@ export async function seedDemo({ log = console.log } = {}) {
       { ...call, at, provider: 'elevenlabs', model: 'eleven_multilingual_v2', operation: 'tts', characters, cost: price.eleven(characters) },
     ];
     await insertUsageRows(db, paid);
-    await appLog(randomUUID(), new Date(at.getTime() + 55_000), 'guide.write', byJordan, 'admin_api', { placeId: call.placeId, replacing: i < 2, tier: 'premium', narrated: true, characters, credits: Math.round(characters / 2) });
+    await appLog(randomUUID(), new Date(at.getTime() + 55_000), 'guide.write', jordan, 'admin_api', { placeId: call.placeId, replacing: i < 2, tier: 'premium', narrated: true, characters, credits: Math.round(characters / 2) });
   }
   const limit = DEMO_LIMITS.ai.day;
   const close = await db.query<{ day: string; percent: number; at: Date }>(
@@ -242,7 +246,7 @@ export async function seedDemo({ log = console.log } = {}) {
     ...groups.filter((g) => g.role).map((g, i) => ({
       ago: 59 * 24 - i, entry: { ...admin('owner', 'Avery Chen'), action: 'group.role.update', targetType: 'group', targetName: g.name, details: { from: null, to: g.role } },
     })),
-    { ago: RAISED.daysAgo * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.limit.update', targetType: 'app_user', targetId: heaviest, details: { from: raised.previousLimitUsd, to: raised.limitUsd, reason: raised.reason } } },
+    { ago: RAISED.daysAgo * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.limit.update', targetType: 'app_user', targetId: spent.raised.uid, details: { tokens: RAISED.tokens, before: spent.raised.before, reason } } },
     { ago: 21 * 24, entry: { ...admin('viewer', 'Sam Rivera'), action: 'access.denied', outcome: 'denied', targetType: 'permission', targetId: 'audit:read', details: { where: '/audit', role: 'viewer' } } },
     { ago: 14 * 24, entry: { actorType: 'scim', actorId: scim.id, actorName: 'Entra ID provisioning', action: 'scim.user.deactivate', targetType: 'admin', targetId: adminIds.a4!, targetName: 'Taylor Brooks', details: { method: 'PATCH', changed: ['active'] } } },
     { ago: 12 * 24, entry: { ...admin('editor', 'Jordan Patel'), action: 'appuser.trial.reset', outcome: 'failure', targetType: 'app_user', targetId: users[5]!.uid, details: { error: refusedReset } } },

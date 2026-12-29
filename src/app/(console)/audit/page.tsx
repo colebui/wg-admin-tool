@@ -43,7 +43,7 @@ const LOGS = {
   },
   app: {
     label: 'World Guide',
-    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, hidden events, guides made by hand, and limits: World Guide’s own and people’s.',
+    about: 'What World Guide’s own backend wrote down: deleted accounts, subscriptions, trial resets, tokens that people bought or were given, hidden events, guides made by hand, and World Guide’s own limits.',
     search: 'Search action, uid or event',
     masked: 'Search action, uid or event',
     categories: [
@@ -54,7 +54,7 @@ const LOGS = {
       { value: 'event.', label: 'Local events' },
       { value: 'guide.', label: 'Manual guides' },
       { value: 'budget.', label: 'Spending limits' },
-      { value: 'tokens.', label: 'People’s token limits' },
+      { value: 'tokens.', label: 'People’s tokens' },
     ],
   },
 } as const satisfies Record<string, { label: string; about: string; search: string; masked: string; categories: readonly Category[] }>;

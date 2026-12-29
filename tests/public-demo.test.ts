@@ -11,6 +11,7 @@ import { hit, LIMITS, allowRequest } from '@/lib/rate-limit';
 import { funnelsPage } from '@/lib/funnels';
 import { riskTotals } from '@/lib/risk';
 import { getSetting, setSetting } from '@/lib/settings';
+import { planUse } from '@/lib/token-use';
 import { NextRequest } from 'next/server';
 import { GET as callback } from '@/app/auth/callback/route';
 import { holdsRealData, migrate, pendingMigrations } from '../scripts/migrate';
@@ -96,13 +97,17 @@ describe('public demo mode', () => {
       `select (select count(*)::int from app_users) users, (select count(*)::int from usage_events) events,
               (select count(*)::int from admins where source = 'demo') personas`,
     );
-    expect(counts).toMatchObject({ users: 164, personas: 3 }); // 52 who spend something, and 112 who just looked at the app
-    expect(counts!.events).toBeGreaterThan(5000);
-    const tokens = await one<{ people: number; prices: number; most: number }>(
-      `select count(distinct uid)::int as people, max(used / token_limit)::float8 as most, (select count(*)::int from token_prices) as prices from token_months`,
+    expect(counts).toMatchObject({ users: 196, personas: 3 }); // 96 who spend something, and 100 who just looked at the app
+    expect(counts!.events).toBeGreaterThan(3000);
+    // Everyone has tokens, and without a plan nobody used more than they get, plus what they bought. A famous place can take a few more.
+    const tokens = await one<{ prices: number; unknown: number; beyond: number }>(
+      `select (select count(*)::int from token_prices) as prices, (select count(*)::int from app_users where not auth_deleted and not coalesce(tokens_resets_at > now(), false)) as unknown,
+              (select max(used - 250 - 50 * months - coalesce(bought, 0))::float8 from (select uid, sum(used) as used, count(*) as months from token_months join app_users using (uid) where plan = 'free' group by uid) m
+                 left join (select target_uid as uid, sum((details->>'tokens')::int) as bought from app_audit_events where action = 'tokens.buy' group by 1) b using (uid)) as beyond`,
     );
-    expect(tokens).toMatchObject({ people: 51, prices: 12 }); // everyone but the deleted account
-    expect(tokens!.most).toBeLessThan(1.1); // the last thing someone starts can go a little past their limit
+    expect(tokens).toMatchObject({ prices: 11, unknown: 0 });
+    expect(tokens!.beyond).toBeLessThan(25);
+    expect((await planUse()).map((p) => [p.plan, p.people > 5]).sort()).toEqual([['free', true], ['plus', true], ['pro', true]]);
     // One account for each thing that a score can lead to, whatever day it is.
     expect(await riskTotals()).toMatchObject({ accounts: expect.any(Number), now: { check: 1, block: 1, review: 1 }, worst: { block: 2 } });
     // Every funnel has someone at its end, and someone who stopped before it.
@@ -133,7 +138,7 @@ describe('public demo mode', () => {
     process.env = { ...saved, VERCEL_ENV: 'production', PUBLIC_DEMO: 'true' };
     expect(await prepareDemoDatabase(quiet)).toBe('rebuilt');
     expect(await pendingMigrations()).toEqual([]);
-    expect((await one<{ n: number }>(`select count(*)::int n from app_users where plan = 'subscriber'`))!.n).toBeGreaterThan(0);
+    expect((await one<{ n: number }>(`select count(*)::int n from app_users where plan = 'plus'`))!.n).toBeGreaterThan(0);
     expect(await prepareDemoDatabase(quiet)).toBe('current');
 
     // A build that is stopped while it fills the database leaves no migration behind to show for it.

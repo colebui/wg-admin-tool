@@ -11,10 +11,34 @@ export interface Settings {
   demo_complete: true;
   /** ElevenLabs credits the plan allows per month, and the day of the month it starts over. */
   elevenlabs_credits: { monthly: number; resetDay: number };
-  /** World Guide's tokens, as its backend counts them: what one is worth, and what everyone may use up a month. Comes with its price list. */
-  token_system: { version: string; usdPerToken: number; tokens: number; usd: number };
+  /** World Guide's tokens, as its backend counts them. Comes with its price list. */
+  token_system: TokenSystem;
   /** What goes into World Guide's risk score, as its backend has it. Comes with the scores. */
   risk_rules: RiskRules;
+}
+
+/** What someone pays for: nothing, World Guide Plus or World Guide Pro. */
+export const PLANS = ['free', 'plus', 'pro'] as const;
+export type Plan = (typeof PLANS)[number];
+export const PLAN_LABEL: Record<Plan, string> = { free: 'Free', plus: 'Plus', pro: 'Pro' };
+
+/** Tokens, and what the App Store charges for them. */
+export interface Offer {
+  name: string;
+  tokens: number;
+  usd: number;
+}
+
+export interface TokenSystem {
+  version: string;
+  /** What one stands for. */
+  usdPerToken: number;
+  /** Everyone gets these once. */
+  startTokens: number;
+  /** What each plan comes with every month. */
+  plans: Partial<Record<Plan, Offer>>;
+  /** What there is to buy on top. */
+  packs: Offer[];
 }
 
 /**

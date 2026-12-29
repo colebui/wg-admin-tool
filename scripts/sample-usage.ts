@@ -35,9 +35,9 @@ export async function addSampleUsage({ days = 90, now = Date.now() } = {}) {
   const weights = [1.6, 0.9, 0.5, 0.3, 0.15];
   const users: UsageUser[] = rows.map((u, i) => ({
     uid: u.uid,
-    weight: weights[i % weights.length]! * (u.plan === 'subscriber' ? 1.5 : 1),
+    weight: weights[i % weights.length]! * (u.plan === 'free' ? 1 : 1.5),
     joined: Math.max(0, Math.min(days - 1, Math.floor((now - u.created_at.getTime()) / 86_400_000))),
-    premiumShare: u.plan === 'subscriber' ? 0.45 : 0.2,
+    premiumShare: u.plan === 'free' ? 0.2 : 0.45,
   }));
   const inserted = await insertUsageRows(db, generateUsage(users, rand, { now, days, idPrefix: SAMPLE_PREFIX }));
   await recordAudit({

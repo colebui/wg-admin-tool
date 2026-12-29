@@ -300,16 +300,19 @@ test('every chart is also a table, and can be read with the keyboard', async ({ 
   await expect(page.locator('.chart-table tbody tr')).toHaveCount(30);
 });
 
-test('Tokens says who used how much of their month, what was new, and what each thing takes', async ({ page }) => {
+test('Tokens says who used how much and has how much left, what people get, and what each thing takes', async ({ page }) => {
   await signIn(page, 'viewer');
   await page.getByRole('link', { name: 'Tokens', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Tokens', exact: true })).toBeVisible();
-  await expect(page.locator('.prices > div')).toHaveCount(12);
-  await expect(page.locator('.prices > div').first()).toContainText(/^New guide.*17$/);
+  const card = (name: string) => page.locator('.card').filter({ has: page.getByRole('heading', { name }) }).locator('.prices > div');
+  await expect(card('What people get')).toHaveText([/^To start with.*250$/, /^No plan.*50$/, /^World Guide Plus.*\$4\.99.*400$/, /^World Guide Pro.*\$9\.99.*800$/, /^Pack of 200 .*200$/, /^Pack of 500 .*500$/, /^Pack of 1,200 .*1,200$/]);
+  await expect(card('What each thing takes')).toHaveCount(11);
+  await expect(card('What each thing takes').first()).toContainText(/^New guide.*17$/);
+  await expect(page.locator('a.token-row').first()).toContainText(/used · [\d,]+ (extra )?left/);
   // The month before is over, so there is always enough in it.
   await page.getByRole('navigation', { name: 'Month' }).getByRole('link').nth(-2).click();
   await expect(page).toHaveURL(/\/tokens\?month=\d{4}-\d\d$/);
-  await expect(page.getByText(/^(\d+|nobody) (else|more).* past 80% of it$/)).toBeVisible();
+  await expect(page.getByText('and were refused something new')).toBeVisible();
   // What the figures say is what the table adds up to, and the line below it if some calls cost more than usual.
   const [figures, together] = [page.getByLabel('Key figures'), page.locator('.answers tfoot td')];
   const number = (text = '0') => Number(text.match(/^[\d,]+/)![0].replaceAll(',', ''));
@@ -317,11 +320,12 @@ test('Tokens says who used how much of their month, what was new, and what each 
   await expect(figures).toContainText(`Tokens used${(number(await together.nth(3).innerText()) + beyond).toLocaleString('en-US')}`);
   for (const n of [4, 5]) await expect(figures).toContainText(await together.nth(n).innerText());
   const people = page.locator('a.token-row:visible');
-  await expect(people).toHaveCount(8);
+  await expect(people).toHaveCount(12);
+  await expect(people.first()).not.toContainText('left'); // what they have left now says nothing about that month
   await page.getByText(/^Show all \d+$/).click();
   expect(await people.count()).toBeGreaterThan(30);
   await people.first().click();
-  await expect(page.getByRole('heading', { name: 'Tokens this month' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Tokens left' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'New and saved answers' })).toBeVisible();
 });
 
@@ -347,22 +351,22 @@ test('Risk says who looks like a bot and why, and a person’s page adds it up',
   expect(points.reduce((sum, p) => sum + Number(p.replace('−', '-')), 0)).toBe(score);
 });
 
-test('the accounts of one person lead to each other, and have one month of tokens', async ({ page }) => {
+test('the accounts of one person lead to each other, and have the same tokens', async ({ page }) => {
   await signIn(page, 'viewer');
   await page.goto('/risk');
   const theirs = page.locator('a.token-row').filter({ hasText: '3 accounts made with the same Apple Account' });
   await expect(theirs).toHaveCount(3);
   const pages = await theirs.evaluateAll((rows) => rows.map((a) => a.getAttribute('href')!));
-  const used: string[] = [];
+  const left: string[] = [];
   for (const path of pages) {
     await page.goto(path);
     const others = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Same person' }) }).getByRole('link');
     expect(await others.evaluateAll((links) => links.map((a) => a.getAttribute('href')!)), path).toEqual(expect.arrayContaining(pages.filter((p) => p !== path)));
-    const tokens = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Tokens this month' }) });
-    await expect(tokens).toContainText('All of their accounts count together.');
-    used.push(await tokens.locator('.stat-value').innerText());
+    const tokens = page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Tokens left' }) });
+    await expect(tokens).toContainText('All of their accounts share these.');
+    left.push(await tokens.locator('.stat-value').innerText());
   }
-  expect(new Set(used).size, `the same number for each: ${used}`).toBe(1);
+  expect(new Set(left).size, `the same number for each: ${left}`).toBe(1);
 });
 
 test('Funnels says how far new people get, where they stop, and what one of them did, step by step', async ({ page }) => {

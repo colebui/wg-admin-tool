@@ -31,8 +31,8 @@ step of a guide takes, and whether every service World Guide depends on is up.
 | **Audit log** | Every sign-in, admin action, SCIM change, data view and denied attempt. Append-only (Postgres triggers) and SHA-256 hash-chained, with one-click verification and CSV export. World Guide's own log (deleted accounts, reset trials, changed limits, hidden events, guides made by hand) is one tab away. |
 | **Spend dashboard** | Daily spend by provider, cost per user and per guide, a breakdown by model, and a per-user page with the latest paid calls and their input, cached and output tokens. The backend's daily and monthly spending limits and the ElevenLabs credits left are on top. |
 | **Funnels** | Where new people stop during their free days. The trial from the first tap to the subscription, 15 funnels from setup to sign-up, search, favorites and lists, and every button in the app: how many people, in which order, and how long after. Testers and others who had the app before are on a view of their own. The app counts by a random number that isn't kept with the account, and never says which place, list or words it was about. |
-| **Tokens** | What each person may use up in a month: $20, counted as 2,000 tokens, and every action in the app takes as many as it costs cents on average. Shows who is at their limit, what was new and what was there already, and what those saved answers would have cost. An editor can give someone another limit, and the backend goes by it at once. |
-| **Risk** | How much each account looks like a bot, or like someone who gets around the limits: a score from 0 to 100, and the reasons behind it in plain words. For now it only watches, and shows who would have been checked or blocked. Several accounts of one person lead to each other and share one month of tokens. |
+| **Tokens** | What each person may use up. Every action in the app takes as many tokens as it costs cents on average, and how many someone gets a month goes by their plan, with packs to buy on top. Shows what everyone used and has left, who ran out, what was new and what was there already, and what those saved answers would have cost. An editor can give someone another number a month, and the backend goes by it at once. |
+| **Risk** | How much each account looks like a bot, or like someone who gets around the limits: a score from 0 to 100, and the reasons behind it in plain words. For now it only watches, and shows who would have been checked or blocked. Several accounts of one person lead to each other and share the same tokens. |
 | **Manual guides** | Guides that were made before anyone opened the place, in batches or one by one: how many, in which cities, what they cost next to one that somebody waits for, and how many have been opened since. |
 | **Discover** | The places on the app's hot meter with the reasons behind each score, the events it found (karaoke on Thursdays) with a link to where, and what Walk mode's alerts do. An editor can hide a wrong event from every phone, on one day of the week or on all of them. |
 | **Connections** | All 28 databases, APIs and services World Guide and this console talk to: what for, which key, what it costs, and how it has been doing, measured from real requests. |
@@ -94,7 +94,7 @@ More in World Guide's [design doc](https://github.com/colebui/world-tour-guide/b
 | Can… | Viewer | Editor | Owner |
 |---|:-:|:-:|:-:|
 | See the dashboard, Discover, performance, funnels, tokens, risk scores, manual guides, connections, app users and admins | ✓ | ✓ | ✓ |
-| Change someone's monthly limit, reset free trials, hide an event from the app, run a sync | | ✓ | ✓ |
+| Change how many tokens someone gets, reset free trials, hide an event from the app, run a sync | | ✓ | ✓ |
 | Turn off privacy mode, read and export the audit log | | ✓ | ✓ |
 | Change roles and group mappings, manage SCIM tokens | | | ✓ |
 
@@ -133,7 +133,7 @@ against real Postgres) · Playwright · GitHub Actions.
 ## Testing
 
 ```bash
-npm test            # 247 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
+npm test            # 250 unit + integration tests: SCIM flows, sign-in mapping, audit chain, sync, traces, limits
 npm run test:e2e    # 50 Playwright tests: a viewer sees nothing unmasked on any page, nothing is left after
                     # signing out, every page works on a phone and logs no error, charts read as tables
 npm run measure     # how long every page takes, on the server and from click to page

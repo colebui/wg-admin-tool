@@ -8,7 +8,7 @@ import { getSetting } from '@/lib/settings';
 import { heatOf, hotPlaces, jobStatus, type JobStatus } from '@/lib/discover';
 import { jobLabel, readable } from '@/lib/providers';
 import { manualGuides, totals, type ManualGuides } from '@/lib/guides';
-import { thisMonth, tokenPeople, tokenTotals, type PersonTokens, type TokenTotals } from '@/lib/token-use';
+import { planUse, thisMonth, tokenPeople, tokenTotals, type PersonTokens, type PlanUse, type TokenTotals } from '@/lib/token-use';
 import { usd, num, numCompact, ago } from '@/lib/format';
 import { SpendChart } from '@/components/SpendChart';
 import { ModelBars } from '@/components/ModelBars';
@@ -18,7 +18,7 @@ import { Segmented } from '@/components/Segmented';
 import { CountUp } from '@/components/CountUp';
 import { PageHead } from '@/components/PageHead';
 import { Person, PersonAvatar, PersonName } from '@/components/Person';
-import { tokenCount, TokenMeter } from '@/components/Tokens';
+import { PersonUse, PlanBadge } from '@/components/Tokens';
 import { Delta } from '@/components/Delta';
 import { FastLink } from '@/components/FastLink';
 import { HeatBadge } from '@/components/Heat';
@@ -63,8 +63,9 @@ function JobBadge({ job: j, session }: { job: JobStatus; session: Session }) {
   return <span className={`badge ${tone}`} title={j.state === 'waiting' ? 'Today’s budget for searches is used up. It goes on tomorrow.' : session.mask(j.last_error, 'message') || undefined}><Icon /> {word}</span>;
 }
 
-/** Who is closest to their monthly limit. */
-function TokensCard({ totals: t, people, session }: { totals: TokenTotals; people: PersonTokens[]; session: Session }) {
+/** Who uses the most, and how many people have run out. */
+function TokensCard({ totals: t, people, plans, session }: { totals: TokenTotals; people: PersonTokens[]; plans: PlanUse[]; session: Session }) {
+  const out = plans.reduce((n, p) => n + p.out, 0);
   return (
     <div className="card enter" style={i(6)}>
       <div className="card-head">
@@ -74,14 +75,15 @@ function TokensCard({ totals: t, people, session }: { totals: TokenTotals; peopl
       {people.length ? (
         <>
           <p className="footnote num" style={{ marginBottom: 6 }}>
-            {t.reached ? `${num(t.reached)} of ${num(t.people)} ${t.people === 1 ? 'person' : 'people'} ${t.reached === 1 ? 'is' : 'are'} at their limit.` : 'Nobody is at their limit.'}
+            {out ? `${num(out)} ${out === 1 ? 'person has' : 'people have'} none left.` : 'Nobody has run out.'}
             {t.savedCost ? ` Saved answers would have cost ${usd(t.savedCost)} more.` : null}
           </p>
           {people.map((p) => (
             <Link key={p.uid} href={`/users/${encodeURIComponent(p.uid)}`} prefetch={false} className="mini-row">
               <PersonAvatar user={p} session={session} />
               <span className="list-main"><strong><PersonName user={p} session={session} /></strong></span>
-              <span className="token-use"><TokenMeter {...p} /><span className="caption num"><strong className="strong">{tokenCount(p.used)}</strong> of {tokenCount(p.limit)}</span></span>
+              <PlanBadge plan={p.plan} className="hide-phone" />
+              <PersonUse person={p} isNow />
             </Link>
           ))}
         </>
@@ -130,7 +132,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const days = RANGES[range];
   const { cached } = session;
   const month = thisMonth();
-  const [summary, daily, models, top, credits, places, jobs, manual, [tokens, people]] = await Promise.all([
+  const [summary, daily, models, top, credits, places, jobs, manual, [tokens, people, plans]] = await Promise.all([
     cached(`spend:${days}`, () => spendSummary(days)),
     cached(`daily:${days}`, () => dailySpend(days)),
     cached(`models:${days}`, () => byModel(days)),
@@ -142,7 +144,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
     cached('hot', () => hotPlaces()),
     cached('jobs', () => jobStatus()),
     cached('manual-guides', manualGuides),
-    cached(`tokens-overview:${month}`, () => Promise.all([tokenTotals(month), tokenPeople(month, 4)])),
+    cached(`tokens-overview:${month}`, () => Promise.all([tokenTotals(month), tokenPeople(month, 4), planUse()])),
   ]);
   // Background work and deleted accounts cost money, but nobody who is counted here spent it.
   const perUser = summary.activeUsers ? (summary.cost - summary.systemCost) / summary.activeUsers : 0;
@@ -211,7 +213,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       </section>
 
       <section className="grid grid-2 section">
-        <TokensCard totals={tokens} people={people} session={session} />
+        <TokensCard totals={tokens} people={people} plans={plans} session={session} />
         <ManualCard manual={manual} />
       </section>
 
@@ -257,7 +259,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
                 <tr key={u.uid}>
                   {/* Not prefetched: opening a user is recorded in the audit log. */}
                   <td><Link className="cell-link" href={`/users/${encodeURIComponent(u.uid)}`} prefetch={false}><Person user={u} session={session} /></Link></td>
-                  <td>{u.plan === 'subscriber' ? <span className="badge sub">Plus</span> : <span className="badge">Free</span>}</td>
+                  <td>{u.plan === 'free' ? <span className="badge">Free</span> : <PlanBadge plan={u.plan} />}</td>
                   <td className="r">{num(u.guides)}</td>
                   <td className="r strong">{usd(u.cost)}</td>
                   <td className="r muted">{u.last_at ? ago(u.last_at) : `not in ${days} days`}</td>

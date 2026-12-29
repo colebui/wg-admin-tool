@@ -53,7 +53,7 @@ describe('World Guide sync', () => {
       users: [
         { uid: 'u1', email: 'one@x.com', displayName: 'One', providers: ['apple.com'], isAnonymous: false, plan: 'free', usedDays: ['2026-11-30'], createdAt: '2026-11-01T00:00:00Z' },
         { uid: 'u2', isAnonymous: true, plan: 'free', usedDays: [] },
-        { uid: 'u3', email: 'three@x.com', plan: 'subscriber' },
+        { uid: 'u3', email: 'three@x.com', plan: 'subscriber', tokens: { plan: 'pro', used: 312.5, limit: 800, extra: 40, resetsAt: '2026-12-14T09:00:00Z' } },
       ],
       usage: [ev('e1', 'u1', 0.02), ev('e2', 'u1', 0.03), ev('e3', 'u2', 0.01)],
       audit: [],
@@ -64,7 +64,10 @@ describe('World Guide sync', () => {
     const again = await syncWorldGuide(f.api, { actorType: 'system', actorName: 'test' });
     expect(again.usage).toBe(0); // resumes from the stored cursor; rows are deduped by id anyway
     expect(await one('select count(*)::int as n from usage_events')).toEqual({ n: 3 });
-    expect(await one(`select used_days from app_users where uid = 'u1'`)).toEqual({ used_days: ['2026-11-30'] });
+    expect(await query(`select uid, plan, used_days, tokens_used::float8 as used, tokens_limit::float8 as most, tokens_extra::float8 as extra, tokens_resets_at as over from app_users order by uid`)).toEqual([
+      { uid: 'u1', plan: 'free', used_days: ['2026-11-30'], used: null, most: null, extra: null, over: null }, { uid: 'u2', plan: 'free', used_days: [], used: null, most: null, extra: null, over: null },
+      { uid: 'u3', plan: 'pro', used_days: [], used: 312.5, most: 800, extra: 40, over: new Date('2026-12-14T09:00:00Z') },
+    ]);
   });
 
   it('stores Claude usage and counts it as Anthropic spend', async () => {

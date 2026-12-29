@@ -74,6 +74,13 @@ describe('the people on their trial', () => {
     expect((await people(7)).map((p) => p.id)).toEqual(['fresh']);
   });
 
+  it('are apart from everyone who had the app, an account or free days before', async () => {
+    const found = await people(30, 'before');
+    expect(found.map((p) => [p.id, p.began])).toEqual([['other-phone', 'days'], ['has-an-account', 'account'], ['had-it-before', 'update'], ['installed-again', 'back']]);
+    expect(await others(30, found.length)).toBe(4);
+    expect(new Set((await people(90)).map((p) => p.began))).toEqual(new Set(['new']));
+  });
+
   it('come with how long they stayed and what they did last', async () => {
     const [, twoDays, onePlace, looked] = await people(30);
     expect(twoDays).toMatchObject({ startedOn: day(10), release: '2.3', visits: 2, days: 1, lastAt: DAY + 30, firstVisit: 120, used: 2, gotGuide: true, subscribed: false, lastStep: 'favorite.added', lastDetail: null, lastScreen: 'place' });
@@ -220,7 +227,7 @@ describe('where people stop', () => {
 
 describe('the pages', () => {
   const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, '’').replace(/\s+/g, ' ').replace(/ ([,.])/g, '$1');
-  const page = async (range?: string) => words(renderToStaticMarkup(await FunnelsPage({ searchParams: Promise.resolve({ range }) })));
+  const page = async (range?: string, who?: string) => words(renderToStaticMarkup(await FunnelsPage({ searchParams: Promise.resolve({ range, who }) })));
   const visitor = async (id: string) => words(renderToStaticMarkup(await VisitorPage({ params: Promise.resolve({ id }) })));
 
   beforeAll(async () => {
@@ -247,8 +254,23 @@ describe('the pages', () => {
   it('open on 30 days, and say so when nobody new came', async () => {
     expect(await page()).toContain('New people 4 ');
     await query(`update journeys set started_on = started_on - 10 where id = 'fresh'`);
-    expect(await page('7d')).toContain('Nobody new in 7 days');
+    expect(await page('7d')).toContain('Nobody new in 7 days 4 people used it who had the app or an account before. See what they did');
     await query(`update journeys set started_on = started_on + 10 where id = 'fresh'`);
+  });
+
+  it('show what testers did too, but not as a trial', async () => {
+    const text = await page('30d', 'before');
+    expect(text).toContain('Had it before 4 and 4 new in that time');
+    expect(text).toMatch(/Tapped or opened a place 3 100% 75% of all, after 40 s/);
+    expect(text).toMatch(/· 9 steps Used it before Last: Got the guide/);
+    expect(text).toMatch(/Had used free days Last: .*Had an account Last: /);
+    expect(text).not.toContain('Through the free trial');
+    expect(text).not.toContain('Where they stopped');
+
+    const id = '1c6f9b63-4d2e-4a80-8b97-3e5d8fa02b41';
+    await add(id, 3, [['app.opened', 0], ['tab.tapped saved', 4], ['list.opened own', 9, { screen: 'saved' }]], 'update');
+    expect(await visitor(id)).toMatch(/Had the app before it took note of steps on .* Last screen Saved /);
+    await query('delete from journeys where id = $1', [id]);
   });
 
   it('follow one visitor from step to step, and know no others', async () => {

@@ -4,7 +4,7 @@ import { requirePagePermission } from '@/lib/session';
 import { parseRange, rangeOptions, RANGES } from '@/lib/spend';
 import {
   funnelsPage, hasJourneys, hasStopped, howLongTheyStay, median, mostCommon, QUIET_DAYS,
-  type Funnel, type Person, type StepCount, type ThingCount, type TrialStage,
+  type Funnel, type Person, type StepCount, type ThingCount, type TrialStage, type Who,
 } from '@/lib/funnels';
 import { AREAS, areaOf, detailLabel, screenLabel, stepLabel, STEPS, type Area } from '@/lib/journey-steps';
 import { NOT_DEPLOYED, syncStatus } from '@/lib/worldguide';
@@ -12,6 +12,7 @@ import { date, num, pct, timeSpan } from '@/lib/format';
 import { PageHead } from '@/components/PageHead';
 import { Segmented } from '@/components/Segmented';
 import { CountUp } from '@/components/CountUp';
+import { FastLink } from '@/components/FastLink';
 import { FunnelStage } from '@/components/Funnel';
 import {
   IconBell, IconBook, IconCheck, IconChevron, IconCompass, IconFunnel, IconGear, IconHeart, IconInfo, IconMap, IconPerson, IconPin, IconSearch, IconSparkles, IconStack, IconSun, IconWave,
@@ -157,7 +158,7 @@ function Things({ things, people }: { things: ThingCount[]; people: Person[] }) 
         ))}
       </ol>
       <p className="caption" style={{ marginTop: 16 }}>
-        Counted from the first tap in the app, as the median of those who did it. “Came back” is how many of those who did it on their first day used the app on another day too. Of all new people it’s {share(back, people.length)}.
+        Counted from the first tap in the app, as the median of those who did it. “Came back” is how many of those who did it on their first day used the app on another day too. Of everyone here it’s {share(back, people.length)}.
       </p>
     </section>
   );
@@ -234,6 +235,9 @@ function AreaSteps({ area, label, steps }: { area: Area; label: string; steps: S
 const FIRST = 8;
 const MOST = 60;
 
+/** What shows that someone isn't on a first trial. */
+const BEFORE: Record<string, string> = { update: 'Used it before', back: 'Installed it again', signed_out: 'Signed out before', account: 'Had an account', days: 'Had used free days' };
+
 function VisitorRow({ person: p, stage }: { person: Person; stage: string | undefined }) {
   return (
     <Link href={`/funnels/${p.id}`} prefetch={false} className="mini-row visitor-row">
@@ -242,7 +246,7 @@ function VisitorRow({ person: p, stage }: { person: Person; stage: string | unde
         <span className="footnote num">Since {date(p.startedOn)} · {num(p.visits)} {p.visits === 1 ? 'visit' : 'visits'}{p.days ? ` in ${num(p.days + 1)} days` : ''} · {num(p.steps)} steps</span>
       </span>
       <span className="visitor-far">
-        <span className="badge">{stage ?? 'Just began'}</span>
+        <span className="badge">{BEFORE[p.began] ?? stage ?? 'Just began'}</span>
         <span className="caption">Last: {lastThing(p)}</span>
       </span>
       <IconChevron className="chev" />
@@ -250,17 +254,27 @@ function VisitorRow({ person: p, stage }: { person: Person; stage: string | unde
   );
 }
 
-export default async function FunnelsPage({ searchParams }: { searchParams: Promise<{ range?: string }> }) {
+const ABOUT: Record<Who, string> = {
+  new: 'How far new people get in their free days, where they stop and how long it takes them. The app counts by a random number, so it doesn’t say who they are.',
+  before: 'What people do who had the app or an account before, such as testers who updated it. For them it isn’t the start of a trial, so they don’t count among the new people.',
+};
+
+export default async function FunnelsPage({ searchParams }: { searchParams: Promise<{ range?: string; who?: string }> }) {
   const session = await requirePagePermission('appusers:read', '/funnels');
-  const range = parseRange((await searchParams).range);
+  const sp = await searchParams;
+  const range = parseRange(sp.range);
   const days = RANGES[range];
-  const about = 'What new people do during their free days: how far they get, where they stop and how long everything takes them. It doesn’t say who they are, because the app counts by a random number.';
+  const who: Who = sp.who === 'before' ? 'before' : 'new';
+  const href = (to: { range?: string; who?: Who }) => {
+    const [r, w] = [to.range ?? range, to.who ?? who];
+    return `/funnels?range=${r}${w === 'before' ? '&who=before' : ''}`;
+  };
 
   if (!(await session.cached('has-journeys', hasJourneys))) {
     const sync = (await session.cached('sync', syncStatus)).find((s) => s.stream === 'journeys');
     return (
       <>
-        <PageHead title="Funnels" about={about} />
+        <PageHead title="Funnels" about={ABOUT.new} />
         <section className="card enter empty" style={i(1)}>
           <IconFunnel />
           <h2 className="title-3">No steps yet</h2>
@@ -274,7 +288,7 @@ export default async function FunnelsPage({ searchParams }: { searchParams: Prom
     );
   }
 
-  const { people, others, trial, funnels, reached, things, steps } = await session.cached(`funnels:${days}`, () => funnelsPage(days));
+  const { people, others, trial, funnels, reached, things, steps } = await session.cached(`funnels:${who}:${days}`, () => funnelsPage(days, who));
   const guided = people.filter((p) => p.gotGuide).length;
   const back = people.filter((p) => p.days > 0).length;
   const first = median(people.map((p) => p.firstVisit));
@@ -282,13 +296,16 @@ export default async function FunnelsPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <PageHead title="Funnels" about={about}>
-        <Segmented label="Date range" value={range} options={rangeOptions((k) => `/funnels?range=${k}`)} />
+      <PageHead title="Funnels" about={ABOUT[who]}>
+        <div className="row wrap">
+          <Segmented label="Whose steps" value={who} options={[{ value: 'new', label: 'New people', href: href({ who: 'new' }) }, { value: 'before', label: 'Had it before', href: href({ who: 'before' }) }]} />
+          <Segmented label="Date range" value={range} options={rangeOptions((k) => href({ range: k }))} />
+        </div>
       </PageHead>
 
       <section className="grid grid-4" aria-label="Key figures">
-        <Stat n={1} label="New people" value={<CountUp value={people.length} />}>
-          {others ? `${num(others)} more had the app or an account before, and don’t count here` : 'who opened the app for the first time'}
+        <Stat n={1} label={who === 'new' ? 'New people' : 'Had it before'} value={<CountUp value={people.length} />}>
+          {who === 'before' ? `and ${num(others)} new in that time` : others ? `${num(others)} more had the app or an account before, and don’t count here` : 'who opened the app for the first time'}
         </Stat>
         <Stat n={2} label="Got a guide" value={share(guided, people.length)}>{num(guided)} of {num(people.length)}</Stat>
         <Stat n={3} label="Came back on another day" value={share(back, people.length)}>{num(back)} of {num(people.length)}</Stat>
@@ -297,10 +314,12 @@ export default async function FunnelsPage({ searchParams }: { searchParams: Prom
 
       {people.length ? (
         <>
-          <section className="grid grid-main section">
-            <Trial stages={trial} />
-            <div className="stack"><Stops people={people} /><Stay people={people} /></div>
-          </section>
+          {who === 'new' ? (
+            <section className="grid grid-main section">
+              <Trial stages={trial} />
+              <div className="stack"><Stops people={people} /><Stay people={people} /></div>
+            </section>
+          ) : null}
 
           <Things things={things} people={people} />
 
@@ -330,7 +349,15 @@ export default async function FunnelsPage({ searchParams }: { searchParams: Prom
             ) : null}
           </section>
         </>
-      ) : <section className="card section enter empty" style={i(5)}><IconFunnel /><h2 className="title-3">Nobody new in {days} days</h2><p>Pick a longer time above.</p></section>}
+      ) : (
+        <section className="card section enter empty" style={i(5)}>
+          <IconFunnel />
+          <h2 className="title-3">Nobody {who === 'new' ? 'new' : 'else'} in {days} days</h2>
+          {who === 'new' && others
+            ? <><p>{persons(others)} used it who had the app or an account before.</p><FastLink href={href({ who: 'before' })} className="btn">See what they did</FastLink></>
+            : <p>Pick a longer time above.</p>}
+        </section>
+      )}
     </>
   );
 }

@@ -72,6 +72,13 @@ class Visitor {
     this.screens.pop();
   }
 
+  /** Someone who had the app already comes straight to the map. */
+  start() {
+    this.screens = ['map'];
+    this.step('app.opened', [0, 0]);
+    this.places();
+  }
+
   /** The first pages. False when they gave up there. */
   setup(): boolean {
     this.step('app.opened', [0, 0]);
@@ -355,12 +362,13 @@ class Visitor {
   }
 }
 
-/** `payAfterwards`: subscribes once the free days are over, not before. */
-function journeyOf(who: Newcomer, r: Rand, payAfterwards = false): ApiStep[] {
+/** `payAfterwards`: subscribes once the free days are over, not before. `hadIt`: without the first pages. */
+function journeyOf(who: Newcomer, r: Rand, { payAfterwards = false, hadIt = false } = {}): ApiStep[] {
   const pays = who.plan === 'subscriber';
   const days = Math.min(who.joined + 1, payAfterwards ? 5 : pays ? r.int(2, 5) : who.usedDays.length);
   const v = new Visitor(r, Math.min(1, r.rand() * 0.5 + days * 0.1));
-  if (!v.setup()) { v.leave(); return v.steps; }
+  if (hadIt) v.start();
+  else if (!v.setup()) { v.leave(); return v.steps; }
   if (!days) { v.lookAround({ isFreeDay: false }); v.leave(); return v.steps; }
 
   // On which day of the free ones they sign up, if they do.
@@ -393,10 +401,10 @@ export async function seedJourneys(db: Pool | PoolClient, people: Newcomer[], no
   // Every other subscriber waited for the end of their free days, if they have had the time for it.
   let subscribers = 0;
   const waits = (p: Newcomer) => p.plan === 'subscriber' && p.joined >= 10 && subscribers++ % 2 === 0;
-  const came = people.filter((p) => p.joined < JOURNEY_DAYS - 1).map((p) => report(upTo(journeyOf(p, r, waits(p)), p.joined, now), p.joined, 'new'));
+  const came = people.filter((p) => p.joined < JOURNEY_DAYS - 1).map((p) => report(upTo(journeyOf(p, r, { payAfterwards: waits(p) }), p.joined, now), p.joined, 'new'));
   const again = Array.from({ length: 14 }, (_, i) => {
-    const joined = r.int(0, 60);
-    return report(upTo(journeyOf({ uid: '', joined, usedDays: ['', ''], plan: 'free', guest: true }, r), joined, now), joined, ['back', 'update', 'signed_out'][i % 3]!);
+    const [joined, began] = [r.int(0, 60), ['back', 'update', 'signed_out'][i % 3]!];
+    return report(upTo(journeyOf({ uid: '', joined, usedDays: ['', ''], plan: 'free', guest: true }, r, { hadIt: began !== 'back' }), joined, now), joined, began);
   });
   return insertJourneys(db, [...came, ...again]);
 }

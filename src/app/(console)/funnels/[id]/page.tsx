@@ -61,10 +61,12 @@ export default async function VisitorPage({ params }: { params: Promise<{ id: st
   const inApp = visits.reduce((sum, v) => sum + v.at(-1)!.at - v[0]!.at, 0);
   const used = Math.max(0, ...found.steps.map((s) => s.used ?? 0));
   const last = found.steps.at(-1)!;
+  // Whoever had the app already doesn't start at its first page.
+  const stage = reached[id] ? TRIAL.stages[reached[id]! - 1]!.label : found.steps[0]!.screen?.startsWith('setup') ? 'The first page' : null;
 
   return (
     <>
-      <FastLink href="/funnels" className="btn plain enter" style={{ marginLeft: -8, marginBottom: 8 }}><IconBack width={14} height={14} /> Funnels</FastLink>
+      <FastLink href={found.began === 'new' ? '/funnels' : '/funnels?who=before'} className="btn plain enter" style={{ marginLeft: -8, marginBottom: 8 }}><IconBack width={14} height={14} /> Funnels</FastLink>
 
       <section className="card enter">
         <h1 className="title-2">Visitor {id.slice(0, 4).toUpperCase()}</h1>
@@ -75,8 +77,8 @@ export default async function VisitorPage({ params }: { params: Promise<{ id: st
 
       <section className="grid grid-4 section">
         <div className="card stat enter" style={i(1)}>
-          <span className="stat-label">Got as far as</span>
-          <span className="stat-value" style={{ fontSize: '1.25rem' }}>{reached[id] ? TRIAL.stages[reached[id]! - 1]!.label : 'The first page'}</span>
+          <span className="stat-label">{stage ? 'Got as far as' : 'Last screen'}</span>
+          <span className="stat-value" style={{ fontSize: '1.25rem' }}>{stage ?? screenLabel(last.screen)}</span>
         </div>
         <div className="card stat enter" style={i(2)}>
           <span className="stat-label">Free days used</span>
